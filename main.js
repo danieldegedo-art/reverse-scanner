@@ -23,6 +23,29 @@ const secrets = require("./lib/secrets");
 const { buildReport } = require("./lib/report");
 
 const APP_VERSION = "1.0.0";
+
+// Test-mode hooks. Inert unless RS_TEST=1 on an unpackaged app (see
+// test/e2e/harness.js). They isolate userData, map *.test fixture hostnames to
+// the local fixture server, bypass any system proxy, and trust only the
+// fixture server's own self-signed certificate.
+const TEST_MODE = process.env.RS_TEST === "1" && !app.isPackaged;
+if (TEST_MODE) {
+  if (process.env.RS_USER_DATA) app.setPath("userData", process.env.RS_USER_DATA);
+  if (process.env.RS_HOST_RULES) app.commandLine.appendSwitch("host-resolver-rules", process.env.RS_HOST_RULES);
+  app.commandLine.appendSwitch("no-proxy-server");
+  if (process.env.RS_TEST_CERT_SHA256) {
+    const crypto = require("crypto");
+    const expected = process.env.RS_TEST_CERT_SHA256;
+    app.on("session-created", (ses) => {
+      ses.setCertificateVerifyProc((req, cb) => {
+        let fp = null;
+        try { fp = crypto.createHash("sha256").update(new crypto.X509Certificate(req.certificate.data).raw).digest("hex"); } catch (e) {}
+        cb(fp === expected ? 0 : -3);
+      });
+    });
+  }
+}
+
 const STATE_DIR = path.join(app.getPath("userData"), "reverse-scanner");
 const SESSION_STATE_PATH = path.join(STATE_DIR, "session_state.json");
 

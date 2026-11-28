@@ -6,6 +6,9 @@
   "private": true,
   "scripts": {
     "start": "electron .",
+    "test": "node test/run.js",
+    "test:unit": "node test/run.js unit",
+    "test:e2e": "node test/run.js e2e",
     "test:logic": "node test/logic.test.js"
   },
   "devDependencies": {

@@ -1,0 +1,158 @@
+==============================================================================
+REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
+==============================================================================
+  Tool:                     reverse-scanner v1.0.0
+  Generated:                <TS>
+  Target URL:               http://news.rsfix.test:<PORT>/article
+  Authenticated session:    NO
+  Scan started:             <TS>
+  Scan finished:            <TS>
+  Duration:                 <DUR>
+
+SCOPE & ETHICS: This report contains only evidence observed during an
+authorized scan of a target the operator is permitted to test. Findings are
+passive observations (no brute force, fuzzing, or endpoint guessing was used).
+Sensitive values are redacted. Verify every finding before acting on it.
+
+1. SCAN SUMMARY
+------------------------------------------------------------------------------
+  - Target reachable with session: YES (HTTP 200)
+  - Network requests observed: 3
+  - Distinct hosts contacted: 1
+  - XHR/fetch (API-style) requests: 1
+  - Paywall indicators in DOM: 0
+  - Confirmed secret/credential exposures: 0
+  - Suspected (needs verification): 0
+  - Payment/billing-relevant endpoints observed: 0
+
+  Methodology notes:
+    * Single authenticated page load of the target URL (no crawling, no endpoint guessing, no fuzzing).
+    * One lightweight guest load for access comparison.
+    * Network, DOM, storage and response bodies captured via Chrome DevTools Protocol.
+    * Secrets scanned from captured bodies, inline scripts, storage values, request URLs and first-party source maps.
+
+2. WEBSITE ARCHITECTURE & PAGE STRUCTURE
+------------------------------------------------------------------------------
+  Final URL:                http://news.rsfix.test:<PORT>/article
+  Origin / host:            http://news.rsfix.test:<PORT>  (news.rsfix.test:<PORT>)
+  Page title:               Basic fixture article
+  Document charset:         UTF-8
+  Referrer:                 (unknown)
+  Meta description:         A basic fixture page
+
+  Heading hierarchy: h1=1  h2=0  h3=0  h4=0  h5=0  h6=0
+    h1: "Basic fixture article"
+
+  Links: total=1  internal=1  external=0
+  Elements: images=0  iframes=0  forms=1  stylesheets=0
+  Forms:
+    * POST http://news.rsfix.test:<PORT>/subscribe  fields=[email:email]
+
+3. PAYWALL COMPONENTS & BEHAVIOR
+------------------------------------------------------------------------------
+  No paywall-indicator keywords matched in element class/id/testid attributes.
+  Overlay/blocking elements (fixed, high z-index, >40% viewport): 0
+  Blurred content elements (CSS filter: blur): 0
+
+4. ACCESS STATES & CONTENT-LOADING (authenticated vs guest)
+------------------------------------------------------------------------------
+  AUTHENTICATED pass (saved session):
+    HTTP status: 200   final URL: http://news.rsfix.test:<PORT>/article
+    Body text length: 1136   ~words: 190   paragraphs: 8   articles: 1
+    Text sample: "Basic fixture article Log out Paragraph 1 of the basic fixture article. It talks about nothing in particular so that word counts are stable across runs and machines. Paragraph 2 of the basic fixture article. It talks about nothing in partic"
+  GUEST pass (no session, clean partition):
+    HTTP status: 200   final URL: http://news.rsfix.test:<PORT>/article
+    Body text length: 1136   ~words: 190   paragraphs: 8
+    Paywall indicators (guest): 0   overlays: 0   blurred: 0
+  OBSERVED DELTA (authenticated - guest):
+    Δ words: 0    Δ body-text chars: 0    Δ paywall indicators: 0
+
+5. NAVIGATION, USER FLOW & REDIRECTS
+------------------------------------------------------------------------------
+  No main-frame redirects observed (authenticated pass).
+
+6. ENDPOINT & API MAP (observed requests only)
+------------------------------------------------------------------------------
+  API / data endpoints (XHR/fetch/JSON/GraphQL): 1
+    [1P] GET   news.rsfix.test:<PORT>/api/config
+          status=200  type=application/json
+
+7. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
+------------------------------------------------------------------------------
+  No payment/billing-relevant endpoints were observed on this page load.
+  (The checkout flow may live on another page/route - load the actual
+   checkout/upgrade URL to capture it. Nothing here is inferred.)
+
+8. REQUEST / RESPONSE STRUCTURE SUMMARIES
+------------------------------------------------------------------------------
+  No request bodies with parseable keys were observed.
+  JSON responses (top-level keys only):
+    * news.rsfix.test:<PORT>/api/config  -> keys=[theme, features]
+
+9. FRONTEND / BACKEND RELATIONSHIPS & HOSTS
+------------------------------------------------------------------------------
+  Hosts contacted (request count):
+    [1P] news.rsfix.test:<PORT>                      x3
+  First-party registrable domain (approx): rsfix.test:<PORT>
+
+10. SCRIPTS, MODULES & DEPENDENCIES
+------------------------------------------------------------------------------
+  No common framework globals detected.
+  Scripts: total=2  external=1  inline=1
+  External scripts (host-grouped):
+    [1P] news.rsfix.test:<PORT>  (1)
+        /static/app.js
+
+11. SOURCE MAPS
+------------------------------------------------------------------------------
+  No source maps were referenced or fetched.
+
+12. NETWORK ACTIVITY & DATA FLOWS
+------------------------------------------------------------------------------
+  Requests by resource type: document=1  script=1  fetch=1
+  No third-party hosts observed.
+
+13. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
+------------------------------------------------------------------------------
+  Request initiators (who triggered each request, sampled):
+    by initiator type: other=1  parser=1  script=1
+    * /api/config   <- script (news.rsfix.test:<PORT>/static/app.js)
+
+14. COOKIES & BROWSER STORAGE (names/keys only; values redacted)
+------------------------------------------------------------------------------
+  Session cookies applied for scan: 0
+  document.cookie names (page-visible): (none)
+  localStorage keys: (none)
+  sessionStorage keys: (none)
+
+15. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
+------------------------------------------------------------------------------
+  No credential/secret patterns matched in observed resources.
+  (Absence of a match is NOT proof of absence - see 'Not observed' below.)
+
+16. FINDINGS BY CONFIDENCE
+------------------------------------------------------------------------------
+  CONFIRMED (directly observed):
+    - Target responded to authenticated request: HTTP 200 at http://news.rsfix.test:<PORT>/article.
+    - 3 network request(s) across 1 host(s) were directly observed.
+    - 1 distinct API/data endpoint(s) were observed being called by the page.
+
+  INFERRED (reasoned from evidence - verify):
+    - Authenticated and guest content volume are similar (Δ~0 words) -> paywall gating not clearly reflected in raw text (INFERENCE; may be client-side obscuring or server gating).
+
+  UNVERIFIED / UNRESOLVED (observed, not confirmed):
+    (none)
+
+  NOT OBSERVED / UNKNOWN:
+    - Server-side entitlement/authorization logic: NOT OBSERVABLE from the client. This tool cannot confirm whether the server enforces access - only what the browser sees.
+    - No obvious entitlement/subscription API endpoint was observed by name (UNKNOWN - may be server-rendered or named differently).
+    - Whether any observed endpoint is exploitable for access-without-payment: NOT TESTED (this tool only maps and observes; it does not attempt bypass).
+
+
+17. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
+------------------------------------------------------------------------------
+
+==============================================================================
+END OF REPORT - 3 requests | 1 hosts | 1 API endpoints | 0 confirmed + 0 suspected secret findings
+All findings are evidence-based observations from this scan. Nothing is fabricated.
+==============================================================================

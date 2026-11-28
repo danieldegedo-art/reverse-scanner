@@ -1,0 +1,75 @@
+"use strict";
+
+// Launches the real Electron app headlessly against the fixture server.
+//
+// - Isolated userData per run (RS_USER_DATA) so tests never read or overwrite
+//   the operator's real Session State.
+// - *.test hostnames resolve to the local fixture server (RS_HOST_RULES).
+// - Linux without a display runs under `xvfb-run -a`.
+// - Root (e.g. CI containers) requires --no-sandbox; otherwise the sandbox stays on.
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn, spawnSync } = require("child_process");
+
+const ROOT = path.resolve(__dirname, "..", "..");
+
+function electronBinary() {
+  try { return require("electron"); } catch (e) { return null; }
+}
+
+function haveXvfb() {
+  if (process.platform !== "linux" || process.env.DISPLAY) return false;
+  return spawnSync("sh", ["-c", "command -v xvfb-run"], { stdio: "ignore" }).status === 0;
+}
+
+function e2eAvailable() {
+  const bin = electronBinary();
+  if (!bin || !fs.existsSync(bin)) return { ok: false, reason: "electron binary not installed (run npm install)" };
+  if (process.platform === "linux" && !process.env.DISPLAY && !haveXvfb()) return { ok: false, reason: "no DISPLAY and no xvfb-run" };
+  return { ok: true };
+}
+
+function tmpDir(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix || "rs-e2e-")); }
+
+// Run one headless scan. Returns { code, stdout, stderr, report, reportPath, userData }.
+function runScan(opts) {
+  const o = Object.assign({ timeoutMs: 120000 }, opts);
+  const bin = electronBinary();
+  const userData = o.userData || tmpDir("rs-userdata-");
+  const outDir = o.outDir || tmpDir("rs-out-");
+  const reportPath = path.join(outDir, "report.txt");
+  const flags = [];
+  if (process.getuid && process.getuid() === 0) flags.push("--no-sandbox");
+  const env = Object.assign({}, process.env, {
+    RS_TEST: "1",
+    RS_USER_DATA: userData,
+    RS_HOST_RULES: "MAP *.test 127.0.0.1",
+    RS_SMOKE_URL: o.url,
+    RS_SMOKE_OUT: reportPath,
+    ELECTRON_DISABLE_SECURITY_WARNINGS: "1",
+  }, o.env || {});
+  if (o.certSha256) env.RS_TEST_CERT_SHA256 = o.certSha256;
+  if (o.seedStatePath) env.RS_SEED_STATE = o.seedStatePath;
+
+  const useXvfb = haveXvfb();
+  const cmd = useXvfb ? "xvfb-run" : bin;
+  const args = useXvfb ? ["-a", bin].concat(flags, [ROOT]) : flags.concat([ROOT]);
+
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { env, cwd: ROOT });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    const killer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (e) {} }, o.timeoutMs);
+    child.on("close", (code) => {
+      clearTimeout(killer);
+      let report = null;
+      try { report = fs.readFileSync(reportPath, "utf-8"); } catch (e) {}
+      resolve({ code, stdout, stderr, report, reportPath, outDir, userData });
+    });
+  });
+}
+
+module.exports = { runScan, e2eAvailable, tmpDir, ROOT };
