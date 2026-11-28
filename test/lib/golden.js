@@ -15,6 +15,7 @@ function normalizeReport(text) {
     .replace(/(\.test):\d{2,5}\b/g, "$1:<PORT>")
     .replace(/127\.0\.0\.1:\d{2,5}\b/g, "127.0.0.1:<PORT>")
     .replace(/(Duration:\s+)\d+(?:\.\d+)?s/g, "$1<DUR>")
+    .replace(/waitedMs=\d+/g, "waitedMs=<MS>")
     .replace(/\/tmp\/[A-Za-z0-9._\/-]+/g, "<TMP>");
 }
 

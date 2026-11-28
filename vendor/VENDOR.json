@@ -1,0 +1,11 @@
+{
+  "psl": {
+    "file": "vendor/psl/public_suffix_list.dat",
+    "description": "Public Suffix List (ICANN + PRIVATE sections), used for registrable-domain (eTLD+1) first/third-party classification",
+    "source": "https://raw.githubusercontent.com/publicsuffix/list/main/public_suffix_list.dat",
+    "license": "MPL-2.0",
+    "sha256": "92bb44fa2f00c134a669a60afaaace0ba2a60910e961192674baee810a3dd464",
+    "fetched": "2026-11-28",
+    "note": "publicsuffix.org (the canonical source) was unreachable from the build environment, so this copy came from the list's official GitHub repository. Refresh from https://publicsuffix.org/list/public_suffix_list.dat when possible and update sha256."
+  }
+}

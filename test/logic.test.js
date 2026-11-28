@@ -131,7 +131,10 @@ console.log("\n[report] full build with synthetic evidence");
 
   const report = buildReport(data);
   ok("report is a non-trivial string", typeof report === "string" && report.length > 1500);
-  ok("has all 16 numbered sections", [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16].every((n) => report.includes("\n" + n + ". ") || report.includes(n + ". ")));
+  // Each numbered section heading must start its own line (v1's check matched
+  // "1. " inside "11. " and passed trivially).
+  const headings = report.split("\n").filter((l) => /^\d+\. [A-Z]/.test(l)).map((l) => parseInt(l, 10));
+  ok("has all 18 numbered sections, in order", headings.length === 18 && headings.every((n, i) => n === i + 1));
   ok("includes target URL", report.includes("news.example.com/premium/story"));
   ok("reports the observed API endpoint", report.includes("/api/v2/entitlements"));
   ok("marks Stripe as third party", report.includes("Stripe (payments)"));

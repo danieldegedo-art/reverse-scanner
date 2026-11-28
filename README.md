@@ -34,6 +34,11 @@ directory, so tests never touch a real saved session.
 Golden files live in `test/golden/`; regenerate with `RS_UPDATE=1 npm test` and
 review the diff.
 
+Test-mode-only debugging aids (ignored unless `RS_TEST=1` on an unpackaged app):
+`RS_CDP_TRACE=<prefix>` writes every Network CDP event per pass to
+`<prefix>.<pass>.ndjson`, and smoke runs write `<report>.evidence.json` next to
+the report.
+
 ## Design documents
 
 - `docs/IMPLEMENTATION_PLAN.md` – the v2 plan (milestones M0–M11)

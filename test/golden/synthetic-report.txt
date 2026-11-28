@@ -4,8 +4,8 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Tool:                     reverse-scanner v1.0.0
   Generated:                <TS>
   Target URL:               https://news.example.com/premium/story
-  Authenticated session:    YES (saved Session State applied)
-    Session cookies:        3
+  Authenticated session:    YES (3 of 3 saved cookies applied)
+    Saved session cookies:  3
     Session origins:        https://news.example.com
     Session saved at:       <TS>
   Scan started:             <TS>
@@ -15,7 +15,8 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
 SCOPE & ETHICS: This report contains only evidence observed during an
 authorized scan of a target the operator is permitted to test. Findings are
 passive observations (no brute force, fuzzing, or endpoint guessing was used).
-Sensitive values are redacted. Verify every finding before acting on it.
+Sensitive values (secrets, tokens, query values, credentials) are redacted.
+Verify every finding before acting on it.
 
 1. SCAN SUMMARY
 ------------------------------------------------------------------------------
@@ -32,7 +33,34 @@ Sensitive values are redacted. Verify every finding before acting on it.
     * Single authenticated page load.
     * One guest comparison load.
 
-2. WEBSITE ARCHITECTURE & PAGE STRUCTURE
+2. CAPTURE COVERAGE & LIMITS
+------------------------------------------------------------------------------
+  Pass "session":
+    clearPartition: ok
+    cookieRestore:  ok (applied=3, total=3, failed=0, skipped=0)
+    debugger:       ok
+    network:        ok
+    page:           ok
+    navigation:     ok
+    settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
+    domscan:        ok
+    bodies:         ok (captured=2, failed=0, truncated=1, skippedCap=0, skippedType=4, skippedNoBody=0)
+  Pass "guest":
+    clearPartition: ok
+    debugger:       ok
+    network:        ok
+    page:           ok
+    navigation:     ok
+    settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
+    domscan:        ok
+    bodies:         ok (captured=1, failed=0, truncated=0, skippedCap=0, skippedType=2, skippedNoBody=0)
+  Limits in effect: body 3 MB each, 40 MB / 400 bodies per pass;
+    settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
+    navigation 30s; source maps 5 x 15 MB.
+  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside
+  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.
+
+3. WEBSITE ARCHITECTURE & PAGE STRUCTURE
 ------------------------------------------------------------------------------
   Final URL:                https://news.example.com/premium/story
   Origin / host:            https://news.example.com  (news.example.com)
@@ -54,14 +82,15 @@ Sensitive values are redacted. Verify every finding before acting on it.
   Forms:
     * POST https://news.example.com/subscribe  fields=[email:email, plan:hidden]
 
-3. PAYWALL COMPONENTS & BEHAVIOR
+4. PAYWALL COMPONENTS & BEHAVIOR
 ------------------------------------------------------------------------------
-  DOM paywall-indicator keyword hits (class/id/testid):
+  DOM paywall-indicator keyword hits (whole tokens in class/id/testid, data-paywall):
     subscribe           3
     paywall             2
     premium             1
   Overlay/blocking elements (fixed, high z-index, >40% viewport): 1
   Blurred content elements (CSS filter: blur): 2
+  Line-clamped elements (-webkit-line-clamp): 0
   Sample matched elements:
     * <div> matched 'paywall'  id=paywall  class/id='paywall-overlay'
 
@@ -69,40 +98,44 @@ Sensitive values are redacted. Verify every finding before acting on it.
     * @type=NewsArticle  isAccessibleForFree=false
         hasPart @type=WebPageElement  isAccessibleForFree=false  cssSelector=.paywall
 
-4. ACCESS STATES & CONTENT-LOADING (authenticated vs guest)
+5. ACCESS STATES & CONTENT-LOADING (session vs guest)
 ------------------------------------------------------------------------------
-  AUTHENTICATED pass (saved session):
+  SESSION pass:
     HTTP status: 200   final URL: https://news.example.com/premium/story
     Body text length: 5200   ~words: 900   paragraphs: 22   articles: 1
-    Text sample: "The full premium article text..."
-  GUEST pass (no session, clean partition):
+    Requests observed: 3
+  GUEST pass (no session, clean partition, same capture and timing):
     HTTP status: 200   final URL: https://news.example.com/premium/story
     Body text length: 1200   ~words: 180   paragraphs: 4
     Paywall indicators (guest): 6   overlays: 1   blurred: 2
-  OBSERVED DELTA (authenticated - guest):
+    Requests observed: 2
+  OBSERVED DELTA (session - guest):
     Δ words: 720    Δ body-text chars: 4000    Δ paywall indicators: 0
+  Endpoint differences (method host path; status per pass): 2
+    * GET news.example.com/api/v2/entitlements   session=200  guest=403
+    * POST api.stripe.com/v1/payment_intents   session=200  guest=(not requested)
 
-5. NAVIGATION, USER FLOW & REDIRECTS
+6. NAVIGATION, USER FLOW & REDIRECTS
 ------------------------------------------------------------------------------
-  Main-frame redirect chain (authenticated):
+  Main-frame redirect chain (session):
     1. [200] https://news.example.com/premium/story
 
-6. ENDPOINT & API MAP (observed requests only)
+7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------
-  API / data endpoints (XHR/fetch/JSON/GraphQL): 2
+  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): 2
     [1P] GET   news.example.com/api/v2/entitlements
           status=200  type=application/json  params=[articleId]
     [3P] POST  api.stripe.com/v1/payment_intents
           status=200  type=application/json  params=[amount,currency]
 
-7. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
+8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   Payment/billing providers contacted:
     * api.stripe.com   (Stripe (payments))
 
   Endpoints by lifecycle stage:
     (endpoints/statuses/fields = OBSERVED; stage label = heuristic INFERENCE from
-     path & field names - verify against the real endpoint before relying on it)
+     whole path & field-name tokens - verify against the real endpoint before relying on it)
     CATALOG / PRICING:
       [1P]  GET   news.example.com/api/v2/entitlements  (200)
             fields: [plan]
@@ -132,22 +165,22 @@ Sensitive values are redacted. Verify every finding before acting on it.
   (NOT OBSERVED). Load the real checkout route to capture the purchase lifecycle.
   No bypass is attempted or implied.
 
-8. REQUEST / RESPONSE STRUCTURE SUMMARIES
+9. REQUEST / RESPONSE STRUCTURE SUMMARIES
 ------------------------------------------------------------------------------
   Requests carrying a body (keys only, values redacted):
     * POST api.stripe.com/v1/payment_intents  body-keys=[amount, currency]
   JSON responses (top-level keys only):
-    * news.example.com/api/v2/entitlements  -> keys=[entitled, plan]
-    * api.stripe.com/v1/payment_intents  -> keys=[id, client_secret]
+    * news.example.com/api/v2/entitlements  [200]  -> keys=[entitled, plan]
+    * api.stripe.com/v1/payment_intents  [200]  -> keys=[id, client_secret]
 
-9. FRONTEND / BACKEND RELATIONSHIPS & HOSTS
+10. FRONTEND / BACKEND RELATIONSHIPS & HOSTS
 ------------------------------------------------------------------------------
   Hosts contacted (request count):
     [1P] news.example.com                           x2
     [3P] api.stripe.com                             x1   -> Stripe (payments)
-  First-party registrable domain (approx): example.com
+  First-party registrable domain (Public Suffix List): example.com
 
-10. SCRIPTS, MODULES & DEPENDENCIES
+11. SCRIPTS, MODULES & DEPENDENCIES
 ------------------------------------------------------------------------------
   Detected frameworks/libraries (runtime globals): React, Stripe.js, Google Tag Manager
   Scripts: total=12  external=8  inline=4
@@ -157,35 +190,39 @@ Sensitive values are redacted. Verify every finding before acting on it.
     [1P] news.example.com  (1)
         /app.js  [module]  [SRI]
 
-11. SOURCE MAPS
+12. SOURCE MAPS
 ------------------------------------------------------------------------------
   * https://news.example.com/app.js.map
       fetched=yes (HTTP 200, 50000 bytes)   original sources=12
       sample sources: index.js, paywall.js
   NOTE: Exposed source maps let anyone reconstruct original (pre-minified) source.
 
-12. NETWORK ACTIVITY & DATA FLOWS
+13. NETWORK ACTIVITY & DATA FLOWS
 ------------------------------------------------------------------------------
   Requests by resource type: document=1  xhr=1  fetch=1
   Third-party services involved:
     * Stripe (payments)  (1 host[s])
 
-13. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
+14. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
 ------------------------------------------------------------------------------
   Request initiators (who triggered each request, sampled):
     by initiator type: other=1  script=2
     * /api/v2/entitlements   <- script (news.example.com/app.js)
     * /v1/payment_intents   <- script (js.stripe.com/v3/)
 
-14. COOKIES & BROWSER STORAGE (names/keys only; values redacted)
+15. COOKIES & BROWSER STORAGE (names/keys only; values redacted)
 ------------------------------------------------------------------------------
-  Session cookies applied for scan: 3
-    names: sid, csrf, pref
+  Session cookies applied for scan: 3 of 3
+    saved cookie names: sid, csrf, pref
   document.cookie names (page-visible): sid, pref
   localStorage keys: auth_token, theme
   sessionStorage keys: nav
+  Authentication evidence:
+    * OBSERVED: saved session cookies applied (3)
+    * OBSERVED: CSRF/XSRF request header
+    * INFERRED: token-like localStorage keys: auth_token
 
-15. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
+16. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
 ------------------------------------------------------------------------------
   CONFIRMED exposure patterns (1):
     [CRITICAL] Stripe SECRET key
@@ -210,22 +247,22 @@ Sensitive values are redacted. Verify every finding before acting on it.
         note     : public-by-design value; not a leak by itself, but verify restrictions.
 
 
-16. FINDINGS BY CONFIDENCE
+17. FINDINGS BY CONFIDENCE
 ------------------------------------------------------------------------------
   CONFIRMED (directly observed):
-    - Target responded to authenticated request: HTTP 200 at https://news.example.com/premium/story.
+    - Target responded to the session request: HTTP 200 at https://news.example.com/premium/story.
     - 3 network request(s) across 2 host(s) were directly observed.
     - 2 distinct API/data endpoint(s) were observed being called by the page.
     - schema.org isAccessibleForFree marker present in page JSON-LD.
-    - 1 blocking overlay element(s) (fixed, high z-index) present in authenticated DOM.
+    - 1 blocking overlay element(s) (fixed, high z-index) present in the DOM (may also be consent/cookie banners).
     - 2 element(s) with CSS blur present (common 'teaser' paywall technique).
     - Secret pattern 'Stripe SECRET key' matched in https://news.example.com/app.js (value redacted).
     - Front-end stack fingerprints: React, Stripe.js, Google Tag Manager.
 
   INFERRED (reasoned from evidence - verify):
-    - Authenticated view exposes ~720 more words than guest view -> session likely unlocks gated content (INFERENCE from content delta).
-    - Page exhibits paywall characteristics (indicators/provider/JSON-LD) -> this is a gated/paywalled surface (INFERENCE from combined signals).
-    - Authentication appears to use: session cookies, CSRF/XSRF header (INFERENCE from observed headers/cookies/storage).
+    - Session view exposes ~720 more words than guest view -> session likely unlocks gated content (INFERENCE from content delta).
+    - Page exhibits paywall characteristics from 3 independent signal families (DOM keyword tokens, JSON-LD isAccessibleForFree=false, overlay/blur) -> this is a gated/paywalled surface (INFERENCE from combined signals).
+    - Authentication may use: token-like localStorage keys: auth_token (INFERENCE from storage key names).
     - Possible secret near 'password' in inline <script> #1 - low confidence, treat as INFERENCE until verified.
 
   UNVERIFIED / UNRESOLVED (observed, not confirmed):
@@ -237,7 +274,7 @@ Sensitive values are redacted. Verify every finding before acting on it.
     - Whether any observed endpoint is exploitable for access-without-payment: NOT TESTED (this tool only maps and observes; it does not attempt bypass).
 
 
-17. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
+18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
 ------------------------------------------------------------------------------
   * Authenticated navigation completed.
 

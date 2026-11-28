@@ -4,7 +4,7 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Tool:                     reverse-scanner v1.0.0
   Generated:                <TS>
   Target URL:               http://news.rsfix.test:<PORT>/article
-  Authenticated session:    NO
+  Authenticated session:    NO (no saved Session State)
   Scan started:             <TS>
   Scan finished:            <TS>
   Duration:                 <DUR>
@@ -12,11 +12,12 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
 SCOPE & ETHICS: This report contains only evidence observed during an
 authorized scan of a target the operator is permitted to test. Findings are
 passive observations (no brute force, fuzzing, or endpoint guessing was used).
-Sensitive values are redacted. Verify every finding before acting on it.
+Sensitive values (secrets, tokens, query values, credentials) are redacted.
+Verify every finding before acting on it.
 
 1. SCAN SUMMARY
 ------------------------------------------------------------------------------
-  - Target reachable with session: YES (HTTP 200)
+  - Target reachable (no session): YES (HTTP 200)
   - Network requests observed: 3
   - Distinct hosts contacted: 1
   - XHR/fetch (API-style) requests: 1
@@ -26,12 +27,31 @@ Sensitive values are redacted. Verify every finding before acting on it.
   - Payment/billing-relevant endpoints observed: 0
 
   Methodology notes:
-    * Single authenticated page load of the target URL (no crawling, no endpoint guessing, no fuzzing).
-    * One lightweight guest load for access comparison.
-    * Network, DOM, storage and response bodies captured via Chrome DevTools Protocol.
-    * Secrets scanned from captured bodies, inline scripts, storage values, request URLs and first-party source maps.
+    * One page load of the target URL without a session (no crawling, no endpoint guessing, no fuzzing).
+    * No guest comparison: without a saved session the primary load already is the guest view.
+    * Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.
+    * Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs and first-party source maps.
 
-2. WEBSITE ARCHITECTURE & PAGE STRUCTURE
+2. CAPTURE COVERAGE & LIMITS
+------------------------------------------------------------------------------
+  Pass "guest-primary":
+    clearPartition: ok
+    debugger:       ok
+    network:        ok
+    page:           ok
+    navigation:     ok
+    settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
+    domscan:        ok
+    bodies:         ok (captured=3, failed=0, truncated=0, skippedCap=0, skippedType=0, skippedNoBody=0, unfinished=0, capturedLate=0, statusFromExtraInfo=0)
+  DOM paywall scan: 0 of 0 candidate elements
+  Inline scripts captured for secret scan: 1 of 1
+  Limits in effect: body 3 MB each, 40 MB / 400 bodies per pass;
+    settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
+    navigation 30s; source maps 5 x 15 MB.
+  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside
+  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.
+
+3. WEBSITE ARCHITECTURE & PAGE STRUCTURE
 ------------------------------------------------------------------------------
   Final URL:                http://news.rsfix.test:<PORT>/article
   Origin / host:            http://news.rsfix.test:<PORT>  (news.rsfix.test:<PORT>)
@@ -48,54 +68,50 @@ Sensitive values are redacted. Verify every finding before acting on it.
   Forms:
     * POST http://news.rsfix.test:<PORT>/subscribe  fields=[email:email]
 
-3. PAYWALL COMPONENTS & BEHAVIOR
+4. PAYWALL COMPONENTS & BEHAVIOR
 ------------------------------------------------------------------------------
   No paywall-indicator keywords matched in element class/id/testid attributes.
   Overlay/blocking elements (fixed, high z-index, >40% viewport): 0
   Blurred content elements (CSS filter: blur): 0
+  Line-clamped elements (-webkit-line-clamp): 0
 
-4. ACCESS STATES & CONTENT-LOADING (authenticated vs guest)
+5. ACCESS STATES & CONTENT-LOADING (guest view only)
 ------------------------------------------------------------------------------
-  AUTHENTICATED pass (saved session):
+  PRIMARY (no session - guest view) pass:
     HTTP status: 200   final URL: http://news.rsfix.test:<PORT>/article
     Body text length: 1136   ~words: 190   paragraphs: 8   articles: 1
-    Text sample: "Basic fixture article Log out Paragraph 1 of the basic fixture article. It talks about nothing in particular so that word counts are stable across runs and machines. Paragraph 2 of the basic fixture article. It talks about nothing in partic"
-  GUEST pass (no session, clean partition):
-    HTTP status: 200   final URL: http://news.rsfix.test:<PORT>/article
-    Body text length: 1136   ~words: 190   paragraphs: 8
-    Paywall indicators (guest): 0   overlays: 0   blurred: 0
-  OBSERVED DELTA (authenticated - guest):
-    Δ words: 0    Δ body-text chars: 0    Δ paywall indicators: 0
+    Requests observed: 3
+  GUEST pass: not performed (no saved session - the primary pass already is the guest view).
 
-5. NAVIGATION, USER FLOW & REDIRECTS
+6. NAVIGATION, USER FLOW & REDIRECTS
 ------------------------------------------------------------------------------
-  No main-frame redirects observed (authenticated pass).
+  No main-frame redirects observed (guest-primary pass).
 
-6. ENDPOINT & API MAP (observed requests only)
+7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------
-  API / data endpoints (XHR/fetch/JSON/GraphQL): 1
+  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): 1
     [1P] GET   news.rsfix.test:<PORT>/api/config
           status=200  type=application/json
 
-7. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
+8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   No payment/billing-relevant endpoints were observed on this page load.
   (The checkout flow may live on another page/route - load the actual
    checkout/upgrade URL to capture it. Nothing here is inferred.)
 
-8. REQUEST / RESPONSE STRUCTURE SUMMARIES
+9. REQUEST / RESPONSE STRUCTURE SUMMARIES
 ------------------------------------------------------------------------------
   No request bodies with parseable keys were observed.
   JSON responses (top-level keys only):
-    * news.rsfix.test:<PORT>/api/config  -> keys=[theme, features]
+    * news.rsfix.test:<PORT>/api/config  [200]  -> keys=[theme, features]
 
-9. FRONTEND / BACKEND RELATIONSHIPS & HOSTS
+10. FRONTEND / BACKEND RELATIONSHIPS & HOSTS
 ------------------------------------------------------------------------------
   Hosts contacted (request count):
     [1P] news.rsfix.test:<PORT>                      x3
-  First-party registrable domain (approx): rsfix.test:<PORT>
+  First-party registrable domain (Public Suffix List): rsfix.test
 
-10. SCRIPTS, MODULES & DEPENDENCIES
+11. SCRIPTS, MODULES & DEPENDENCIES
 ------------------------------------------------------------------------------
   No common framework globals detected.
   Scripts: total=2  external=1  inline=1
@@ -103,53 +119,54 @@ Sensitive values are redacted. Verify every finding before acting on it.
     [1P] news.rsfix.test:<PORT>  (1)
         /static/app.js
 
-11. SOURCE MAPS
+12. SOURCE MAPS
 ------------------------------------------------------------------------------
-  No source maps were referenced or fetched.
+  No first-party source maps were referenced.
 
-12. NETWORK ACTIVITY & DATA FLOWS
+13. NETWORK ACTIVITY & DATA FLOWS
 ------------------------------------------------------------------------------
   Requests by resource type: document=1  script=1  fetch=1
   No third-party hosts observed.
 
-13. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
+14. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
 ------------------------------------------------------------------------------
   Request initiators (who triggered each request, sampled):
     by initiator type: other=1  parser=1  script=1
     * /api/config   <- script (news.rsfix.test:<PORT>/static/app.js)
 
-14. COOKIES & BROWSER STORAGE (names/keys only; values redacted)
+15. COOKIES & BROWSER STORAGE (names/keys only; values redacted)
 ------------------------------------------------------------------------------
   Session cookies applied for scan: 0
   document.cookie names (page-visible): (none)
   localStorage keys: (none)
   sessionStorage keys: (none)
 
-15. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
+16. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
 ------------------------------------------------------------------------------
   No credential/secret patterns matched in observed resources.
   (Absence of a match is NOT proof of absence - see 'Not observed' below.)
 
-16. FINDINGS BY CONFIDENCE
+17. FINDINGS BY CONFIDENCE
 ------------------------------------------------------------------------------
   CONFIRMED (directly observed):
-    - Target responded to authenticated request: HTTP 200 at http://news.rsfix.test:<PORT>/article.
+    - Target responded to the guest (no session) request: HTTP 200 at http://news.rsfix.test:<PORT>/article.
     - 3 network request(s) across 1 host(s) were directly observed.
     - 1 distinct API/data endpoint(s) were observed being called by the page.
 
   INFERRED (reasoned from evidence - verify):
-    - Authenticated and guest content volume are similar (Δ~0 words) -> paywall gating not clearly reflected in raw text (INFERENCE; may be client-side obscuring or server gating).
+    (none)
 
   UNVERIFIED / UNRESOLVED (observed, not confirmed):
     (none)
 
   NOT OBSERVED / UNKNOWN:
     - Server-side entitlement/authorization logic: NOT OBSERVABLE from the client. This tool cannot confirm whether the server enforces access - only what the browser sees.
+    - Authenticated view: NOT AVAILABLE (no saved session), so the access difference could not be measured.
     - No obvious entitlement/subscription API endpoint was observed by name (UNKNOWN - may be server-rendered or named differently).
     - Whether any observed endpoint is exploitable for access-without-payment: NOT TESTED (this tool only maps and observes; it does not attempt bypass).
 
 
-17. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
+18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
 ------------------------------------------------------------------------------
 
 ==============================================================================

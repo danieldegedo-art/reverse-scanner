@@ -21,6 +21,7 @@ function createFixtureServer({ sites, tls } = {}) {
   for (const site of sites || []) for (const h of site.hosts) byHost.set(h.toLowerCase(), site);
   const ports = { http: null, https: null };
   const servers = [];
+  const sockets = new Set();
 
   const origin = (host, proto) => {
     const p = proto || "http";
@@ -58,6 +59,10 @@ function createFixtureServer({ sites, tls } = {}) {
   };
 
   function listen(server) {
+    // Track sockets so stop() can end long-lived responses (SSE, long-poll).
+    server.on(server instanceof https.Server ? "secureConnection" : "connection", (sock) => {
+      sockets.add(sock); sock.on("close", () => sockets.delete(sock));
+    });
     return new Promise((resolve, reject) => {
       server.once("error", reject);
       server.listen(0, "127.0.0.1", () => resolve(server.address().port));
@@ -82,6 +87,7 @@ function createFixtureServer({ sites, tls } = {}) {
       return this;
     },
     async stop() {
+      for (const sock of sockets) { try { sock.destroy(); } catch (e) {} }
       await Promise.all(servers.map((s) => new Promise((r) => {
         try { s.closeAllConnections && s.closeAllConnections(); } catch (e) {}
         s.close(() => r());
