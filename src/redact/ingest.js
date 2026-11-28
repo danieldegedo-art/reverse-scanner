@@ -1,0 +1,249 @@
+"use strict";
+
+// Redaction at ingest.
+//
+// Every CDP event and every in-page result passes through here BEFORE it is
+// written to the journal or seen by a collector. Raw values never leave this
+// module (and the body worker); everything downstream sees redacted data.
+//
+//  - URLs anywhere (url, documentURL, initiator stacks, redirect responses,
+//    frames) -> redactUrl()
+//  - header values: an allowlist of security-relevant headers is kept verbatim
+//    (location/referer/link are URL-redacted); Cookie and Set-Cookie keep
+//    names and attributes only; Authorization keeps the scheme; everything
+//    else becomes [REDACTED:len=N]
+//  - request bodies are reduced to key names + body type + length
+//  - WebSocket/EventSource payloads are reduced to length (+ shape)
+//  - a final leak guard masks any known secret shape that slipped through
+
+const { redactUrl, redactedTag, valueShape } = require("./mask");
+const { extractPostKeys } = require("../shared/capture-helpers");
+const { guardValue } = require("./guard");
+
+const KEEP_HEADER_VALUES = new Set([
+  "content-type", "content-length", "content-encoding", "content-language", "content-disposition",
+  "cache-control", "pragma", "expires", "vary", "age", "last-modified", "date",
+  "server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version", "x-generator", "via",
+  "content-security-policy", "content-security-policy-report-only",
+  "strict-transport-security", "x-frame-options", "x-content-type-options", "x-xss-protection",
+  "referrer-policy", "permissions-policy", "feature-policy",
+  "cross-origin-opener-policy", "cross-origin-embedder-policy", "cross-origin-resource-policy",
+  "cross-origin-opener-policy-report-only", "cross-origin-embedder-policy-report-only",
+  "access-control-allow-origin", "access-control-allow-credentials", "access-control-allow-methods",
+  "access-control-allow-headers", "access-control-expose-headers", "access-control-max-age",
+  "access-control-request-method", "access-control-request-headers", "timing-allow-origin",
+  "sourcemap", "x-sourcemap", "x-cache", "x-cache-hits", "cf-cache-status", "x-vercel-cache",
+  "x-nextjs-cache", "x-nextjs-prerender", "x-middleware-rewrite", "x-middleware-redirect", "x-matched-path",
+  "x-robots-tag", "report-to", "reporting-endpoints", "nel", "clear-site-data", "server-timing",
+  "accept-ch", "alt-svc", "x-dns-prefetch-control", "origin-agent-cluster",
+  "accept", "accept-encoding", "accept-language", "user-agent", "sec-fetch-site", "sec-fetch-mode",
+  "sec-fetch-dest", "sec-fetch-user", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform", "sec-gpc", "dnt",
+  "upgrade-insecure-requests", "purpose", "sec-purpose", "x-requested-with", "range", "if-none-match", "if-modified-since",
+  "upgrade", "connection", "sec-websocket-protocol", "sec-websocket-extensions", "sec-websocket-version",
+  "non-authoritative-reason", "x-debug-token-link", "transfer-encoding", "keep-alive",
+]);
+const URL_HEADER_VALUES = new Set(["location", "referer", "origin", "content-location", "refresh"]);
+
+function redactCookieHeader(v) {
+  return String(v).split(/;\s*/).filter(Boolean).map((pair) => {
+    const i = pair.indexOf("=");
+    if (i === -1) return pair.trim().slice(0, 64);
+    return pair.slice(0, i).trim().slice(0, 128) + "=" + redactedTag(pair.slice(i + 1));
+  }).join("; ");
+}
+
+function redactSetCookieLine(line) {
+  const parts = String(line).split(";");
+  const first = parts.shift() || "";
+  const i = first.indexOf("=");
+  const head = i === -1 ? first.trim() : first.slice(0, i).trim() + "=" + redactedTag(first.slice(i + 1));
+  const attrs = parts.map((a) => {
+    const t = a.trim();
+    if (/^domain=/i.test(t) || /^path=/i.test(t) || /^(secure|httponly|partitioned)$/i.test(t) || /^samesite=/i.test(t) || /^max-age=/i.test(t) || /^expires=/i.test(t) || /^priority=/i.test(t)) return t;
+    return t ? t.split("=")[0].slice(0, 32) + (t.includes("=") ? "=" + redactedTag(t.slice(t.indexOf("=") + 1)) : "") : "";
+  }).filter(Boolean);
+  return [head].concat(attrs).join("; ");
+}
+
+function redactLinkHeader(v) {
+  return String(v).replace(/<([^>]*)>/g, (m, u) => "<" + redactUrl(u) + ">");
+}
+
+function redactHeaderValue(name, value) {
+  const n = String(name).toLowerCase();
+  const v = value == null ? "" : String(value);
+  if (n === "cookie") return redactCookieHeader(v);
+  if (n === "set-cookie") return v.split("\n").map(redactSetCookieLine).join("\n");
+  if (n === "authorization" || n === "proxy-authorization") {
+    const m = /^(\S+)\s+(.*)$/.exec(v);
+    return m ? m[1] + " " + redactedTag(m[2]) : redactedTag(v);
+  }
+  if (URL_HEADER_VALUES.has(n)) return v.split("\n").map((x) => (n === "refresh" ? x.replace(/url=(.*)$/i, (mm, u) => "url=" + redactUrl(u.trim())) : redactUrl(x.trim()))).join("\n");
+  if (n === "link") return redactLinkHeader(v);
+  if (KEEP_HEADER_VALUES.has(n)) return guardValue(v.slice(0, 4000));
+  return redactedTag(v);
+}
+
+function redactHeaders(h) {
+  if (!h || typeof h !== "object") return h;
+  const out = {};
+  for (const k of Object.keys(h)) out[k] = redactHeaderValue(k, h[k]);
+  return out;
+}
+
+function redactCallFrames(stack) {
+  if (!stack) return stack;
+  const out = Object.assign({}, stack);
+  if (Array.isArray(stack.callFrames)) out.callFrames = stack.callFrames.slice(0, 10).map((f) => ({ functionName: String(f.functionName || "").slice(0, 80), url: redactUrl(f.url), lineNumber: f.lineNumber, columnNumber: f.columnNumber, scriptId: f.scriptId }));
+  if (stack.parent) out.parent = redactCallFrames(stack.parent);
+  if (stack.parentId) out.parentId = stack.parentId;
+  return out;
+}
+
+function redactInitiator(init) {
+  if (!init) return init;
+  const out = { type: init.type };
+  if (init.url) out.url = redactUrl(init.url);
+  if (init.lineNumber != null) out.lineNumber = init.lineNumber;
+  if (init.stack) out.stack = redactCallFrames(init.stack);
+  if (init.requestId) out.requestId = init.requestId;
+  return out;
+}
+
+function redactRequest(r) {
+  if (!r) return r;
+  const out = Object.assign({}, r);
+  out.url = redactUrl(r.url);
+  if (r.urlFragment) out.urlFragment = redactedTag(r.urlFragment);
+  out.headers = redactHeaders(r.headers);
+  if (r.postData != null || r.hasPostData) {
+    const ct = r.headers && (r.headers["Content-Type"] || r.headers["content-type"]);
+    const pk = extractPostKeys(r.postData, ct);
+    out.postKeys = pk.keys; out.postBodyType = pk.bodyType;
+    out.postDataLength = r.postData != null ? String(r.postData).length : null;
+    out.postDataMissing = r.postData == null;
+  }
+  delete out.postData;
+  delete out.postDataEntries;
+  return out;
+}
+
+function redactResponse(resp) {
+  if (!resp) return resp;
+  const out = Object.assign({}, resp);
+  out.url = redactUrl(resp.url);
+  out.headers = redactHeaders(resp.headers);
+  if (resp.requestHeaders) out.requestHeaders = redactHeaders(resp.requestHeaders);
+  delete out.headersText; delete out.requestHeadersText;
+  return out;
+}
+
+function redactCookieObject(c) {
+  if (!c) return c;
+  const out = Object.assign({}, c);
+  if ("value" in out) { out.valueLength = String(out.value).length; out.valueShape = valueShape(out.value); delete out.value; }
+  return out;
+}
+
+// Redact one CDP event's params. Returns a NEW params object.
+function redactCdpEvent(method, params) {
+  const p = params || {};
+  switch (method) {
+    case "Network.requestWillBeSent": {
+      const out = Object.assign({}, p, { request: redactRequest(p.request) });
+      if (p.documentURL) out.documentURL = redactUrl(p.documentURL);
+      if (p.initiator) out.initiator = redactInitiator(p.initiator);
+      if (p.redirectResponse) out.redirectResponse = redactResponse(p.redirectResponse);
+      return out;
+    }
+    case "Network.responseReceived":
+      return Object.assign({}, p, { response: redactResponse(p.response) });
+    case "Network.requestWillBeSentExtraInfo": {
+      const out = Object.assign({}, p, { headers: redactHeaders(p.headers) });
+      if (Array.isArray(p.associatedCookies)) out.associatedCookies = p.associatedCookies.map((a) => ({ blockedReasons: a.blockedReasons || [], exemptionReason: a.exemptionReason, cookie: redactCookieObject(a.cookie) }));
+      return out;
+    }
+    case "Network.responseReceivedExtraInfo": {
+      const out = Object.assign({}, p, { headers: redactHeaders(p.headers) });
+      delete out.headersText;
+      if (Array.isArray(p.blockedCookies)) out.blockedCookies = p.blockedCookies.map((b) => ({ blockedReasons: b.blockedReasons || [], cookieLine: b.cookieLine ? redactSetCookieLine(b.cookieLine) : null, cookie: redactCookieObject(b.cookie) }));
+      if (Array.isArray(p.exemptedCookies)) out.exemptedCookies = p.exemptedCookies.map((b) => ({ exemptionReason: b.exemptionReason, cookieLine: b.cookieLine ? redactSetCookieLine(b.cookieLine) : null, cookie: redactCookieObject(b.cookie) }));
+      return out;
+    }
+    case "Network.webSocketCreated":
+      return Object.assign({}, p, { url: redactUrl(p.url), initiator: redactInitiator(p.initiator) });
+    case "Network.webSocketWillSendHandshakeRequest":
+      return Object.assign({}, p, { request: { headers: redactHeaders(p.request && p.request.headers) } });
+    case "Network.webSocketHandshakeResponseReceived":
+      return Object.assign({}, p, { response: Object.assign({}, p.response, { headers: redactHeaders(p.response && p.response.headers), requestHeaders: redactHeaders(p.response && p.response.requestHeaders), headersText: undefined, requestHeadersText: undefined }) });
+    case "Network.webSocketFrameSent":
+    case "Network.webSocketFrameReceived": {
+      const d = p.response && p.response.payloadData;
+      return Object.assign({}, p, { response: { opcode: p.response && p.response.opcode, mask: p.response && p.response.mask, payloadLength: d == null ? 0 : String(d).length, payloadShape: p.response && p.response.opcode === 1 ? valueShape(d) : "binary" } });
+    }
+    case "Network.eventSourceMessageReceived":
+      return Object.assign({}, p, { data: undefined, dataLength: p.data == null ? 0 : String(p.data).length, dataShape: valueShape(p.data), eventId: p.eventId ? redactedTag(p.eventId) : p.eventId });
+    case "Network.loadingFailed":
+    case "Network.loadingFinished":
+    case "Network.dataReceived":
+    case "Network.requestServedFromCache":
+      return p;
+    case "Page.frameNavigated":
+      return Object.assign({}, p, { frame: Object.assign({}, p.frame, { url: redactUrl(p.frame && p.frame.url), urlFragment: undefined, unreachableUrl: p.frame && p.frame.unreachableUrl ? redactUrl(p.frame.unreachableUrl) : undefined }) });
+    case "Page.navigatedWithinDocument":
+    case "Page.frameRequestedNavigation":
+    case "Page.windowOpen":
+    case "Page.frameScheduledNavigation":
+      return Object.assign({}, p, { url: redactUrl(p.url) });
+    case "Page.frameAttached":
+      return Object.assign({}, p, { stack: redactCallFrames(p.stack) });
+    case "Page.javascriptDialogOpening":
+      return Object.assign({}, p, { url: redactUrl(p.url), message: guardValue(String(p.message || "").slice(0, 200)), defaultPrompt: undefined });
+    default:
+      return deepRedact(p, 0);
+  }
+}
+
+// Generic fallback: redact URL-ish fields and guard every string.
+function deepRedact(v, depth) {
+  if (depth > 8 || v == null) return v;
+  if (typeof v === "string") return guardValue(v.length > 4000 ? v.slice(0, 4000) : v);
+  if (Array.isArray(v)) return v.slice(0, 500).map((x) => deepRedact(x, depth + 1));
+  if (typeof v === "object") {
+    const out = {};
+    for (const k of Object.keys(v)) {
+      const val = v[k];
+      if (typeof val === "string" && /(^|[a-z])(url|URL|Url)$/.test(k)) out[k] = redactUrl(val);
+      else if (k === "headers" && val && typeof val === "object") out[k] = redactHeaders(val);
+      else out[k] = deepRedact(val, depth + 1);
+    }
+    return out;
+  }
+  return v;
+}
+
+// Redact the in-page DOM scan result. Raw inline-script contents and storage
+// values are removed here (they are secret-scanned by the body worker first).
+function redactDomResult(dom) {
+  if (!dom || typeof dom !== "object") return dom;
+  const d = JSON.parse(JSON.stringify(dom));
+  if (d.location) { d.location.href = redactUrl(d.location.href); d.location.origin = redactUrl(d.location.origin); delete d.location.pathname; }
+  if (d.referrer) d.referrer = redactUrl(d.referrer);
+  if (d.links && Array.isArray(d.links.sample)) d.links.sample = d.links.sample.map((l) => Object.assign({}, l, { href: redactUrl(l.href) }));
+  if (d.scripts && Array.isArray(d.scripts.external)) d.scripts.external = d.scripts.external.map((s) => Object.assign({}, s, { src: redactUrl(s.src) }));
+  if (Array.isArray(d.stylesheets)) d.stylesheets = d.stylesheets.map(redactUrl);
+  if (Array.isArray(d.iframes)) d.iframes = d.iframes.map((f) => Object.assign({}, f, { src: f.src ? redactUrl(f.src) : f.src }));
+  if (Array.isArray(d.forms)) d.forms = d.forms.map((f) => Object.assign({}, f, { action: f.action ? redactUrl(f.action) : f.action }));
+  if (d.paywall && Array.isArray(d.paywall.providerScripts)) d.paywall.providerScripts = d.paywall.providerScripts.map(redactUrl);
+  if (Array.isArray(d.inlineSourceMaps)) d.inlineSourceMaps = d.inlineSourceMaps.map((m) => (String(m).startsWith("data:") ? "data:[inline]" : redactUrl(m)));
+  if (Array.isArray(d.inlineScripts)) d.inlineScripts = d.inlineScripts.map((s) => ({ index: s.index, length: s.length }));
+  if (Array.isArray(d.storageValues)) {
+    d.storageShapes = d.storageValues.map((e) => ({ kind: e.kind, key: guardValue(String(e.key).slice(0, 200)), length: String(e.value).length, shape: valueShape(e.value) }));
+    delete d.storageValues;
+  }
+  if (d.meta) for (const k of Object.keys(d.meta)) d.meta[k] = /url|image/i.test(k) ? redactUrl(d.meta[k]) : guardValue(String(d.meta[k]));
+  if (d.storage) for (const k of ["localStorageKeys", "sessionStorageKeys", "documentCookieNames"]) if (Array.isArray(d.storage[k])) d.storage[k] = d.storage[k].map((x) => guardValue(String(x).slice(0, 200)));
+  return d;
+}
+
+module.exports = { redactCdpEvent, redactHeaders, redactHeaderValue, redactSetCookieLine, redactCookieHeader, redactDomResult, deepRedact, KEEP_HEADER_VALUES };

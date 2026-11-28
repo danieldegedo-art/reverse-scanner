@@ -1,0 +1,576 @@
+"use strict";
+
+// Report builder. Pure: takes the collected scan `data` and returns the
+// structured .txt report as a string. No conclusion is emitted unless the
+// underlying evidence is present in `data` (nothing is hardcoded or invented).
+// Every URL is printed through redactUrl(); a capture step that failed or was
+// capped is reported as NOT CAPTURED (reason), never as "none found".
+
+const { redactUrl } = require("../redact/mask");
+
+const SEV_LABEL = { critical: "CRITICAL", high: "HIGH", medium: "MEDIUM", low: "LOW", info: "INFO" };
+
+function pad(s, n) { s = String(s); return s.length >= n ? s : s + " ".repeat(n - s.length); }
+function line(ch) { return (ch || "=").repeat(78); }
+function h1(t) { return line("=") + "\n" + t + "\n" + line("="); }
+function h2(t) { return "\n" + t + "\n" + line("-"); }
+function bullet(s) { return "  - " + s; }
+function kv(k, v) { return "  " + pad(k + ":", 26) + (v == null ? "(unknown)" : v); }
+
+const {
+  regDomain, classifyThirdParty, parseUrl, hostPath, payStages, payClassify, makeFirstParty, apiEndpoints: deriveApiEndpoints, hostCounts, isFalseLike,
+  PAYMENT_HOST, PAYMENT_STAGES, PAYFLOW_ID_RE, tokensOf,
+} = require("../analyzers/derive");
+const ru = (u) => redactUrl(u);
+const { buildSummary } = require("../analyzers/summary");
+
+// Coverage helpers ----------------------------------------------------------
+function stepOf(data, pass, name) {
+  const cov = (data.coverage || []).find((c) => c.pass === pass);
+  return cov && cov.steps ? cov.steps[name] : null;
+}
+function stepText(st) {
+  if (!st) return "not run";
+  const extra = Object.keys(st).filter((k) => k !== "status").map((k) => k + "=" + st[k]).join(", ");
+  return st.status + (extra ? " (" + extra + ")" : "");
+}
+function notCaptured(reason) { return "  NOT CAPTURED (" + reason + ") - absence of findings here is NOT evidence of absence."; }
+
+
+// Report model: { title, header: [lines], sections: [{ n, title, lines }], footer: [lines] }.
+// buildReportModel() builds it; renderTxt() turns it into the .txt report.
+// Other renderers (Markdown/HTML) consume the same model, so formats agree.
+function buildReportModel(data) {
+  const model = { title: "REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT", header: [], sections: [], footer: [] };
+  let L = model.header;
+  const push = (s) => L.push(s == null ? "" : s);
+  const section = (title) => {
+    const m = /^(\d+)\.\s+(.*)$/.exec(title);
+    const sec = { n: m ? parseInt(m[1], 10) : model.sections.length + 1, title, lines: [] };
+    model.sections.push(sec);
+    L = sec.lines;
+  };
+  const footer = () => { L = model.footer; };
+  const meta = data.meta || {};
+  const scan = data.scan || {};
+  const auth = data.auth || {};
+  const guest = data.guest || {};
+  const net = Array.isArray(data.network) ? data.network : [];
+  const secrets = Array.isArray(data.secrets) ? data.secrets : [];
+  const targetUrl = scan.targetUrl || auth.requestedUrl || "(unknown)";
+  const targetHost = (parseUrl(targetUrl) || {}).hostname || "";
+  const targetReg = regDomain(targetHost);
+  const sessionApplied = !!scan.usedSession;
+  const primaryLabel = auth.label || (sessionApplied ? "session" : "guest-primary");
+  const passName = sessionApplied ? "SESSION" : "PRIMARY (no session - guest view)";
+  const reachable = auth.reachable != null ? auth.reachable : auth.ok;
+  const dom = auth.dom || {};
+  const domOk = !!(auth.dom && auth.dom.ok);
+  const domStep = stepOf(data, primaryLabel, "domscan");
+  const domReason = "DOM scan " + (domStep ? domStep.status : (auth.dom && auth.dom.errors && auth.dom.errors[0]) || "not run");
+  const dbgStep = stepOf(data, primaryLabel, "debugger");
+  const netOk = !dbgStep || dbgStep.status === "ok";
+
+  const firstParty = (host) => {
+    const h = String(host || "").replace(/:\d+$/, "");
+    return !!h && (h === targetHost || regDomain(h) === targetReg);
+  };
+
+  // ---------------------------------------------------------------- Header
+  push(h1("REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT"));
+  push(kv("Tool", (meta.name || "reverse-scanner") + " v" + (meta.version || "1.0.0")));
+  push(kv("Generated", meta.generatedAt || new Date().toISOString()));
+  push(kv("Target URL", ru(targetUrl)));
+  const rs = scan.sessionRestore;
+  let sessLine;
+  if (sessionApplied) sessLine = "YES (" + (rs ? rs.applied + " of " + rs.total + " saved cookies applied" : "saved Session State applied") + ")";
+  else if (scan.sessionPresent) sessLine = "NO - a Session State is saved but " + (rs ? "0 of " + rs.total + " cookies" : "no cookies") + " could be applied";
+  else sessLine = "NO (no saved Session State)";
+  push(kv("Authenticated session", sessLine));
+  if (scan.sessionInfo) {
+    push(kv("  Saved session cookies", scan.sessionInfo.cookieCount));
+    if (scan.sessionInfo.origins && scan.sessionInfo.origins.length)
+      push(kv("  Session origins", scan.sessionInfo.origins.map(ru).join(", ")));
+    if (scan.sessionInfo.savedAt) push(kv("  Session saved at", scan.sessionInfo.savedAt));
+  }
+  push(kv("Scan started", scan.startedAt || "(unknown)"));
+  push(kv("Scan finished", scan.finishedAt || "(unknown)"));
+  push(kv("Duration", scan.durationMs != null ? (scan.durationMs / 1000).toFixed(1) + "s" : "(unknown)"));
+  push("");
+  push("SCOPE & ETHICS: This report contains only evidence observed during an");
+  push("authorized scan of a target the operator is permitted to test. Findings are");
+  push("passive observations (no brute force, fuzzing, or endpoint guessing was used).");
+  push("Sensitive values (secrets, tokens, query values, credentials) are redacted.");
+  push("Verify every finding before acting on it.");
+
+  // ------------------------------------------------------------ 1. Summary
+  section("1. SCAN SUMMARY");
+  const fails = secrets.filter((s) => s.confidence === "confirmed" && !s.publicByDesign);
+  const susp = secrets.filter((s) => s.confidence === "suspected");
+  const hosts = new Map();
+  net.forEach((r) => { const h = (parseUrl(r.url) || {}).host; if (h) hosts.set(h, (hosts.get(h) || 0) + 1); });
+  push(bullet("Target reachable" + (sessionApplied ? " with session" : " (no session)") + ": " +
+    (reachable ? "YES (HTTP " + (auth.status || "?") + ")" : "NO" + (auth.loadError ? " - " + auth.loadError : auth.navTimedOut ? " - navigation timed out" : auth.status == null ? " - no main document response observed" : ""))));
+  push(bullet("Network requests observed: " + net.length));
+  push(bullet("Distinct hosts contacted: " + hosts.size));
+  const apiCount = net.filter((r) => /xhr|fetch/i.test(r.resourceType || "")).length;
+  push(bullet("XHR/fetch (API-style) requests: " + apiCount));
+  const pw = (auth.dom && auth.dom.paywall) || {};
+  push(bullet("Paywall indicators in DOM: " + (domOk ? (pw.totalIndicators || 0) +
+    (pw.providerScripts && pw.providerScripts.length ? " (+" + pw.providerScripts.length + " paywall-provider script[s])" : "") : "NOT CAPTURED (" + domReason + ")")));
+  push(bullet("Confirmed secret/credential exposures: " + fails.length));
+  push(bullet("Suspected (needs verification): " + susp.length));
+  const payReqs = net.map(payClassify).filter(Boolean);
+  push(bullet("Payment/billing-relevant endpoints observed: " + payReqs.length));
+  if (scan.notes && scan.notes.length) { push(""); push("  Methodology notes:"); scan.notes.forEach((n) => push("    * " + n)); }
+
+  // ------------------------------------------------------ 2. Coverage
+  section("2. CAPTURE COVERAGE & LIMITS");
+  const covs = data.coverage || [];
+  if (!covs.length) push("  No per-step coverage was recorded for this scan.");
+  covs.forEach((c) => {
+    push("  Pass \"" + c.pass + "\":");
+    Object.keys(c.steps || {}).forEach((k) => push("    " + pad(k + ":", 16) + stepText(c.steps[k])));
+  });
+  if (rs && (rs.failed.length || rs.skipped.length)) {
+    push("  Session cookie restore problems (names only):");
+    rs.failed.slice(0, 20).forEach((f) => push("    * FAILED  " + f.name + " (" + f.domain + "): " + f.reason));
+    rs.skipped.slice(0, 20).forEach((f) => push("    * skipped " + f.name + " (" + f.domain + "): " + f.reason));
+  }
+  if (scan.sessionInfo && scan.sessionInfo.uncapturedOrigins && scan.sessionInfo.uncapturedOrigins.length)
+    push("  Login origins whose storage was NOT captured (not loaded at save time): " + scan.sessionInfo.uncapturedOrigins.map(ru).join(", "));
+  if (dom.caps) {
+    const pc = dom.caps.paywallNodes, ic = dom.caps.inlineScripts;
+    if (pc) push("  DOM paywall scan: " + pc.scanned + " of " + pc.total + " candidate elements" + (pc.capped ? " (CAPPED - remaining elements not scanned)" : ""));
+    if (ic) push("  Inline scripts captured for secret scan: " + ic.captured + " of " + ic.inline + (ic.truncated ? " (" + ic.truncated + " truncated)" : "") + (ic.dropped ? " (" + ic.dropped + " dropped over cap)" : ""));
+  }
+  const smi = data.sourceMapInfo || {};
+  if (smi.overCap) push("  Source maps: " + smi.overCap + " first-party reference(s) over the cap were NOT fetched.");
+  if (smi.skippedThirdParty && smi.skippedThirdParty.length) push("  Source maps: " + smi.skippedThirdParty.length + " third-party reference(s) not fetched (out of scope).");
+  if (smi.error) push("  Source map step error: " + smi.error);
+  const caps = scan.caps;
+  if (caps) {
+    push("  Limits in effect: body " + (caps.maxBodyBytes / 1048576) + " MB each, " + (caps.maxTotalBodyBytesPerPass / 1048576) + " MB / " + caps.maxBodiesPerPass + " bodies per pass;");
+    push("    settle max " + caps.settleMaxMs / 1000 + "s (idle " + caps.settleIdleMs / 1000 + "s, min dwell " + caps.minDwellMs / 1000 + "s, long-lived after " + caps.longLivedMs / 1000 + "s);");
+    push("    navigation " + caps.navTimeoutMs / 1000 + "s; source maps " + caps.maxSourceMaps + " x " + (caps.maxSourceMapBytes / 1048576) + " MB.");
+  }
+  push("  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside");
+  push("  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.");
+
+  // -------------------------------------------- 3. Architecture & structure
+  section("3. WEBSITE ARCHITECTURE & PAGE STRUCTURE");
+  if (!domOk) push(notCaptured(domReason));
+  if (dom.location) {
+    push(kv("Final URL", ru(dom.location.href)));
+    push(kv("Origin / host", ru(dom.location.origin) + "  (" + dom.location.host + ")"));
+  }
+  if (domOk) {
+    push(kv("Page title", dom.title));
+    push(kv("Document charset", dom.charset));
+    push(kv("Referrer", dom.referrer ? ru(dom.referrer) : dom.referrer));
+    if (dom.meta) {
+      const m = dom.meta;
+      if (m.description) push(kv("Meta description", m.description));
+      if (m.generator) push(kv("Generator", m.generator));
+      if (m.viewport) push(kv("Viewport", m.viewport));
+      const og = Object.keys(m).filter((k) => /^og:|^twitter:/.test(k));
+      if (og.length) push(kv("Open Graph / Twitter", og.join(", ")));
+    }
+    if (dom.headings && dom.headings.counts) {
+      push("");
+      push("  Heading hierarchy: " + Object.entries(dom.headings.counts).map(([k, v]) => k + "=" + v).join("  "));
+      if (dom.headings.samples && dom.headings.samples.h1 && dom.headings.samples.h1.length)
+        push("    h1: " + dom.headings.samples.h1.map((t) => '"' + t + '"').join(", "));
+    }
+    if (dom.links) {
+      push("");
+      push("  Links: total=" + dom.links.total + "  internal=" + dom.links.internal + "  external=" + dom.links.external);
+      if (dom.links.externalHosts && dom.links.externalHosts.length)
+        push("    External link hosts: " + dom.links.externalHosts.slice(0, 12).map((x) => x.host + "(" + x.count + ")").join(", "));
+    }
+    push("  Elements: images=" + (dom.imagesCount || 0) + "  iframes=" + ((dom.iframes || []).length) +
+      "  forms=" + ((dom.forms || []).length) + "  stylesheets=" + ((dom.stylesheets || []).length));
+    if (dom.iframes && dom.iframes.length) { push("  iframes:"); dom.iframes.forEach((f) => push("    * " + (f.src ? ru(f.src) : "(inline)") + (f.title ? "  [" + f.title + "]" : ""))); }
+    if (dom.forms && dom.forms.length) {
+      push("  Forms:");
+      dom.forms.forEach((f) => push("    * " + f.method + " " + (f.action ? ru(f.action) : "(self)") + "  fields=[" + f.inputs.map((i) => i.name + ":" + i.type).join(", ") + "]"));
+    }
+  }
+
+  // --------------------------------------------- 4. Paywall components
+  section("4. PAYWALL COMPONENTS & BEHAVIOR");
+  if (!domOk) push(notCaptured(domReason));
+  else {
+    if (pw.providerScripts && pw.providerScripts.length) {
+      push("  Known paywall/membership provider scripts loaded (CONFIRMED):");
+      pw.providerScripts.forEach((s) => push("    * " + ru(s)));
+    }
+    if (pw.indicatorHits && Object.keys(pw.indicatorHits).length) {
+      push("  DOM paywall-indicator keyword hits (whole tokens in class/id/testid, data-paywall):");
+      Object.entries(pw.indicatorHits).sort((a, b) => b[1] - a[1]).forEach(([k, v]) => push("    " + pad(k, 20) + v));
+    } else {
+      push("  No paywall-indicator keywords matched in element class/id/testid attributes.");
+    }
+    push("  Overlay/blocking elements (fixed, high z-index, >40% viewport): " + (pw.overlayElements || 0));
+    push("  Blurred content elements (CSS filter: blur): " + (pw.blurredElements || 0));
+    push("  Line-clamped elements (-webkit-line-clamp): " + (pw.clampedElements || 0));
+    if (pw.indicatorSamples && pw.indicatorSamples.length) {
+      push("  Sample matched elements:");
+      pw.indicatorSamples.slice(0, 12).forEach((s) => push("    * <" + s.tag + "> matched '" + s.matched + "'  id=" + (s.id || "-") + "  class/id='" + s.cls + "'"));
+    }
+    if (dom.jsonld && dom.jsonld.length) {
+      push("");
+      push("  schema.org JSON-LD access signals (CONFIRMED - strong paywall marker):");
+      dom.jsonld.forEach((b) => {
+        push("    * @type=" + (b.type || "?") + (("isAccessibleForFree" in b) ? "  isAccessibleForFree=" + b.isAccessibleForFree : ""));
+        if (b.hasPart) b.hasPart.forEach((p) => push("        hasPart @type=" + (p.type || "?") +
+          "  isAccessibleForFree=" + p.isAccessibleForFree + (p.cssSelector ? "  cssSelector=" + p.cssSelector : "")));
+      });
+    }
+  }
+
+  // ------------------------------- 5. Access states & content loading
+  section("5. ACCESS STATES & CONTENT-LOADING (" + (sessionApplied ? "session vs guest" : "guest view only") + ")");
+  const ac = (auth.dom && auth.dom.content) || {};
+  push("  " + passName + " pass:");
+  push("    HTTP status: " + (auth.status || "?") + "   final URL: " + ru((auth.dom && auth.dom.location && auth.dom.location.href) || auth.finalUrl || "?"));
+  if (domOk) push("    Body text length: " + (ac.bodyTextLength || 0) + "   ~words: " + (ac.wordCountApprox || 0) +
+    "   paragraphs: " + (ac.paragraphCount || 0) + "   articles: " + (ac.articleCount || 0));
+  else push("    Content volume: NOT CAPTURED (" + domReason + ")");
+  push("    Requests observed: " + net.length);
+  const guestOk = guest && guest.attempted && (guest.reachable != null ? guest.reachable : guest.ok);
+  if (guest && guest.attempted) {
+    if (guestOk) {
+      const gc = (guest.dom && guest.dom.content) || {};
+      const gpw = (guest.dom && guest.dom.paywall) || {};
+      const gnet = guest.requests || [];
+      push("  GUEST pass (no session, clean partition, same capture and timing):");
+      push("    HTTP status: " + (guest.status || "?") + "   final URL: " + ru(guest.finalUrl || "?"));
+      push("    Body text length: " + (gc.bodyTextLength || 0) + "   ~words: " + (gc.wordCountApprox || 0) +
+        "   paragraphs: " + (gc.paragraphCount || 0));
+      push("    Paywall indicators (guest): " + (gpw.totalIndicators || 0) + "   overlays: " + (gpw.overlayElements || 0) + "   blurred: " + (gpw.blurredElements || 0));
+      push("    Requests observed: " + (Array.isArray(guest.requests) ? gnet.length : "(not recorded)"));
+      const dWords = (ac.wordCountApprox || 0) - (gc.wordCountApprox || 0);
+      const dText = (ac.bodyTextLength || 0) - (gc.bodyTextLength || 0);
+      push("  OBSERVED DELTA (session - guest):");
+      push("    Δ words: " + dWords + "    Δ body-text chars: " + dText +
+        "    Δ paywall indicators: " + ((pw.totalIndicators || 0) - (gpw.totalIndicators || 0)));
+      // Endpoint-level differences between the two passes (only when the
+      // guest pass recorded its requests).
+      if (Array.isArray(guest.requests)) {
+      const keyOf = (r) => { const u = parseUrl(r.url); return u ? (r.method || "GET") + " " + hostPath(u) : null; };
+      const sMap = new Map(), gMap = new Map();
+      net.forEach((r) => { const k = keyOf(r); if (k) sMap.set(k, r.status); });
+      gnet.forEach((r) => { const k = keyOf(r); if (k) gMap.set(k, r.status); });
+      const diffs = [];
+      for (const [k, st] of sMap) if (!gMap.has(k)) diffs.push(k + "   session=" + (st || "-") + "  guest=(not requested)");
+      else if (gMap.get(k) !== st) diffs.push(k + "   session=" + (st || "-") + "  guest=" + (gMap.get(k) || "-"));
+      for (const [k, st] of gMap) if (!sMap.has(k)) diffs.push(k + "   session=(not requested)  guest=" + (st || "-"));
+      push("  Endpoint differences (method host path; status per pass): " + diffs.length);
+      diffs.slice(0, 25).forEach((d) => push("    * " + d));
+      if (diffs.length > 25) push("    ... and " + (diffs.length - 25) + " more.");
+      }
+    } else {
+      push("  GUEST pass: attempted but not usable (" + (guest.loadError || guest.error || "no main document response") + ").");
+    }
+  } else {
+    push("  GUEST pass: not performed" + (guest && guest.skippedReason ? " (" + guest.skippedReason + ")" : "") + ".");
+  }
+
+  // ---------------------------- 6. Navigation, flow & redirects
+  section("6. NAVIGATION, USER FLOW & REDIRECTS");
+  const rc = auth.redirectChain || [];
+  if (rc.length) { push("  Main-frame redirect chain (" + primaryLabel + "):"); rc.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url))); }
+  else push("  No main-frame redirects observed (" + primaryLabel + " pass).");
+  if (guestOk && guest.redirectChain && guest.redirectChain.length) {
+    push("  Main-frame redirect chain (guest):");
+    guest.redirectChain.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url)));
+  }
+  const subRedirects = net.filter((r) => !r.isDocument && r.redirects && r.redirects.length);
+  if (subRedirects.length) {
+    push("  Subresource redirects (hops before the final URL):");
+    subRedirects.slice(0, 20).forEach((r) => push("    * " + (r.method || "GET") + " " + r.redirects.map((h) => "[" + (h.status || "-") + "] " + ru(h.url)).join(" -> ") + " -> " + ru(r.url)));
+  }
+  const popups = auth.popupsBlocked || [];
+  if (popups.length) { push("  Popup windows requested by the page (denied, not opened): " + popups.length); popups.slice(0, 10).forEach((p) => push("    * " + ru(p.url) + "  (" + p.disposition + ")")); }
+
+  // ---------------------------- 7. Endpoint & API map
+  section("7. ENDPOINT & API MAP (observed requests only)");
+  if (!netOk) push(notCaptured("debugger " + dbgStep.status));
+  const epMap = new Map();
+  net.forEach((r) => {
+    const u = parseUrl(r.url); if (!u) return;
+    const hp = hostPath(u);
+    const key = (r.method || "GET") + " " + hp;
+    let e = epMap.get(key);
+    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname) }; epMap.set(key, e); }
+    e.count++;
+    if (r.status) e.statuses.add(r.status);
+    if (r.mimeType) e.types.add(r.mimeType);
+    if (r.resourceType) e.resourceTypes.add(r.resourceType);
+    u.searchParams.forEach((_, k) => e.params.add(k));
+    (r.postKeys || []).forEach((k) => e.params.add(k));
+  });
+  const apiEndpoints = Array.from(epMap.values())
+    .filter((e) => Array.from(e.resourceTypes).some((t) => /^(xhr|fetch|websocket|eventsource)$/i.test(t)) || /\/api\/|\/v\d+\/|\.json($|\?)|graphql/i.test(e.path) && !Array.from(e.resourceTypes).every((t) => /^(script|stylesheet|image|font|media)$/.test(t)))
+    .sort((a, b) => b.count - a.count);
+  push("  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): " + apiEndpoints.length);
+  apiEndpoints.slice(0, 60).forEach((e) => {
+    push("    " + (e.firstParty ? "[1P]" : "[3P]") + " " + pad(e.method, 5) + " " + e.hp);
+    const parts = [];
+    if (e.statuses.size) parts.push("status=" + Array.from(e.statuses).join("/"));
+    if (e.types.size) parts.push("type=" + Array.from(e.types).slice(0, 2).join("/"));
+    if (e.count > 1) parts.push("x" + e.count);
+    if (e.params.size) parts.push("params=[" + Array.from(e.params).slice(0, 12).join(",") + "]");
+    if (parts.length) push("          " + parts.join("  "));
+  });
+  if (apiEndpoints.length > 60) push("    ... and " + (apiEndpoints.length - 60) + " more (full list truncated).");
+  const failedReqs = net.filter((r) => r.failed && !r.failed.canceled);
+  if (failedReqs.length) {
+    push("  Failed requests (" + failedReqs.length + "):");
+    failedReqs.slice(0, 15).forEach((r) => push("    * " + (r.method || "GET") + " " + hostPath(parseUrl(r.url) || r.url) + "  " + [r.failed.errorText, r.failed.blockedReason && "blocked=" + r.failed.blockedReason, r.failed.corsError && "cors=" + r.failed.corsError].filter(Boolean).join("  ")));
+  }
+
+  // ---------------------------- 8. Payment / billing flow map
+  section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");
+  if (!payReqs.length) {
+    push("  No payment/billing-relevant endpoints were observed on this page load.");
+    push("  (The checkout flow may live on another page/route - load the actual");
+    push("   checkout/upgrade URL to capture it. Nothing here is inferred.)");
+  } else {
+    const provHosts = new Map();
+    net.forEach((r) => { const u = parseUrl(r.url); if (u && PAYMENT_HOST.test(u.hostname)) provHosts.set(u.host, classifyThirdParty(u.hostname) || "payment provider"); });
+    if (provHosts.size) {
+      push("  Payment/billing providers contacted:");
+      Array.from(provHosts.entries()).forEach(([h, c]) => push("    * " + h + "   (" + c + ")"));
+    }
+    push("");
+    push("  Endpoints by lifecycle stage:");
+    push("    (endpoints/statuses/fields = OBSERVED; stage label = heuristic INFERENCE from");
+    push("     whole path & field-name tokens - verify against the real endpoint before relying on it)");
+    const stageOrder = PAYMENT_STAGES.map((s) => s[0]).concat(["provider (unclassified)"]);
+    const byStage = new Map();
+    payReqs.forEach((p) => p.stages.forEach((s) => {
+      if (!byStage.has(s)) byStage.set(s, new Map());
+      const m = byStage.get(s);
+      const key = (p.r.method || "GET") + " " + hostPath(p.u);
+      if (!m.has(key)) m.set(key, { p, statuses: new Set(), names: new Set() });
+      const e = m.get(key);
+      if (p.r.status) e.statuses.add(p.r.status);
+      p.names.forEach((n) => e.names.add(n));
+    }));
+    stageOrder.filter((s) => byStage.has(s)).forEach((s) => {
+      push("    " + s.toUpperCase() + ":");
+      Array.from(byStage.get(s).values()).slice(0, 15).forEach(({ p, statuses, names }) => {
+        const tag = p.provider ? "[PROV]" : firstParty(p.u.hostname) ? "[1P]  " : "[3P]  ";
+        push("      " + tag + pad(p.r.method || "GET", 5) + " " + hostPath(p.u) +
+          (statuses.size ? "  (" + Array.from(statuses).join("/") + ")" : ""));
+        const ids = Array.from(names).filter((n) => PAYFLOW_ID_RE.test(n));
+        if (ids.length) push("            fields: [" + ids.slice(0, 14).join(", ") + "]");
+      });
+    });
+    const reqIds = new Set(), respIds = new Set();
+    payReqs.forEach((p) => {
+      (p.r.postKeys || []).concat(p.qp).forEach((n) => { if (PAYFLOW_ID_RE.test(n)) reqIds.add(n); });
+      (p.r.respSampleKeys || []).forEach((n) => { if (PAYFLOW_ID_RE.test(n)) respIds.add(n); });
+    });
+    push("");
+    push("  Flow identifiers observed (names only, values redacted):");
+    push("    sent in requests:     " + (Array.from(reqIds).slice(0, 40).join(", ") || "(none parsed)"));
+    push("    returned in responses: " + (Array.from(respIds).slice(0, 40).join(", ") || "(none parsed)"));
+    push("");
+    push("  Observed call order (payment-relevant requests, in capture order):");
+    payReqs.slice(0, 30).forEach((p, i) => {
+      push("    " + pad(String(i + 1), 3) + (p.provider ? "[PROV] " : "") + pad(p.r.method || "GET", 5) + " " +
+        hostPath(p.u) + (p.r.status ? "  [" + p.r.status + "]" : "") + "   {" + p.stages.join(", ") + "}");
+    });
+    if (payReqs.length > 30) push("    ... and " + (payReqs.length - 30) + " more.");
+    push("");
+    push("  NOTE: Endpoints, identifiers and call order above are OBSERVED facts from");
+    push("  this scan; only the stage labels are inferred classification. This maps only");
+    push("  what the page actually requested - webhooks/callbacks are server-to-server and");
+    push("  usually NOT visible here, and server-side validation/entitlement is out of view");
+    push("  (NOT OBSERVED). Load the real checkout route to capture the purchase lifecycle.");
+    push("  No bypass is attempted or implied.");
+  }
+
+  // ---------------------------- 9. Request/response structure summaries
+  section("9. REQUEST / RESPONSE STRUCTURE SUMMARIES");
+  const withPost = net.filter((r) => r.postKeys && r.postKeys.length);
+  if (withPost.length) {
+    push("  Requests carrying a body (keys only, values redacted):");
+    withPost.slice(0, 25).forEach((r) => { const u = parseUrl(r.url); push("    * " + (r.method || "POST") + " " + (u ? hostPath(u) : ru(r.url)) + "  " + (r.postBodyType ? "[" + r.postBodyType + "] " : "") + "body-keys=[" + r.postKeys.slice(0, 15).join(", ") + "]"); });
+  } else push("  No request bodies with parseable keys were observed.");
+  const opaque = net.filter((r) => r.postBodyType && !(r.postKeys && r.postKeys.length));
+  if (opaque.length) push("  Request bodies of non-structured type (not parsed, nothing printed): " + opaque.length + " (" + Array.from(new Set(opaque.map((r) => r.postBodyType))).slice(0, 6).join(", ") + ")");
+  const jsonResp = net.filter((r) => /json/i.test(r.mimeType || "") && r.respSampleKeys && r.respSampleKeys.length);
+  if (jsonResp.length) {
+    push("  JSON responses (top-level keys only):");
+    jsonResp.slice(0, 25).forEach((r) => { const u = parseUrl(r.url); push("    * " + (u ? hostPath(u) : ru(r.url)) + (r.status ? "  [" + r.status + "]" : "") + "  -> keys=[" + r.respSampleKeys.slice(0, 15).join(", ") + "]"); });
+  }
+
+  // ---------------------------- 10. Frontend/backend relationships
+  section("10. FRONTEND / BACKEND RELATIONSHIPS & HOSTS");
+  const hostRows = Array.from(hosts.entries()).sort((a, b) => b[1] - a[1]);
+  push("  Hosts contacted (request count):");
+  hostRows.slice(0, 40).forEach(([h, c]) => {
+    const tp = classifyThirdParty(h.replace(/:\d+$/, ""));
+    push("    " + (firstParty(h) ? "[1P]" : "[3P]") + " " + pad(h, 42) + " x" + c + (tp ? "   -> " + tp : ""));
+  });
+  if (hostRows.length > 40) push("    ... and " + (hostRows.length - 40) + " more host(s).");
+  push("  First-party registrable domain (Public Suffix List): " + (targetReg || "?"));
+
+  // ---------------------------- 11. Scripts, modules & dependencies
+  section("11. SCRIPTS, MODULES & DEPENDENCIES");
+  if (!domOk) push(notCaptured(domReason));
+  else {
+    if (dom.frameworks && dom.frameworks.length) push("  Detected frameworks/libraries (runtime globals): " + dom.frameworks.join(", "));
+    else push("  No common framework globals detected.");
+    const sc = dom.scripts || {};
+    push("  Scripts: total=" + (sc.total || 0) + "  external=" + (sc.externalCount || 0) + "  inline=" + (sc.inlineCount || 0));
+    if (sc.external && sc.external.length) {
+      push("  External scripts (host-grouped):");
+      const byHost = new Map();
+      sc.external.forEach((s) => { const u = parseUrl(s.src); const h = u ? u.host : "?"; if (!byHost.has(h)) byHost.set(h, []); byHost.get(h).push(s); });
+      Array.from(byHost.entries()).slice(0, 25).forEach(([h, arr]) => {
+        push("    " + (firstParty(h) ? "[1P] " : "[3P] ") + h + "  (" + arr.length + ")");
+        arr.slice(0, 8).forEach((s) => { const u = parseUrl(redactUrl(s.src)); push("        " + (u ? u.pathname : ru(s.src)) + (s.module ? "  [module]" : "") + (s.integrity ? "  [SRI]" : "")); });
+      });
+    }
+  }
+
+  // ---------------------------- 12. Source maps
+  section("12. SOURCE MAPS");
+  const sm = data.sourceMaps || [];
+  if (sm.length) {
+    sm.forEach((s) => {
+      push("  * " + (s.inline ? s.url : ru(s.url)) + (s.via ? "   (via " + s.via + ")" : ""));
+      push("      fetched=" + (s.fetched ? (s.inline ? "yes (inline, " + s.bytes + " bytes)" : "yes (HTTP " + s.status + ", " + s.bytes + " bytes)") : "no") +
+        (s.sourceCount != null ? "   original sources=" + s.sourceCount : "") +
+        (s.secretsFound ? "   secrets-in-sources=" + s.secretsFound : ""));
+      if (s.error) push("      ERROR: " + s.error + " (map contents NOT analyzed)");
+      if (s.sampleSources && s.sampleSources.length) push("      sample sources: " + s.sampleSources.slice(0, 6).join(", "));
+    });
+    push("  NOTE: Exposed source maps let anyone reconstruct original (pre-minified) source.");
+  } else push("  No first-party source maps were referenced" + (smi.skippedThirdParty && smi.skippedThirdParty.length ? " (third-party references not fetched: " + smi.skippedThirdParty.length + ")" : "") + ".");
+
+  // ---------------------------- 13. Network activity & data flows
+  section("13. NETWORK ACTIVITY & DATA FLOWS");
+  const byType = {};
+  net.forEach((r) => { const t = r.resourceType || "other"; byType[t] = (byType[t] || 0) + 1; });
+  push("  Requests by resource type: " + (Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([t, c]) => t + "=" + c).join("  ") || "(none)"));
+  const cached = net.filter((r) => r.fromCache).length, swServed = net.filter((r) => r.fromServiceWorker).length;
+  if (cached || swServed) push("  Served from cache: " + cached + "   served by a service worker: " + swServed);
+  const thirdParties = {};
+  hostRows.forEach(([h]) => { if (!firstParty(h)) { const n = classifyThirdParty(h.replace(/:\d+$/, "")) || "(uncategorized third-party)"; thirdParties[n] = (thirdParties[n] || 0) + 1; } });
+  if (Object.keys(thirdParties).length) { push("  Third-party services involved:"); Object.entries(thirdParties).sort((a, b) => b[1] - a[1]).forEach(([n, c]) => push("    * " + n + "  (" + c + " host[s])")); }
+  else push("  No third-party hosts observed.");
+
+  // ---------------------------- 14. Relationships / initiator chains
+  section("14. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS");
+  const withInit = net.filter((r) => r.initiator && r.initiator.type);
+  if (withInit.length) {
+    push("  Request initiators (who triggered each request, sampled):");
+    const initCounts = {};
+    withInit.forEach((r) => { initCounts[r.initiator.type] = (initCounts[r.initiator.type] || 0) + 1; });
+    push("    by initiator type: " + Object.entries(initCounts).map(([t, c]) => t + "=" + c).join("  "));
+    withInit.filter((r) => /xhr|fetch/i.test(r.resourceType || "")).slice(0, 20).forEach((r) => {
+      const u = parseUrl(r.url); const src = (r.initiator.url ? parseUrl(redactUrl(r.initiator.url)) : null);
+      push("    * " + (u ? (parseUrl(redactUrl(u.href)) || u).pathname : ru(r.url)) + "   <- " + r.initiator.type + (src ? " (" + src.host + src.pathname + ")" : ""));
+    });
+  } else push("  Initiator information was not available for captured requests.");
+
+  // ---------------------------- 15. Cookies & storage
+  section("15. COOKIES & BROWSER STORAGE (names/keys only; values redacted)");
+  push("  Session cookies applied for scan: " + (rs ? rs.applied + " of " + rs.total : scan.sessionInfo ? "(not recorded)" : 0));
+  if (scan.sessionCookieNames && scan.sessionCookieNames.length) push("    saved cookie names: " + scan.sessionCookieNames.join(", "));
+  if (!domOk) push(notCaptured(domReason));
+  else {
+    const st = dom.storage || {};
+    const shapes = new Map(((dom.storageShapes) || []).map((x) => [x.kind + ":" + x.key, x]));
+    const withShape = (kind, k) => { const x = shapes.get(kind + ":" + k); return x ? k + " (" + x.shape + ", " + x.length + " chars)" : k; };
+    push("  document.cookie names (page-visible): " + ((st.documentCookieNames || []).join(", ") || "(none)"));
+    push("  localStorage keys: " + ((st.localStorageKeys || []).map((k) => withShape("localStorage", k)).join(", ") || "(none)"));
+    push("  sessionStorage keys: " + ((st.sessionStorageKeys || []).map((k) => withShape("sessionStorage", k)).join(", ") || "(none)"));
+  }
+  const ac2 = scan.authContext || {};
+  if ((ac2.observed && ac2.observed.length) || (ac2.inferred && ac2.inferred.length)) {
+    push("  Authentication evidence:");
+    (ac2.observed || []).forEach((m) => push("    * OBSERVED: " + m));
+    (ac2.inferred || []).forEach((m) => push("    * INFERRED: " + m));
+  }
+
+  // ---------------------------- 16. Secret exposure
+  section("16. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS");
+  const bodiesStep = stepOf(data, primaryLabel, "bodies");
+  if (bodiesStep && bodiesStep.status !== "ok") push("  NOTE: response-body capture was '" + bodiesStep.status + "' - some resources were not secret-scanned (see section 2).");
+  if (!secrets.length) {
+    push("  No credential/secret patterns matched in observed resources.");
+    push("  (Absence of a match is NOT proof of absence - see 'Not observed' below.)");
+  } else {
+    const groups = { confirmed: [], suspected: [], informational: [] };
+    secrets.forEach((f) => (groups[f.confidence] || groups.suspected).push(f));
+    const render = (title, arr) => {
+      push("  " + title + " (" + arr.length + "):");
+      if (!arr.length) { push("    (none)"); return; }
+      arr.forEach((f) => {
+        push("    [" + (SEV_LABEL[f.severity] || f.severity) + "] " + f.label);
+        push("        location : " + f.source);
+        const others = (f.locations || []).filter((l) => l !== f.source);
+        if (others.length) push("        also in  : " + others.slice(0, 3).join(" | ") + (others.length > 3 ? " (+" + (others.length - 3) + " more)" : ""));
+        if (f.keyName) push("        key name : " + f.keyName);
+        push("        value    : " + f.masked + "   (REDACTED)");
+        if (f.context) push("        context  : " + f.context);
+        if (f.publicByDesign) push("        note     : public-by-design value; not a leak by itself, but verify restrictions.");
+        if (f.note) push("        note     : " + f.note);
+        push("");
+      });
+    };
+    render("CONFIRMED exposure patterns", groups.confirmed.filter((f) => !f.publicByDesign));
+    render("SUSPECTED (verify manually)", groups.suspected);
+    render("INFORMATIONAL / public-by-design", groups.informational.concat(groups.confirmed.filter((f) => f.publicByDesign)));
+  }
+
+  // ---------------------------- 17. Confidence-categorized findings
+  section("17. FINDINGS BY CONFIDENCE");
+  // Statements come from the summary analyzer (shared with bundle.json).
+  const { confirmed, inferred, unverified, unknown } = (data.summary && data.summary.lists) || buildSummary(data).lists;
+
+  const renderList = (title, arr) => { push("  " + title + ":"); if (!arr.length) { push("    (none)"); } else arr.forEach((x) => push("    - " + x)); push(""); };
+  renderList("CONFIRMED (directly observed)", confirmed);
+  renderList("INFERRED (reasoned from evidence - verify)", inferred);
+  renderList("UNVERIFIED / UNRESOLVED (observed, not confirmed)", unverified);
+  renderList("NOT OBSERVED / UNKNOWN", unknown);
+
+  // ---------------------------- 18. Additional discoveries + errors
+  section("18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS");
+  if (dom.inlineSourceMaps && dom.inlineSourceMaps.length) push("  Inline sourceMappingURL references: " + dom.inlineSourceMaps.map((m) => (m.startsWith("data:") ? "(inline data: URI)" : ru(m))).join(", "));
+  if (dom.errors && dom.errors.length) push("  In-page analyzer non-fatal errors: " + dom.errors.slice(0, 8).join(" | "));
+  if (data.diagnostics && data.diagnostics.length) data.diagnostics.forEach((d) => push("  * " + d));
+  if (auth.loadError) push("  Primary load error: " + auth.loadError);
+  push("");
+  footer();
+  push(line("="));
+  push("END OF REPORT - " + (net.length) + " requests | " + hosts.size + " hosts | " +
+    apiEndpoints.length + " API endpoints | " + fails.length + " confirmed + " + susp.length + " suspected secret findings");
+  push("All findings are evidence-based observations from this scan. Nothing is fabricated.");
+  push(line("="));
+
+  return model;
+}
+
+function renderTxt(model) {
+  const out = model.header.slice();
+  for (const sec of model.sections) {
+    out.push("");
+    out.push(sec.title);
+    out.push(line("-"));
+    out.push(...sec.lines);
+  }
+  out.push(...model.footer);
+  return out.join("\n") + "\n";
+}
+
+function buildReport(data) { return renderTxt(buildReportModel(data)); }
+
+module.exports = { buildReport, buildReportModel, renderTxt, regDomain, classifyThirdParty, payStages, payClassify, tokensOf };

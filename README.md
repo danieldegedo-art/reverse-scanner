@@ -34,10 +34,11 @@ directory, so tests never touch a real saved session.
 Golden files live in `test/golden/`; regenerate with `RS_UPDATE=1 npm test` and
 review the diff.
 
-Test-mode-only debugging aids (ignored unless `RS_TEST=1` on an unpackaged app):
-`RS_CDP_TRACE=<prefix>` writes every Network CDP event per pass to
-`<prefix>.<pass>.ndjson`, and smoke runs write `<report>.evidence.json` next to
-the report.
+Every scan writes a per-scan directory under `<userData>/reverse-scanner/scans/`
+containing `report.txt`, `bundle.json` (versioned evidence + findings) and
+redacted, gzipped event journals (`scan.ndjson.gz`, `passes/<pass>/events.ndjson.gz`).
+`node tools/replay.js <scanDir>` rebuilds the bundle and report offline from the
+journals alone. Smoke runs print `[smoke] scanDir=...`.
 
 ## Design documents
 

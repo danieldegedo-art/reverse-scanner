@@ -1,0 +1,73 @@
+"use strict";
+
+// Collector registry. Collectors are pure reducers over redacted journal
+// events: create() -> { name, onEvent(ev), finalize() -> { status, data } }.
+// The registry is a static list (no dynamic loading).
+
+const { createNetworkCollector } = require("./network");
+
+// Pass bookkeeping: capture-step coverage, session restore, denied popups and
+// the (redacted) DOM scan result.
+function createPassCollector() {
+  const steps = {};
+  let label = null, url = null, restore = null, dom = null, end = null;
+  const popups = [];
+  return {
+    name: "pass",
+    version: 1,
+    onEvent(ev) {
+      const p = ev.p || {};
+      switch (ev.m) {
+        case "rs.pass.start": label = p.label; url = p.url; break;
+        case "rs.step": steps[p.name] = Object.assign({ status: p.status }, p.detail || {}); break;
+        case "rs.restore": restore = p.result; break;
+        case "rs.popup": popups.push({ url: p.url, disposition: p.disposition }); break;
+        case "rs.dom": dom = p.result; break;
+        case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs }; break;
+        default: break;
+      }
+    },
+    finalize() {
+      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, dom, end } };
+    },
+  };
+}
+
+// Secret hits recorded at ingest (already masked, contexts scrubbed).
+function createSecretsCollector() {
+  const hits = [];
+  return {
+    name: "secrets",
+    version: 1,
+    onEvent(ev) { if (ev.m === "rs.secrets" && Array.isArray(ev.p && ev.p.hits)) for (const h of ev.p.hits) hits.push(Object.assign({ evt: ev.seq }, h)); },
+    finalize() { return { status: "ok", data: { hits } }; },
+  };
+}
+
+const COLLECTORS = [
+  { name: "network", create: (o) => createNetworkCollector(o) },
+  { name: "pass", create: () => createPassCollector() },
+  { name: "secrets", create: () => createSecretsCollector() },
+];
+
+function createCollectors(opts) {
+  return COLLECTORS.map((c) => c.create(opts));
+}
+
+// Feed a whole journal through fresh collectors (used by replay and tests).
+function reduceEvents(events, opts) {
+  const cs = createCollectors(opts);
+  for (const ev of events) for (const c of cs) c.onEvent(ev);
+  return finalizeAll(cs);
+}
+
+function finalizeAll(cs) {
+  const out = {};
+  for (const c of cs) {
+    try { out[c.name] = c.finalize(); }
+    catch (e) { out[c.name] = { status: "failed", error: String(e.message), data: null }; }
+  }
+  return out;
+}
+
+module.exports = { COLLECTORS, createCollectors, reduceEvents, finalizeAll };

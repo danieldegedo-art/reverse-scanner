@@ -30,7 +30,7 @@ Verify every finding before acting on it.
     * One page load of the target URL without a session (no crawling, no endpoint guessing, no fuzzing).
     * No guest comparison: without a saved session the primary load already is the guest view.
     * Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.
-    * Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs and first-party source maps.
+    * Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs/bodies and first-party source maps.
 
 2. CAPTURE COVERAGE & LIMITS
 ------------------------------------------------------------------------------

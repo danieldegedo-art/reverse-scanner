@@ -1,0 +1,133 @@
+"use strict";
+
+// Evidence assembly (pure).
+//
+// Live scans and the replay tool both build the bundle the same way:
+//   scan journal events  -> reduceScanEvents()
+//   pass journal events  -> collectors (src/collectors) -> passEvidence()
+//   both                 -> assembleBundle()
+// toLegacyData() adapts a bundle (+ analyzer facts) to the data shape the
+// text report renders.
+
+const { BUNDLE_SCHEMA } = require("./schema");
+
+function passEvidence(label, collectorsOut, journalSummary) {
+  const net = (collectorsOut.network && collectorsOut.network.data) || {};
+  const ps = (collectorsOut.pass && collectorsOut.pass.data) || {};
+  const sec = (collectorsOut.secrets && collectorsOut.secrets.data) || { hits: [] };
+  const end = ps.end || {};
+  const dom = ps.dom || null;
+  const reachable = !!(end.navOk && !end.navTimedOut && net.mainStatus != null);
+  return {
+    label,
+    evidence: {
+      ok: reachable, reachable, label,
+      requestedUrl: ps.url || null,
+      finalUrl: (dom && dom.location && dom.location.href) || net.mainFinalUrl || ps.url || null,
+      status: net.mainStatus != null ? net.mainStatus : null,
+      statusText: net.mainStatusText || null,
+      loadError: end.navOk ? null : (end.navError || (ps.end ? null : "pass did not complete")),
+      navTimedOut: !!end.navTimedOut,
+      redirectChain: net.redirectChain || [],
+      dom,
+      requests: net.requests || [],
+      bodyStats: net.bodyStats || {},
+      popupsBlocked: ps.popupsBlocked || [],
+      sessionRestore: ps.sessionRestore || null,
+      secretHits: sec.hits || [],
+      mainFrameId: net.mainFrameId || null,
+    },
+    coverage: ps.coverage || { pass: label, steps: {} },
+    collectors: Object.fromEntries(Object.entries(collectorsOut).map(([k, v]) => [k, { status: v.status, error: v.error || null }])),
+    journal: journalSummary || { events: 0 },
+  };
+}
+
+function reduceScanEvents(events) {
+  const out = { meta: null, end: null, passes: [], sourceMaps: { results: [], overCap: 0, skippedThirdParty: [], error: null, hits: [] }, diagnostics: [], activeRequests: [] };
+  for (const ev of events || []) {
+    const p = ev.p || {};
+    switch (ev.m) {
+      case "rs.scan.start": out.meta = p.meta; break;
+      case "rs.scan.end": out.end = p; break;
+      case "rs.pass.done": out.passes.push({ label: p.label, journal: p.journal }); break;
+      case "rs.sourcemap": out.sourceMaps.results.push(p.entry); break;
+      case "rs.sourcemap.info": Object.assign(out.sourceMaps, { overCap: p.overCap || 0, skippedThirdParty: p.skippedThirdParty || [], error: p.error || null }); break;
+      case "rs.secrets": for (const h of p.hits || []) out.sourceMaps.hits.push(Object.assign({ evt: ev.seq, scanLevel: true }, h)); break;
+      case "rs.diag": out.diagnostics.push(p.text); break;
+      case "rs.active": out.activeRequests.push(p); break;
+      default: break;
+    }
+  }
+  return out;
+}
+
+function assembleBundle(scan, passes, extra) {
+  const meta = scan.meta || {};
+  const end = scan.end || {};
+  const e = extra || {};
+  return {
+    schema: BUNDLE_SCHEMA,
+    tool: meta.tool || { name: "reverse-scanner", version: "?" },
+    scan: {
+      id: meta.id, target: meta.target, startedAt: meta.startedAt, finishedAt: end.finishedAt || null,
+      durationMs: end.durationMs != null ? end.durationMs : null, profile: meta.profile || "standard",
+      sessionPresent: !!meta.sessionPresent, sessionInfo: meta.sessionInfo || null, caps: meta.caps || null, notes: end.notes || meta.notes || [],
+      sessionApplied: false, // set below from the primary pass
+    },
+    passes,
+    sourceMaps: scan.sourceMaps,
+    activeRequests: scan.activeRequests,
+    diagnostics: scan.diagnostics.concat(e.diagnostics || []),
+    facts: {},
+    findings: [],
+    runs: { collectors: passes.map((p) => ({ pass: p.label, collectors: p.collectors })), analyzers: [] },
+    guard: e.guard || { hits: 0, byPattern: {} },
+  };
+}
+
+function primaryOf(bundle) { return bundle.passes[0] || null; }
+function guestOf(bundle) { return bundle.passes.find((p, i) => i > 0 && /^guest/.test(p.label)) || null; }
+
+function sessionApplied(bundle) {
+  const p = primaryOf(bundle);
+  const r = p && p.evidence.sessionRestore;
+  return !!(bundle.scan.sessionPresent && r && r.applied > 0);
+}
+
+function toLegacyData(bundle, facts) {
+  const f = facts || bundle.facts || {};
+  const primary = primaryOf(bundle);
+  const guest = guestOf(bundle);
+  const pe = primary ? primary.evidence : { requests: [], bodyStats: {} };
+  const si = bundle.scan.sessionInfo;
+  const applied = sessionApplied(bundle);
+  return {
+    meta: { name: bundle.tool.name, version: bundle.tool.version, generatedAt: bundle.scan.finishedAt || bundle.scan.startedAt },
+    scan: {
+      targetUrl: bundle.scan.target,
+      startedAt: bundle.scan.startedAt,
+      finishedAt: bundle.scan.finishedAt,
+      durationMs: bundle.scan.durationMs,
+      usedSession: applied,
+      sessionPresent: bundle.scan.sessionPresent,
+      sessionRestore: pe.sessionRestore || null,
+      sessionInfo: si,
+      sessionCookieNames: si ? (si.cookieNames || []) : [],
+      authContext: f.authContext || { observed: [], inferred: [], mechanisms: [] },
+      caps: bundle.scan.caps,
+      notes: bundle.scan.notes,
+    },
+    auth: pe,
+    guest: guest ? Object.assign({ attempted: true }, guest.evidence) : { attempted: false, skippedReason: bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" },
+    network: pe.requests,
+    bodies: { capturedCount: (pe.bodyStats && pe.bodyStats.captured) || 0, stats: pe.bodyStats },
+    sourceMaps: bundle.sourceMaps.results,
+    sourceMapInfo: { overCap: bundle.sourceMaps.overCap, skippedThirdParty: bundle.sourceMaps.skippedThirdParty, error: bundle.sourceMaps.error },
+    secrets: f.secrets || [],
+    coverage: bundle.passes.map((p) => p.coverage),
+    diagnostics: bundle.diagnostics,
+  };
+}
+
+module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionApplied };

@@ -67,7 +67,12 @@ function runScan(opts) {
       clearTimeout(killer);
       let report = null;
       try { report = fs.readFileSync(reportPath, "utf-8"); } catch (e) {}
-      resolve({ code, stdout, stderr, report, reportPath, outDir, userData });
+      const m = /\[smoke\] scanDir=(.+)/.exec(stdout);
+      const g = /\[smoke\] guard hits=(\d+)/.exec(stdout);
+      const scanDir = m ? m[1].trim() : null;
+      let bundle = null;
+      try { bundle = JSON.parse(fs.readFileSync(path.join(scanDir, "bundle.json"), "utf-8")); } catch (e) {}
+      resolve({ code, stdout, stderr, report, reportPath, outDir, userData, scanDir, bundle, guardHits: g ? parseInt(g[1], 10) : null });
     });
   });
 }
