@@ -69,6 +69,9 @@ async function runPass(ctx, spec) {
     return ev.seq;
   };
   const step = (name, status, detail) => emit("rs.step", { name, status, detail: detail || null });
+  // Test-mode fault injection (RS_FAULT=domscan,bodies): proves that a failed
+  // capture step renders as NOT CAPTURED / NOT DETERMINED, never as "none".
+  const fault = (name) => !!ctx.testMode && String(process.env.RS_FAULT || "").split(",").includes(name);
   const scanForSecrets = (text, sourceLabel) => {
     if (!text) return;
     pending.push(ctx.pool.run({ op: "text", text, label: sourceLabel }).then((r) => {
@@ -112,6 +115,7 @@ async function runPass(ctx, spec) {
     if (!TEXT_MIME.test(rec.mimeType || "")) { bs.queued = true; bodyState.set(rec.requestId, bs); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
     if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { bs.queued = true; bodyState.set(rec.requestId, bs); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
     bs.queued = true; bodyState.set(rec.requestId, bs); bodiesQueued++;
+    if (fault("bodies")) return bodyEvent(rec, "failed", "fetch failed: injected fault", { via });
     pending.push((async () => {
       let res = await mux.send("Network.getResponseBody", { requestId: rec.requestId }, { timeoutMs: 8000 });
       let source = "Network.getResponseBody";
@@ -207,7 +211,8 @@ async function runPass(ctx, spec) {
   // ---- in-page structural analysis (no user activation) ---------------------
   let dom = null, domStatus;
   try {
-    dom = await withTimeout(win.webContents.executeJavaScript(DOMSCAN_SOURCE, false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
+    if (fault("domscan")) dom = { ok: false, errors: ["injected fault"] };
+    else dom = await withTimeout(win.webContents.executeJavaScript(DOMSCAN_SOURCE, false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
   } catch (e) { dom = { ok: false, errors: ["domscan failed: " + e.message] }; }
   domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
   if (dom) {
