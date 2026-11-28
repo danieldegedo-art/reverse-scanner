@@ -1,0 +1,14 @@
+{
+  "name": "reverse-scanner",
+  "version": "1.0.0",
+  "description": "Lightweight Electron tool for authorized, evidence-based analysis of an observable paywall's structure, behavior, endpoints and exposed secrets.",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test:logic": "node test/logic.test.js"
+  },
+  "devDependencies": {
+    "electron": "28.3.3"
+  }
+}

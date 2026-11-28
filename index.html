@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;" />
+  <title>Reverse Scanner</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <h1>Reverse Scanner</h1>
+    <p class="sub">Authorized paywall structure &amp; security analysis &middot; v1.0.0</p>
+  </header>
+
+  <main>
+    <!-- Step 1: Session State -->
+    <section class="card">
+      <div class="step">Step 1 &mdash; Session State</div>
+      <label for="loginUrl">Login website URL</label>
+      <input id="loginUrl" type="text" placeholder="https://example.com/login" autocomplete="off" spellcheck="false" />
+      <div class="row">
+        <button id="btnLogin">Session State Login</button>
+        <button id="btnClear" class="ghost" title="Delete the saved Session State">Clear</button>
+      </div>
+      <div id="sessionStatus" class="status muted">Checking saved session&hellip;</div>
+
+      <div id="loginWait" class="wait hidden">
+        <strong>Browser window opened.</strong> Log in manually. When you are logged in,
+        come back here and <kbd>press&nbsp;Enter</kbd> (or click the button) to save the Session State.
+        <div class="row">
+          <button id="btnConfirm" class="primary">Save Session State</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 2: Scan -->
+    <section class="card">
+      <div class="step">Step 2 &mdash; Scan</div>
+      <label for="targetUrl">Paywall website URL</label>
+      <input id="targetUrl" type="text" placeholder="https://example.com/premium-article" autocomplete="off" spellcheck="false" />
+      <div class="row">
+        <button id="btnStart" class="primary">Start</button>
+        <button id="btnDownload" class="hidden">Download .txt</button>
+      </div>
+      <div id="summary" class="summary hidden"></div>
+    </section>
+
+    <!-- Log -->
+    <section class="card log-card">
+      <div class="step">Activity</div>
+      <div id="log" class="log" aria-live="polite"></div>
+    </section>
+  </main>
+
+  <footer>
+    <span>Observes only &mdash; no brute force, no bypass attempts. Use only on systems you are authorized to test.</span>
+  </footer>
+
+  <script src="renderer.js"></script>
+</body>
+</html>
