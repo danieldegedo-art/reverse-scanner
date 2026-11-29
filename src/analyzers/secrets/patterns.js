@@ -21,7 +21,10 @@ const crypto = require("crypto");
 // a mask (same head, tail and length) are never merged, and so the same secret
 // found in several places collapses into one finding. Never reversible: the
 // salt is never written anywhere.
-const FP_SALT = crypto.randomBytes(32);
+let FP_SALT = crypto.randomBytes(32);
+// A per-install salt (stored encrypted, see src/sessions/store.js) makes
+// fingerprints comparable across scans ("same key in scan A and B").
+function setFingerprintSalt(buf) { if (buf && buf.length >= 16) FP_SALT = Buffer.from(buf); }
 function fingerprint(value) {
   return crypto.createHmac("sha256", FP_SALT).update(String(value)).digest("hex").slice(0, 20);
 }
@@ -419,4 +422,4 @@ function sortFindings(findings) {
   });
 }
 
-module.exports = { scanText, dedupe, sortFindings, maskValue, fingerprint, scrubSecrets, PATTERNS, SEVERITY_ORDER };
+module.exports = { scanText, dedupe, sortFindings, maskValue, fingerprint, setFingerprintSalt, scrubSecrets, PATTERNS, SEVERITY_ORDER };

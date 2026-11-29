@@ -5,6 +5,7 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Generated:                <TS>
   Target URL:               http://news.rsfix.test:<PORT>/article
   Authenticated session:    NO (no saved Session State)
+  Authorization:            operator confirmed authorization to test news.rsfix.test (<TS>)
   Scan started:             <TS>
   Scan finished:            <TS>
   Duration:                 <DUR>
@@ -41,6 +42,7 @@ Verify every finding before acting on it.
     page:           ok
     navigation:     ok
     settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
+    globalsProbe:   ok
     domscan:        ok
     bodies:         ok (captured=3, failed=0, truncated=0, skippedCap=0, skippedType=0, skippedNoBody=0, unfinished=0, capturedLate=0, statusFromExtraInfo=0)
   DOM paywall scan: 0 of 0 candidate elements
@@ -81,11 +83,14 @@ Verify every finding before acting on it.
     HTTP status: 200   final URL: http://news.rsfix.test:<PORT>/article
     Body text length: 1136   ~words: 190   paragraphs: 8   articles: 1
     Requests observed: 3
+    Logged-in verdict (INFERRED from UI controls): logged-in - logout control present (1)
   GUEST pass: not performed (no saved session - the primary pass already is the guest view).
 
 6. NAVIGATION, USER FLOW & REDIRECTS
 ------------------------------------------------------------------------------
   No main-frame redirects observed (guest-primary pass).
+  Browser permissions requested by the page (all denied): 1
+    * background-sync (check)
 
 7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------

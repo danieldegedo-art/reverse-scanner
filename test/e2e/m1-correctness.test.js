@@ -97,7 +97,7 @@ test("cookie restore keeps host-only, __Host-, SameSite=None semantics (HTTPS)",
     assert.ok(frame.some((c) => /cross=c1/.test(c)), "SameSite=None cookie sent in the cross-site frame: " + JSON.stringify(frame));
     assert.ok(!frame.some((c) => /hostonly=/.test(c)), "Lax cookie not sent cross-site");
 
-    assert.match(r, /Authenticated session:\s+YES \(4 of 5 saved cookies applied\)/);
+    assert.match(r, /Authenticated session:\s+YES \(session "seed" \[subscriber\], 4 of 5 saved cookies applied\)/);
     assert.match(section(r, 2), /skipped stale \(news\.rsfix\.test\): expired/);
     assert.ok(!r.includes("hostsid1") && !r.includes("c1;"), "cookie values never printed");
   } finally {

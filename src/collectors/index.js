@@ -11,7 +11,7 @@ const { createNetworkCollector } = require("./network");
 function createPassCollector() {
   const steps = {};
   let label = null, url = null, restore = null, dom = null, end = null;
-  const popups = [];
+  const popups = [], permissions = [], downloads = [];
   return {
     name: "pass",
     version: 1,
@@ -22,13 +22,15 @@ function createPassCollector() {
         case "rs.step": steps[p.name] = Object.assign({ status: p.status }, p.detail || {}); break;
         case "rs.restore": restore = p.result; break;
         case "rs.popup": popups.push({ url: p.url, disposition: p.disposition }); break;
+        case "rs.permission": if (permissions.length < 200) permissions.push({ kind: p.kind, permission: p.permission, origin: p.origin }); break;
+        case "rs.download": downloads.push({ url: p.url, mime: p.mime, filename: p.filename }); break;
         case "rs.dom": dom = p.result; break;
         case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs }; break;
         default: break;
       }
     },
     finalize() {
-      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, dom, end } };
+      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, end } };
     },
   };
 }

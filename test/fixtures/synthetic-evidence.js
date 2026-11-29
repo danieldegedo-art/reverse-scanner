@@ -18,6 +18,7 @@ function syntheticEvidence() {
       sessionInfo: { cookieCount: 3, origins: ["https://news.example.com"], savedAt: T0 },
       sessionCookieNames: ["sid", "csrf", "pref"],
       sessionPresent: true,
+      authorization: { host: "news.example.com", acknowledged: true, at: T0, by: "operator" },
       sessionRestore: { total: 3, applied: 3, failed: [], skipped: [] },
       authContext: { observed: ["saved session cookies applied (3)", "CSRF/XSRF request header"], inferred: ["token-like localStorage keys: auth_token"], mechanisms: [] },
       caps: { navTimeoutMs: 30000, settleMaxMs: 12000, settleIdleMs: 1500, minDwellMs: 2000, longLivedMs: 5000, maxBodyBytes: 3145728, maxTotalBodyBytesPerPass: 41943040, maxBodiesPerPass: 400, maxSourceMaps: 5, maxSourceMapBytes: 15728640 },
@@ -42,6 +43,7 @@ function syntheticEvidence() {
         paywall: { indicatorHits: { paywall: 2, subscribe: 3, premium: 1 }, indicatorSamples: [{ tag: "div", id: "paywall", cls: "paywall-overlay", matched: "paywall" }], overlayElements: 1, blurredElements: 2, providerScripts: [], totalIndicators: 6 },
         content: { bodyTextLength: 5200, bodyHtmlLength: 24000, paragraphCount: 22, articleCount: 1, wordCountApprox: 900, textSample: "The full premium article text..." },
         storage: { localStorageKeys: ["auth_token", "theme"], sessionStorageKeys: ["nav"], documentCookieNames: ["sid", "pref"] },
+        authUi: { counts: { logout: 1, login: 0, account: 1, subscribe: 2 }, samples: { logout: ["Log out"], login: [], account: ["My account"], subscribe: ["Subscribe"] } },
         inlineScripts: [], storageValues: [], inlineSourceMaps: [],
       },
       requests: [

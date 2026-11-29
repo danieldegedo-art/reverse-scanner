@@ -33,6 +33,8 @@ function passEvidence(label, collectorsOut, journalSummary) {
       requests: net.requests || [],
       bodyStats: net.bodyStats || {},
       popupsBlocked: ps.popupsBlocked || [],
+      permissionsDenied: ps.permissionsDenied || [],
+      downloadsCancelled: ps.downloadsCancelled || [],
       sessionRestore: ps.sessionRestore || null,
       secretHits: sec.hits || [],
       mainFrameId: net.mainFrameId || null,
@@ -74,6 +76,8 @@ function assembleBundle(scan, passes, extra) {
       durationMs: end.durationMs != null ? end.durationMs : null, profile: meta.profile || "standard",
       sessionPresent: !!meta.sessionPresent, sessionInfo: meta.sessionInfo || null, caps: meta.caps || null, notes: end.notes || meta.notes || [],
       sessionApplied: false, // set below from the primary pass
+      authorization: meta.authorization || null,
+      fingerprints: meta.fingerprints || null,
     },
     passes,
     sourceMaps: scan.sourceMaps,
@@ -93,6 +97,17 @@ function sessionApplied(bundle) {
   const p = primaryOf(bundle);
   const r = p && p.evidence.sessionRestore;
   return !!(bundle.scan.sessionPresent && r && r.applied > 0);
+}
+
+// Logged-in verdict from UI controls visible in a pass (INFERRED).
+function loginVerdict(dom) {
+  const c = (dom && dom.authUi && dom.authUi.counts) || null;
+  if (!dom || !dom.ok) return { verdict: "undetermined", reason: "DOM scan not available" };
+  if (!c) return { verdict: "undetermined", reason: "authentication controls were not scanned" };
+  if ((c.logout || 0) > 0) return { verdict: "logged-in", reason: "logout control present (" + c.logout + ")" };
+  if ((c.account || 0) > 0 && !(c.login || 0)) return { verdict: "logged-in", reason: "account control present, no login control" };
+  if ((c.login || 0) > 0) return { verdict: "logged-out", reason: "login control present, no logout control" };
+  return { verdict: "undetermined", reason: "no login/logout/account controls found" };
 }
 
 function toLegacyData(bundle, facts) {
@@ -117,6 +132,7 @@ function toLegacyData(bundle, facts) {
       authContext: f.authContext || { observed: [], inferred: [], mechanisms: [] },
       caps: bundle.scan.caps,
       notes: bundle.scan.notes,
+      authorization: bundle.scan.authorization || null,
     },
     auth: pe,
     guest: guest ? Object.assign({ attempted: true }, guest.evidence) : { attempted: false, skippedReason: bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" },
@@ -130,4 +146,4 @@ function toLegacyData(bundle, facts) {
   };
 }
 
-module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionApplied };
+module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionApplied, loginVerdict };

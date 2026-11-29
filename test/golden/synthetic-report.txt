@@ -5,6 +5,7 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Generated:                <TS>
   Target URL:               https://news.example.com/premium/story
   Authenticated session:    YES (3 of 3 saved cookies applied)
+  Authorization:            operator confirmed authorization to test news.example.com (<TS>)
     Saved session cookies:  3
     Session origins:        https://news.example.com
     Session saved at:       <TS>
@@ -104,11 +105,13 @@ Verify every finding before acting on it.
     HTTP status: 200   final URL: https://news.example.com/premium/story
     Body text length: 5200   ~words: 900   paragraphs: 22   articles: 1
     Requests observed: 3
+    Logged-in verdict (INFERRED from UI controls): logged-in - logout control present (1)
   GUEST pass (no session, clean partition, same capture and timing):
     HTTP status: 200   final URL: https://news.example.com/premium/story
     Body text length: 1200   ~words: 180   paragraphs: 4
     Paywall indicators (guest): 6   overlays: 1   blurred: 2
     Requests observed: 2
+    Logged-in verdict (INFERRED from UI controls): undetermined - DOM scan not available
   OBSERVED DELTA (session - guest):
     Δ words: 720    Δ body-text chars: 4000    Δ paywall indicators: 0
   Endpoint differences (method host path; status per pass): 2

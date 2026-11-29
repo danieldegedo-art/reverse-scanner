@@ -159,3 +159,17 @@ footer {
 }
 
 .hidden { display: none !important; }
+
+/* --- sessions (M3) --- */
+.session-list { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 8px; }
+.session-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--border, #ddd); border-radius: 6px; font-size: 12px; }
+.session-item input { margin: 0; }
+.session-item .meta { color: var(--muted); font-size: 11px; flex: 1; }
+.session-item .tag { font-size: 10px; padding: 1px 6px; border-radius: 10px; background: #eef; color: #335; }
+.session-item .tag.enc { background: #e7f7ec; color: #165a2b; }
+.session-item .tag.mem { background: #fdf0d5; color: #7a4b00; }
+.new-session summary { cursor: pointer; font-size: 12px; margin: 6px 0; }
+.grid { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
+select { width: 100%; padding: 6px; font: inherit; font-size: 12px; }
+label.check { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: inherit; }
+.warn-text { color: #92400e; }

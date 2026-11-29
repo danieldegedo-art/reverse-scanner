@@ -1,15 +1,17 @@
 "use strict";
 
-// Manual login window. No script is injected into the page and no credentials
-// are automated. Session State is saved only after the operator explicitly
-// confirms (Enter / Save in the app). The confirm listener is registered
-// BEFORE the page loads; storage capture per frame origin is bounded.
+// Manual login into a NAMED session's persistent partition. No script is
+// injected into the page and no credentials are automated. On the operator's
+// explicit confirm (Enter / Save) cookies and per-frame storage are exported
+// (encrypted by the session manager) as the cookie-restore fallback; the
+// partition itself keeps everything for live-partition scans. Login popups
+// (OAuth/SSO) are adopted into the same partition.
 
 const { BrowserWindow, ipcMain, session } = require("electron");
 const sessionLib = require("../sessions/apply");
 const { withTimeout } = require("../engine/cdp");
+const { hardenPartition, senderIsUi } = require("./security");
 
-const LOGIN_PARTITION = "persist:rs-login";
 const STORAGE_SNAPSHOT_JS =
   "(() => { const r = { localStorage:{}, sessionStorage:{} };" +
   " try { for (let i=0;i<localStorage.length;i++){ const k=localStorage.key(i); r.localStorage[k]=localStorage.getItem(k);} } catch(e){}" +
@@ -18,24 +20,32 @@ const STORAGE_SNAPSHOT_JS =
 
 let loginWindow = null;
 
-async function openLoginBrowser(url, store, progress, opts) {
+async function openLoginBrowser(url, rec, manager, progress, opts) {
   const o = opts || {};
   if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: false, error: "Login window already open" }; }
-  const loginSession = session.fromPartition(LOGIN_PARTITION);
+  const partition = rec.partition;
+  const loginSession = session.fromPartition(partition);
+  hardenPartition(loginSession, {});
   loginWindow = new BrowserWindow({
     width: 1180, height: 820,
-    title: "Reverse Scanner - Manual Login (log in, then return to the app and press Enter)",
-    webPreferences: { partition: LOGIN_PARTITION, contextIsolation: true, nodeIntegration: false },
+    title: "Reverse Scanner - Login for \"" + rec.name + "\" (log in, then return to the app and press Enter)",
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   const win = loginWindow;
+  const adopt = (wc) => wc.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true } } }));
+  adopt(win.webContents);
+  win.webContents.on("did-create-window", (child) => adopt(child.webContents));
+
   const visitedOrigins = new Set();
   const noteOrigin = (u) => { try { const og = new URL(u).origin; if (og && og !== "null") visitedOrigins.add(og); } catch (e) {} };
   win.webContents.on("did-navigate", (_e, u) => noteOrigin(u));
   win.webContents.on("did-frame-navigate", (_e, u) => noteOrigin(u));
 
+  // Registered BEFORE the page loads, so pressing Enter during a slow load is never lost.
   const result = new Promise((resolve) => {
     let resolved = false;
-    const finish = async () => {
+    const finish = async (ev) => {
+      if (ev && !senderIsUi(ev)) return; // only the app UI may confirm a login
       if (resolved) return;
       resolved = true;
       ipcMain.removeListener("confirm-login", finish);
@@ -54,10 +64,10 @@ async function openLoginBrowser(url, store, progress, opts) {
         }
         const origins = Array.from(byOrigin.values());
         const uncapturedOrigins = Array.from(visitedOrigins).filter((og) => !byOrigin.has(og));
-        store.save({ version: 2, savedAt: new Date().toISOString(), cookies: mapped, origins, uncapturedOrigins });
+        manager.saveExport(rec.id, { version: 2, savedAt: new Date().toISOString(), cookies: mapped, origins, uncapturedOrigins });
         if (win && !win.isDestroyed()) win.close();
         loginWindow = null;
-        resolve({ success: true, cookieCount: mapped.length, origins: origins.map((x) => x.origin), uncapturedOrigins });
+        resolve({ success: true, sessionId: rec.id, cookieCount: mapped.length, origins: origins.map((x) => x.origin), uncapturedOrigins, storage: manager.box.kind });
       } catch (err) {
         resolve({ success: false, error: err.message });
       }
@@ -75,4 +85,4 @@ async function openLoginBrowser(url, store, progress, opts) {
   return result;
 }
 
-module.exports = { openLoginBrowser, LOGIN_PARTITION };
+module.exports = { openLoginBrowser };

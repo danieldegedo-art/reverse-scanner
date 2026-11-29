@@ -39,7 +39,13 @@ function createScanContext(opts) {
     caps,
     controller,
     signal: controller.signal,
-    pool: o.pool || new Pool({ size: 1, timeoutMs: 30000 }),
+    pool: (() => {
+      // Every worker task carries the fingerprint salt (stable per install).
+      const pool = o.pool || new Pool({ size: 1, timeoutMs: 30000 });
+      const saltHex = o.salt ? Buffer.from(o.salt).toString("hex") : null;
+      return { run: (task) => pool.run(saltHex ? Object.assign({ salt: saltHex }, task) : task), close: () => pool.close(), stats: pool.stats };
+    })(),
+    saltStable: !!o.saltStable,
     scanJournal: new Journal(path.join(scanDir.dir, "scan.ndjson"), { maxBytes: caps.journalMaxBytes }),
     activeRequests: [],
     diagnostics: [],

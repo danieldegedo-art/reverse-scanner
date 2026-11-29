@@ -1,14 +1,24 @@
 "use strict";
 
-// App lifecycle: test-mode hooks, main window, IPC, headless smoke mode.
+// App lifecycle: hardening, test-mode hooks, sessions, main window, IPC,
+// headless smoke mode.
 
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
-const { app, BrowserWindow } = require("electron");
+const { app, BrowserWindow, safeStorage, session } = require("electron");
+const security = require("./security");
 
 const APP_VERSION = "1.0.0";
-const ROOT = path.resolve(__dirname, "..", "..");
+
+// Every renderer is sandboxed (OS-level), unless the process was started with
+// --no-sandbox (e.g. a root container, where Chromium cannot sandbox and
+// enableSandbox() would crash-loop the network service). Windows still request
+// sandbox:true, which restricts preload capabilities either way. The mode is
+// recorded in every scan bundle. The UI scheme must be registered before ready.
+const OS_SANDBOX = !app.commandLine.hasSwitch("no-sandbox");
+if (OS_SANDBOX) app.enableSandbox();
+security.registerAppScheme();
 
 // Test-mode hooks. Inert unless RS_TEST=1 on an unpackaged app (see
 // test/e2e/harness.js): isolated userData, *.test hosts mapped to the local
@@ -30,29 +40,43 @@ if (TEST_MODE) {
   }
 }
 
-// Required after setPath so the state dir resolves inside the test userData.
-const { createSessionStore } = require("../sessions/store");
+const { createSecretBox } = require("../sessions/secretbox");
+const { createSessionManager } = require("../sessions/store");
+const sessionLib = require("../sessions/apply");
 const { registerIpc } = require("./ipc");
 const { performScan } = require("../engine/runner");
 const { redactUrl } = require("../redact/mask");
 
 const STATE_DIR = path.join(app.getPath("userData"), "reverse-scanner");
-const store = createSessionStore(STATE_DIR);
 let mainWindow = null;
+const ctx = { stateDir: STATE_DIR, version: APP_VERSION, osSandbox: OS_SANDBOX, mainWindow: () => mainWindow, sessions: null, salt: null, notice: null };
+
+security.installGlobalGuards({ isMainContents: (wc) => !!mainWindow && !mainWindow.isDestroyed() && wc === mainWindow.webContents });
+
+function initSessions() {
+  const box = createSecretBox({ safeStorage, testPlaintext: TEST_MODE && process.env.RS_TEST_PLAINTEXT_SESSIONS === "1" });
+  ctx.sessions = createSessionManager(STATE_DIR, box);
+  ctx.salt = ctx.sessions.installSalt();
+  const mig = ctx.sessions.migrateLegacy();
+  if (!box.persistent) ctx.notice = "Encryption is unavailable on this system: sessions are kept in memory for this run only." + (mig.reason ? " " + mig.reason + "." : "");
+  else if (mig.migrated) ctx.notice = "The old plaintext session file was imported as an encrypted session (\"migrated session\") and deleted.";
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 760, height: 680, minWidth: 560, minHeight: 520, backgroundColor: "#f4f4f4", title: "Reverse Scanner",
-    webPreferences: { preload: path.join(ROOT, "preload.js"), contextIsolation: true, nodeIntegration: false },
+    width: 820, height: 760, minWidth: 600, minHeight: 560, backgroundColor: "#f4f4f4", title: "Reverse Scanner",
+    webPreferences: { preload: path.join(__dirname, "..", "..", "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true, allowRunningInsecureContent: false },
   });
-  mainWindow.loadFile(path.join(ROOT, "index.html"));
+  mainWindow.loadURL(security.UI_ORIGIN + "/index.html");
 }
 
-registerIpc({ store, stateDir: STATE_DIR, version: APP_VERSION, mainWindow: () => mainWindow });
+registerIpc(ctx);
 
 // Headless smoke test: `RS_SMOKE_URL=<url> electron .` runs one scan, writes
-// the report to RS_SMOKE_OUT and exits. Seeding a Session State is only
-// allowed into an isolated test userData directory.
+// the report to RS_SMOKE_OUT and exits. Test mode: RS_SEED_STATE imports a
+// session (RS_SEED_MODE=partition also logs it into the session partition,
+// simulating a manual login); authorization is acknowledged unless
+// RS_SMOKE_NO_ACK=1.
 async function runSmokeTest() {
   const url = process.env.RS_SMOKE_URL;
   const out = process.env.RS_SMOKE_OUT || path.join(process.cwd(), "smoke-report.txt");
@@ -61,12 +85,22 @@ async function runSmokeTest() {
   let code = 1;
   console.log("[smoke] scanning " + redactUrl(url));
   try {
+    let rec = null;
     if (process.env.RS_SEED_STATE) {
       if (!(TEST_MODE && process.env.RS_USER_DATA)) throw new Error("RS_SEED_STATE requires RS_TEST=1 and an isolated RS_USER_DATA directory");
-      store.importFrom(process.env.RS_SEED_STATE);
-      console.log("[smoke] seeded session state into isolated userData");
-    }
-    const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), { rootDir: STATE_DIR, state: store.load(), appVersion: APP_VERSION, testMode: TEST_MODE });
+      rec = ctx.sessions.importState(process.env.RS_SEED_STATE, { name: process.env.RS_SEED_NAME || "seed", label: process.env.RS_SEED_LABEL || "subscriber" });
+      if (process.env.RS_SEED_MODE === "partition") {
+        const r = await sessionLib.restoreCookies(session.fromPartition(rec.partition), (ctx.sessions.loadExport(rec.id) || {}).cookies || []);
+        console.log("[smoke] seeded session partition: " + r.applied + " cookie(s)");
+      }
+      console.log("[smoke] seeded session " + rec.id + " (" + ctx.sessions.box.kind + ")");
+    } else if (process.env.RS_SMOKE_SESSION) rec = ctx.sessions.get(process.env.RS_SMOKE_SESSION);
+    let host = null; try { host = new URL(url).hostname; } catch (e) {}
+    const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), {
+      rootDir: STATE_DIR, appVersion: APP_VERSION, testMode: TEST_MODE, salt: ctx.salt.salt, saltStable: ctx.salt.stable, osSandbox: OS_SANDBOX,
+      session: rec ? { record: Object.assign({ storage: ctx.sessions.box.kind }, rec), exportState: ctx.sessions.loadExport(rec.id) } : null,
+      authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
+    });
     if (res && res.ok) {
       fs.writeFileSync(out, res.report, "utf-8");
       console.log("[smoke] scanDir=" + res.scanDir);
@@ -75,6 +109,7 @@ async function runSmokeTest() {
       code = 0;
     } else {
       console.error("[smoke] FAILED: " + (res && res.error));
+      if (res && res.error === "authorization-required") code = 3;
     }
   } catch (e) {
     console.error("[smoke] EXCEPTION: " + (e.stack || e.message));
@@ -84,8 +119,32 @@ async function runSmokeTest() {
   }
 }
 
+// Test mode: load the real UI from app://, report what the renderer can
+// see (bridge present, Node absent, sessions listed, navigation blocked), exit.
+async function runUiProbe() {
+  createWindow();
+  const wc = mainWindow.webContents;
+  await new Promise((r) => wc.once("did-finish-load", r));
+  await new Promise((r) => setTimeout(r, 500));
+  const probe = await wc.executeJavaScript(`({
+    url: location.href, title: document.title,
+    bridge: typeof window.scanner === "object" && typeof window.scanner.runScan === "function",
+    node: typeof require !== "undefined" || typeof process !== "undefined",
+    sessionsListed: document.querySelectorAll("#sessionList .session-item").length,
+    startDisabled: document.getElementById("btnStart").disabled
+  })`, false);
+  await wc.executeJavaScript("location.href = 'https://example.invalid/'; 1", false).catch(() => {});
+  await new Promise((r) => setTimeout(r, 800));
+  probe.urlAfterNavigationAttempt = wc.getURL();
+  console.log("[uiprobe] " + JSON.stringify(probe));
+  setTimeout(() => app.exit(0), 100);
+}
+
 app.whenReady().then(() => {
+  security.serveAppScheme();
+  initSessions();
   if (process.env.RS_SMOKE_URL) { runSmokeTest(); return; }
+  if (TEST_MODE && process.env.RS_UI_PROBE === "1") { runUiProbe(); return; }
   createWindow();
 });
 app.on("activate", () => { if (!process.env.RS_SMOKE_URL && BrowserWindow.getAllWindows().length === 0) createWindow(); });

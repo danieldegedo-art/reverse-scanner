@@ -59,7 +59,9 @@ function analyzeMap(mapText, label) {
 }
 
 // task: { op, text, label, mime, kind, storeRoot, url }
+let currentSalt = null;
 function runTask(t) {
+  if (t.salt && t.salt !== currentSalt) { secrets.setFingerprintSalt(Buffer.from(t.salt, "hex")); currentSalt = t.salt; }
   const text = t.text == null ? "" : String(t.text);
   if (t.op === "text") {
     return { hits: secrets.scanText(text, t.label) };

@@ -23,6 +23,7 @@ const {
 } = require("../analyzers/derive");
 const ru = (u) => redactUrl(u);
 const { buildSummary } = require("../analyzers/summary");
+const { loginVerdict: loginVerdictOf } = require("../model/evidence");
 
 // Coverage helpers ----------------------------------------------------------
 function stepOf(data, pass, name) {
@@ -82,11 +83,15 @@ function buildReportModel(data) {
   push(kv("Generated", meta.generatedAt || new Date().toISOString()));
   push(kv("Target URL", ru(targetUrl)));
   const rs = scan.sessionRestore;
+  const si0 = scan.sessionInfo || {};
+  const sessName = si0.name ? "session \"" + si0.name + "\"" + (si0.label ? " [" + si0.label + "]" : "") + ", " : "";
   let sessLine;
-  if (sessionApplied) sessLine = "YES (" + (rs ? rs.applied + " of " + rs.total + " saved cookies applied" : "saved Session State applied") + ")";
+  if (sessionApplied && rs && rs.mode === "partition") sessLine = "YES (" + sessName + "live session partition, " + rs.total + " cookie(s) present)";
+  else if (sessionApplied) sessLine = "YES (" + sessName + (rs ? rs.applied + " of " + rs.total + " saved cookies applied" : "saved Session State applied") + ")";
   else if (scan.sessionPresent) sessLine = "NO - a Session State is saved but " + (rs ? "0 of " + rs.total + " cookies" : "no cookies") + " could be applied";
   else sessLine = "NO (no saved Session State)";
   push(kv("Authenticated session", sessLine));
+  if (scan.authorization) push(kv("Authorization", "operator confirmed authorization to test " + scan.authorization.host + " (" + scan.authorization.at + ")"));
   if (scan.sessionInfo) {
     push(kv("  Saved session cookies", scan.sessionInfo.cookieCount));
     if (scan.sessionInfo.origins && scan.sessionInfo.origins.length)
@@ -238,6 +243,8 @@ function buildReportModel(data) {
     "   paragraphs: " + (ac.paragraphCount || 0) + "   articles: " + (ac.articleCount || 0));
   else push("    Content volume: NOT CAPTURED (" + domReason + ")");
   push("    Requests observed: " + net.length);
+  const lv = loginVerdictOf(auth.dom);
+  push("    Logged-in verdict (INFERRED from UI controls): " + lv.verdict + " - " + lv.reason);
   const guestOk = guest && guest.attempted && (guest.reachable != null ? guest.reachable : guest.ok);
   if (guest && guest.attempted) {
     if (guestOk) {
@@ -250,6 +257,8 @@ function buildReportModel(data) {
         "   paragraphs: " + (gc.paragraphCount || 0));
       push("    Paywall indicators (guest): " + (gpw.totalIndicators || 0) + "   overlays: " + (gpw.overlayElements || 0) + "   blurred: " + (gpw.blurredElements || 0));
       push("    Requests observed: " + (Array.isArray(guest.requests) ? gnet.length : "(not recorded)"));
+      const glv = loginVerdictOf(guest.dom);
+      push("    Logged-in verdict (INFERRED from UI controls): " + glv.verdict + " - " + glv.reason);
       const dWords = (ac.wordCountApprox || 0) - (gc.wordCountApprox || 0);
       const dText = (ac.bodyTextLength || 0) - (gc.bodyTextLength || 0);
       push("  OBSERVED DELTA (session - guest):");
@@ -291,6 +300,10 @@ function buildReportModel(data) {
     push("  Subresource redirects (hops before the final URL):");
     subRedirects.slice(0, 20).forEach((r) => push("    * " + (r.method || "GET") + " " + r.redirects.map((h) => "[" + (h.status || "-") + "] " + ru(h.url)).join(" -> ") + " -> " + ru(r.url)));
   }
+  const perms = auth.permissionsDenied || [];
+  if (perms.length) { push("  Browser permissions requested by the page (all denied): " + perms.length); Array.from(new Set(perms.map((p) => p.permission + " (" + p.kind + ")"))).slice(0, 12).forEach((p) => push("    * " + p)); }
+  const dls = auth.downloadsCancelled || [];
+  if (dls.length) { push("  Downloads started by the page (cancelled, nothing saved): " + dls.length); dls.slice(0, 8).forEach((d) => push("    * " + ru(d.url) + "  (" + (d.mime || "?") + ")")); }
   const popups = auth.popupsBlocked || [];
   if (popups.length) { push("  Popup windows requested by the page (denied, not opened): " + popups.length); popups.slice(0, 10).forEach((p) => push("    * " + ru(p.url) + "  (" + p.disposition + ")")); }
 

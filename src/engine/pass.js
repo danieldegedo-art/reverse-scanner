@@ -21,6 +21,13 @@ const { createCollectors, finalizeAll } = require("../collectors");
 const { redactCdpEvent, redactDomResult } = require("../redact/ingest");
 const { redactUrl } = require("../redact/mask");
 const { DOMSCAN_SOURCE } = require("../collectors/inpage/domscan");
+const { GLOBALS_PROBE_SOURCE } = require("../collectors/inpage/globals-probe");
+const { hardenPartition } = require("../app/security");
+
+// Isolated JS world for the structural DOM scan (Electron uses 999 for
+// preloads; 0 is the page's main world). The page cannot monkeypatch the
+// APIs this world sees.
+const SCAN_WORLD_ID = 1001;
 const sessionLib = require("../sessions/apply");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
@@ -49,6 +56,9 @@ function loadWithTimeout(win, url, ms) {
 
 async function runPass(ctx, spec) {
   const { label, partition, useSession, state, targetUrl } = spec;
+  // live: scan INSIDE the named session's persistent partition (cookies,
+  // all-origin storage, IndexedDB and service workers exactly as after login).
+  const live = !!spec.live;
   const caps = ctx.caps;
   const target = (() => { try { return new URL(targetUrl); } catch (e) { return null; } })();
   const journal = new Journal(path.join(ctx.scanDir.passDir(label), "events.ndjson"), { maxBytes: caps.journalMaxBytes });
@@ -81,9 +91,22 @@ async function runPass(ctx, spec) {
 
   emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession });
   const ses = session.fromPartition(partition);
-  step("clearPartition", await withTimeout(Promise.all([ses.clearStorageData(), ses.clearCache()]).then(() => "ok", (e) => "failed: " + e.message), 5000, "timeout"));
+  hardenPartition(ses, {
+    permission: (d) => emit("rs.permission", { kind: d.kind, permission: d.permission, origin: d.origin ? redactUrl(d.origin) : null }),
+    download: (d) => emit("rs.download", { url: redactUrl(d.url), mime: d.mime, filename: String(d.filename || "").slice(0, 120) }),
+  });
+  if (live) {
+    // Never wipe a live session: only the HTTP cache is cleared.
+    step("clearPartition", await withTimeout(ses.clearCache().then(() => "ok (HTTP cache only - live session partition)", (e) => "failed: " + e.message), 5000, "timeout"));
+    let n = 0; try { n = (await ses.cookies.get({})).length; } catch (e) {}
+    const restore = { mode: "partition", total: n, applied: n, failed: [], skipped: [] };
+    emit("rs.restore", { result: restore });
+    step("cookieRestore", n ? "ok" : "partial", { mode: "partition", cookiesInPartition: n });
+  } else {
+    step("clearPartition", await withTimeout(Promise.all([ses.clearStorageData(), ses.clearCache()]).then(() => "ok", (e) => "failed: " + e.message), 5000, "timeout"));
+  }
 
-  if (useSession && state) {
+  if (!live && useSession && state) {
     const restore = await sessionLib.restoreCookies(ses, state.cookies || []);
     emit("rs.restore", { result: restore });
     step("cookieRestore", restore.failed.length ? "partial" : "ok", { applied: restore.applied, total: restore.total, failed: restore.failed.length, skipped: restore.skipped.length });
@@ -91,8 +114,9 @@ async function runPass(ctx, spec) {
 
   const win = new BrowserWindow({
     show: false, width: 1280, height: 900,
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false },
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
+  win.webContents.setAudioMuted(true);
   win.webContents.setWindowOpenHandler((d) => { emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition }); return { action: "deny" }; });
 
   // Load about:blank FIRST so a renderer exists before CDP domains are enabled.
@@ -171,8 +195,9 @@ async function runPass(ctx, spec) {
     if (tree && tree.frameTree && tree.frameTree.frame) mainFrameId = tree.frameTree.frame.id;
     emit("rs.frameTree", { mainFrameId });
 
-    // Seed saved storage for the target origin before the page's scripts run.
-    if (useSession && state && target) {
+    // Seed saved storage for the target origin before the page's scripts run
+    // (cookie-restore fallback only; a live partition already has it).
+    if (!live && useSession && state && target) {
       const originEntry = (state.origins || []).find((o) => o.origin === target.origin);
       if (originEntry && (Object.keys(originEntry.localStorage || {}).length || Object.keys(originEntry.sessionStorage || {}).length)) {
         const seed = "(() => { try { if (location.origin !== " + JSON.stringify(target.origin) + ") return;" +
@@ -212,8 +237,17 @@ async function runPass(ctx, spec) {
   let dom = null, domStatus;
   try {
     if (fault("domscan")) dom = { ok: false, errors: ["injected fault"] };
-    else dom = await withTimeout(win.webContents.executeJavaScript(DOMSCAN_SOURCE, false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
+    else dom = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: DOMSCAN_SOURCE }], false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
   } catch (e) { dom = { ok: false, errors: ["domscan failed: " + e.message] }; }
+  // Page-world globals probe (names/booleans only; labelled page-reported).
+  if (dom && dom.ok) {
+    const g = await withTimeout(win.webContents.executeJavaScript(GLOBALS_PROBE_SOURCE, false).catch(() => null), 4000, null);
+    if (g && Array.isArray(g.frameworks)) {
+      dom.pageGlobals = { frameworks: g.frameworks.slice(0, 40), hydration: (g.hydration || []).slice(0, 20), webpack: !!g.webpack, dataLayer: g.dataLayer };
+      dom.frameworks = Array.from(new Set((dom.frameworks || []).concat(g.frameworks)));
+    }
+    step("globalsProbe", g ? "ok" : "failed: no result");
+  }
   domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
   if (dom) {
     for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index);

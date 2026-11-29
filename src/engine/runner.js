@@ -19,51 +19,78 @@ const { guardStats, resetGuardStats } = require("../redact/guard");
 const SCAN_PARTITION = "rs-scan";   // in-memory, cleared each pass
 const GUEST_PARTITION = "rs-guest"; // in-memory, no session applied
 
-function sessionInfoOf(state) {
-  if (!state) return null;
+function sessionInfoOf(state, rec, mode) {
+  if (!state && !rec) return null;
+  const st = state || {};
   return {
-    cookieCount: (state.cookies || []).length,
-    cookieNames: (state.cookies || []).map((c) => String(c.name).slice(0, 128)).slice(0, 60),
-    origins: (state.origins || []).map((o) => redactUrl(o.origin)),
-    uncapturedOrigins: (state.uncapturedOrigins || []).map(redactUrl),
-    savedAt: state.savedAt || null,
+    name: rec ? rec.name : null, label: rec ? rec.label : null, id: rec ? rec.id : null, mode: mode || "restore",
+    storage: rec ? rec.storage || null : null,
+    cookieCount: rec && rec.cookieCount != null ? rec.cookieCount : (st.cookies || []).length,
+    cookieNames: rec && rec.cookieNames ? rec.cookieNames.slice(0, 60) : (st.cookies || []).map((c) => String(c.name).slice(0, 128)).slice(0, 60),
+    origins: (rec && rec.origins ? rec.origins : (st.origins || []).map((o) => o.origin)).map(redactUrl),
+    uncapturedOrigins: ((rec && rec.uncapturedOrigins) || st.uncapturedOrigins || []).map(redactUrl),
+    savedAt: (rec && rec.savedAt) || st.savedAt || null,
   };
 }
 
-// opts: { rootDir, state, appVersion, caps, testMode }
+// Live partition when the named session's persistent partition holds
+// cookies (it was logged into); otherwise the encrypted export is restored
+// into a fresh in-memory partition.
+async function chooseSessionMode(rec, exportState) {
+  if (rec && rec.partition) {
+    try { if ((await session.fromPartition(rec.partition).cookies.get({})).length) return "partition"; } catch (e) {}
+  }
+  return exportState ? "restore" : null;
+}
+
+// opts: { rootDir, session: { record, exportState } | null, authorization:
+//         { host, acknowledged, at, by }, appVersion, caps, testMode, salt, saltStable }
 async function performScan(targetUrl, emit, opts) {
   const o = opts || {};
   let target;
   try { target = new URL(targetUrl); } catch (e) { target = null; }
-  if (!target || !/^https?:$/.test(target.protocol)) {
-    try { emit && emit({ text: "Invalid target URL.", kind: "error" }); } catch (e) {}
-    return { ok: false, error: "invalid-url" };
+  const say = (text, kind) => { try { emit && emit({ text, kind }); } catch (e) {} };
+  if (!target || !/^https?:$/.test(target.protocol)) { say("Invalid target URL.", "error"); return { ok: false, error: "invalid-url" }; }
+  // Preflight: the operator must have acknowledged authorization for THIS host.
+  const auth = o.authorization || {};
+  if (!auth.acknowledged || String(auth.host || "").toLowerCase() !== target.hostname.toLowerCase()) {
+    say("Scan refused: confirm that you are authorized to test " + target.hostname + ".", "error");
+    return { ok: false, error: "authorization-required" };
   }
   const startedAt = new Date();
   resetGuardStats();
-  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: o.caps, testMode: o.testMode });
+  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: o.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable });
   const emitScan = (m, p) => ctx.scanJournal.append({ t: Date.now(), m, p });
-  const state = o.state || null;
+  const rec = o.session && o.session.record || null;
+  const exportState = o.session && o.session.exportState || null;
+  const mode = await chooseSessionMode(rec, exportState);
+  const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
-    tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch },
+    tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox" },
     target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: "standard",
-    sessionPresent: !!state, sessionInfo: sessionInfoOf(state), caps: ctx.caps,
+    sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
+    authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
+    fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)" },
   } });
 
   try {
     ctx.progress("Target: " + redactUrl(targetUrl), "muted");
-    ctx.progress(state ? ("Saved Session State found (" + (state.cookies || []).length + " cookies)") : "No saved Session State - scanning as a guest only.", state ? "info" : "warn");
+    if (rec && !mode) ctx.progress("Session \"" + rec.name + "\" has no login data yet - scanning as a guest only.", "warn");
+    else ctx.progress(state ? ("Session \"" + (rec ? rec.name : "saved") + "\"" + (rec ? " [" + rec.label + "]" : "") + " - " + (mode === "partition" ? "live session partition" : "cookie restore from encrypted export") + ".") : "No session selected - scanning as a guest only.", state ? "info" : "warn");
 
     // 1) Primary pass (with the saved session if there is one).
     const primaryLabel = state ? "session" : "guest-primary";
     ctx.progress(state ? "Session pass: restoring saved session, capturing network + DOM..." : "Primary pass (guest, no session): capturing network + DOM...", "info");
-    const p1 = await runPass(ctx, { label: primaryLabel, partition: SCAN_PARTITION, useSession: !!state, state, targetUrl });
+    const live = mode === "partition";
+    const p1 = await runPass(ctx, { label: primaryLabel, partition: live ? rec.partition : SCAN_PARTITION, live, useSession: !!state, state, targetUrl });
     emitScan("rs.pass.done", { label: p1.label, journal: p1.journal });
     const ev1 = passEvidence(p1.label, p1.collectors, p1.journal);
     const restore = ev1.evidence.sessionRestore;
     const sessionApplied = !!(state && restore && restore.applied > 0);
-    if (state) {
+    if (state && restore && restore.mode === "partition") {
+      ctx.progress("Live session partition: " + restore.total + " cookie(s) present.", restore.total ? "ok" : "warn");
+    } else if (state) {
       ctx.progress("Session cookies applied: " + restore.applied + " of " + restore.total +
         (restore.failed.length ? " (" + restore.failed.length + " failed: " + restore.failed.map((f) => f.name).slice(0, 6).join(", ") + ")" : "") +
         (restore.skipped.length ? " (" + restore.skipped.length + " skipped)" : ""), restore.failed.length || !restore.applied ? "warn" : "ok");

@@ -2,34 +2,37 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none';" />
   <title>Reverse Scanner</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header>
     <h1>Reverse Scanner</h1>
-    <p class="sub">Authorized paywall structure &amp; security analysis &middot; v1.0.0</p>
+    <p class="sub">Authorized, observe-only paywall structure &amp; security analysis &middot; v1.0.0</p>
   </header>
 
   <main>
-    <!-- Step 1: Session State -->
+    <!-- Step 1: Sessions -->
     <section class="card">
-      <div class="step">Step 1 &mdash; Session State</div>
-      <label for="loginUrl">Login website URL</label>
-      <input id="loginUrl" type="text" placeholder="https://example.com/login" autocomplete="off" spellcheck="false" />
-      <div class="row">
-        <button id="btnLogin">Session State Login</button>
-        <button id="btnClear" class="ghost" title="Delete the saved Session State">Clear</button>
-      </div>
-      <div id="sessionStatus" class="status muted">Checking saved session&hellip;</div>
-
+      <div class="step">Step 1 &mdash; Sessions</div>
+      <div id="sessionNotice" class="status warn-text hidden"></div>
+      <div id="sessionList" class="session-list" role="radiogroup" aria-label="Session to scan with"></div>
+      <details id="newSession" class="new-session">
+        <summary>New session (manual login)</summary>
+        <div class="grid">
+          <div><label for="sessName">Name</label><input id="sessName" type="text" placeholder="e.g. subscriber account" maxlength="64" autocomplete="off" spellcheck="false" /></div>
+          <div><label for="sessLabel">Kind</label>
+            <select id="sessLabel"><option value="subscriber">subscriber</option><option value="free">free account</option><option value="custom">custom</option></select></div>
+        </div>
+        <label for="loginUrl">Login website URL</label>
+        <input id="loginUrl" type="text" placeholder="https://example.com/login" autocomplete="off" spellcheck="false" />
+        <div class="row"><button id="btnLogin">Open login window</button></div>
+      </details>
       <div id="loginWait" class="wait hidden">
         <strong>Browser window opened.</strong> Log in manually. When you are logged in,
-        come back here and <kbd>press&nbsp;Enter</kbd> (or click the button) to save the Session State.
-        <div class="row">
-          <button id="btnConfirm" class="primary">Save Session State</button>
-        </div>
+        come back here and <kbd>press&nbsp;Enter</kbd> (or click the button) to save the session.
+        <div class="row"><button id="btnConfirm" class="primary">Save session</button></div>
       </div>
     </section>
 
@@ -38,8 +41,9 @@
       <div class="step">Step 2 &mdash; Scan</div>
       <label for="targetUrl">Paywall website URL</label>
       <input id="targetUrl" type="text" placeholder="https://example.com/premium-article" autocomplete="off" spellcheck="false" />
+      <label class="check"><input id="authorized" type="checkbox" /> <span id="authText">I am authorized to test this site.</span></label>
       <div class="row">
-        <button id="btnStart" class="primary">Start</button>
+        <button id="btnStart" class="primary" disabled>Start</button>
         <button id="btnDownload" class="hidden">Download .txt</button>
       </div>
       <div id="summary" class="summary hidden"></div>

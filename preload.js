@@ -1,13 +1,16 @@
 "use strict";
 
+// Narrow, namespaced bridge between the sandboxed UI and the main process.
+// No generic invoke: one function per allowed operation.
+
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("scanner", {
-  hasSession: () => ipcRenderer.invoke("has-session"),
-  openLoginBrowser: (url) => ipcRenderer.invoke("open-login-browser", url),
+  listSessions: () => ipcRenderer.invoke("list-sessions"),
+  createSessionLogin: (opts) => ipcRenderer.invoke("create-session-login", opts),
   confirmLogin: () => ipcRenderer.send("confirm-login"),
-  clearSession: () => ipcRenderer.invoke("clear-session"),
-  runScan: (url) => ipcRenderer.invoke("run-scan", url),
+  deleteSession: (id) => ipcRenderer.invoke("delete-session", id),
+  runScan: (opts) => ipcRenderer.invoke("run-scan", opts),
   saveReport: () => ipcRenderer.invoke("save-report"),
   onScanStart: (cb) => ipcRenderer.on("scan-start", (_e, d) => cb(d)),
   onScanProgress: (cb) => ipcRenderer.on("scan-progress", (_e, d) => cb(d)),

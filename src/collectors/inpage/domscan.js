@@ -95,34 +95,45 @@ const DOMSCAN_SOURCE = `(() => {
     inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase() })).filter((e) => e.name), 30)
   })), 20), []);
 
-  // --- Framework / library fingerprints (window globals) ---
+  // --- Framework fingerprints visible in the DOM. (Page JS globals are not
+  //     visible from this isolated world; see globals-probe.js.)
   out.frameworks = safe(() => {
-    const w = window; const d = [];
+    const d = [];
     const has = (name, cond) => { try { if (cond) d.push(name); } catch (e) {} };
-    has("React", w.React || document.querySelector("[data-reactroot],#__next,[data-reactid]"));
-    has("Next.js", w.__NEXT_DATA__ || w.next);
-    has("Vue", w.Vue || w.__VUE__ || document.querySelector("[data-v-app],#app[data-v-app]"));
-    has("Nuxt", w.__NUXT__ || w.$nuxt);
-    has("Angular", w.ng || w.angular || document.querySelector("[ng-version]"));
-    has("Svelte", w.__svelte || document.querySelector("[class*='svelte-']"));
-    has("Ember", w.Ember);
-    has("Backbone", w.Backbone);
-    has("jQuery", w.jQuery || w.$ && w.$.fn && w.$.fn.jquery);
-    has("Redux", w.__REDUX_DEVTOOLS_EXTENSION__ || w.__REDUX_STORE__);
-    has("Apollo/GraphQL", w.__APOLLO_CLIENT__ || w.__APOLLO_STATE__);
-    has("Stripe.js", w.Stripe);
-    has("PayPal", w.paypal);
-    has("Google Tag Manager", (w.dataLayer && Array.isArray(w.dataLayer)) || w.google_tag_manager);
-    has("Google Analytics (gtag)", w.gtag || w.ga);
-    has("Segment", w.analytics && w.analytics.Integrations);
-    has("Facebook Pixel", w.fbq);
-    has("Shopify", w.Shopify);
-    has("WordPress", w.wp || document.querySelector('meta[name="generator"][content*="WordPress"]'));
+    has("React", document.querySelector("[data-reactroot],#__next,[data-reactid]"));
+    has("Next.js", document.getElementById("__NEXT_DATA__") || document.querySelector('script[src*="/_next/"]'));
+    has("Vue", document.querySelector("[data-v-app],#app[data-v-app],[data-server-rendered]"));
+    has("Nuxt", document.getElementById("__NUXT_DATA__") || document.querySelector('script[src*="/_nuxt/"]'));
+    has("Angular", document.querySelector("[ng-version]"));
+    has("Svelte", document.querySelector("[class*='svelte-']"));
+    has("WordPress", document.querySelector('meta[name="generator"][content*="WordPress"]') || document.querySelector('link[href*="/wp-content/"],script[src*="/wp-content/"]'));
     has("Cloudflare", document.querySelector('script[src*="cloudflare"],script[src*="cdn-cgi"]'));
-    // webpack / module system
-    try { if (Object.keys(w).some((k) => /^webpackChunk/.test(k)) || w.webpackJsonp) d.push("webpack"); } catch (e) {}
     return d;
   }, []);
+
+  // --- Authentication UI controls (for the logged-in verdict) ---
+  out.authUi = safe(() => {
+    const RX = {
+      logout: /\b(log ?out|sign ?out|abmelden|ausloggen|se d[ée]connecter|cerrar sesi[oó]n|uitloggen|esci)\b/i,
+      login: /\b(log ?in|sign ?in|anmelden|einloggen|se connecter|iniciar sesi[oó]n|inloggen|accedi)\b/i,
+      account: /\b(my account|account|profile|mein konto|mon compte|mi cuenta|settings)\b/i,
+      subscribe: /\b(subscribe|abonnieren|s'abonner|suscr[ií]bete|suscribirse|abbonati)\b/i,
+    };
+    const HREF = { logout: /log_?out|sign_?out|logoff/i, login: /log_?in|sign_?in/i, account: /account|profile|my-?account/i, subscribe: /subscribe|pricing|plans/i };
+    const counts = { logout: 0, login: 0, account: 0, subscribe: 0 }, samples = { logout: [], login: [], account: [], subscribe: [] };
+    const els = document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"]');
+    let n = 0;
+    for (const el of els) {
+      if (n++ > 3000) break;
+      const t = txt(el.innerText || el.value || el.getAttribute("aria-label") || "") || "";
+      if (t.length > 40) continue;
+      const href = el.getAttribute("href") || "";
+      for (const k of Object.keys(RX)) {
+        if (RX[k].test(t) || (href && HREF[k].test(href))) { counts[k]++; if (samples[k].length < 3) samples[k].push(t.slice(0, 40)); }
+      }
+    }
+    return { counts, samples };
+  }, { counts: {}, samples: {} });
 
   // --- JSON-LD (schema.org) -- strong paywall signal via isAccessibleForFree ---
   out.jsonld = safe(() => {

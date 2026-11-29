@@ -14,8 +14,19 @@ npm install
 npm start
 ```
 
-1. **Session State** – open the login site, log in manually, press Enter to save.
-2. **Scan** – enter the paywalled URL and press Start, then download the report.
+1. **Sessions** – create a named session (free / subscriber / custom), log in
+   manually in the window that opens, press Enter to save. Each session has its
+   own persistent browser profile; scans run inside it (cookies, storage,
+   IndexedDB and service workers exactly as after login). An encrypted export
+   (Electron `safeStorage`, i.e. the macOS Keychain) is the fallback. Without
+   OS encryption, sessions are kept in memory only.
+2. **Scan** – enter the paywalled URL, tick "I am authorized to test <host>"
+   (required), press Start, then download the report.
+
+Security: every renderer is sandboxed, the UI is served from `app://ui/`,
+scan windows deny popups, permissions and downloads (each is recorded as
+evidence), and the structural DOM scan runs in an isolated JavaScript world so
+the page cannot falsify it.
 
 ## Tests
 

@@ -46,6 +46,7 @@ function runScan(opts) {
     RS_TEST: "1",
     RS_USER_DATA: userData,
     RS_HOST_RULES: "MAP *.test 127.0.0.1",
+    RS_TEST_PLAINTEXT_SESSIONS: "1",
     RS_SMOKE_URL: o.url,
     RS_SMOKE_OUT: reportPath,
     ELECTRON_DISABLE_SECURITY_WARNINGS: "1",
@@ -58,11 +59,13 @@ function runScan(opts) {
   const args = useXvfb ? ["-a", bin].concat(flags, [ROOT]) : flags.concat([ROOT]);
 
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { env, cwd: ROOT });
+    const child = spawn(cmd, args, { env, cwd: ROOT, detached: true });
     let stdout = "", stderr = "";
     child.stdout.on("data", (d) => { stdout += d; });
     child.stderr.on("data", (d) => { stderr += d; });
-    const killer = setTimeout(() => { try { child.kill("SIGKILL"); } catch (e) {} }, o.timeoutMs);
+    // Kill the whole process group (xvfb-run, Xvfb, Electron and its helpers):
+    // killing only xvfb-run leaves Electron holding the output pipes open.
+    const killer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch (e) { try { child.kill("SIGKILL"); } catch (_) {} } }, o.timeoutMs);
     child.on("close", (code) => {
       clearTimeout(killer);
       let report = null;
@@ -77,4 +80,27 @@ function runScan(opts) {
   });
 }
 
-module.exports = { runScan, e2eAvailable, tmpDir, ROOT };
+// Launch the app without a smoke URL (e.g. RS_UI_PROBE=1). Returns { code, stdout, stderr }.
+function runApp(opts) {
+  const o = Object.assign({ timeoutMs: 60000 }, opts);
+  const bin = electronBinary();
+  const flags = [];
+  if (process.getuid && process.getuid() === 0) flags.push("--no-sandbox");
+  const env = Object.assign({}, process.env, { RS_TEST: "1", RS_USER_DATA: o.userData || tmpDir("rs-userdata-"), RS_TEST_PLAINTEXT_SESSIONS: "1", ELECTRON_DISABLE_SECURITY_WARNINGS: "1" }, o.env || {});
+  delete env.RS_SMOKE_URL;
+  const useXvfb = haveXvfb();
+  const cmd = useXvfb ? "xvfb-run" : bin;
+  const args = useXvfb ? ["-a", bin].concat(flags, [ROOT]) : flags.concat([ROOT]);
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { env, cwd: ROOT, detached: true });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    // Kill the whole process group (xvfb-run, Xvfb, Electron and its helpers):
+    // killing only xvfb-run leaves Electron holding the output pipes open.
+    const killer = setTimeout(() => { try { process.kill(-child.pid, "SIGKILL"); } catch (e) { try { child.kill("SIGKILL"); } catch (_) {} } }, o.timeoutMs);
+    child.on("close", (code) => { clearTimeout(killer); resolve({ code, stdout, stderr }); });
+  });
+}
+
+module.exports = { runScan, runApp, e2eAvailable, tmpDir, ROOT };
