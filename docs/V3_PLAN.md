@@ -3,7 +3,7 @@
 Status: **PROPOSAL — awaiting your confirmation.** No code has changed. Only research
 documents were committed.
 
-Based on 10 research reports in `docs/research/v3/` (about 4,600 lines). Agents wrote them in
+Based on 10 research reports in `docs/research/v3/` (about 4,400 lines). Agents wrote them in
 parallel, read the code at file:line, ran prototypes, and checked web sources:
 
 | # | Report | Headline result from prototypes |
