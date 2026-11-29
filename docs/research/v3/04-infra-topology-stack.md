@@ -429,12 +429,189 @@ Wappalyzer's `"re\\;version:\\1\\;confidence:50"` syntax converts losslessly. It
 
 ## 4. Moonshots
 
+**M1. Locate the origin behind the CDN with speed-of-light bounds and shield POPs.** This is C6's localisation pushed further.
+- Combine three things: (a) round-trip bounds between the miss POP and the origin; (b) Fastly's shield POP and Cloudflare's upper-tier colo (Argo or Tiered Cache report the data centre that connects to the origin, per the CF docs); (c) time-bearing IDs minted at the origin (X-Ray root time vs `responseTime`).
+- Then intersect the candidate discs over the provider's region list.
+- **Verdict:** feasible for CDN-fronted APIs that see both cache hits and misses. Accuracy is about one metro area when POP and origin are close, and only a continent otherwise.
+- **Minimum viable version:** C6's single-POP bound plus the shield hint. Ground-truth it on a fixture with injected delays, and on real sites whose region is public (e.g. a `*.execute-api.<region>` host fronted by CloudFront).
+
+**M2. Estimate fleet size by capture–recapture.**
+- Node identifiers: Fastly cache node IDs, Tomcat jvmRoute suffixes, BIG-IP pool members (count only), Date-skew clusters, `x-backend-server` hashes.
+- Pass 1 and pass 2 give n1, n2 and m (nodes seen in both).
+- Chapman estimator: N̂ = (n1+1)(n2+1)/(m+1) − 1, with variance (n1+1)(n2+1)(n1−m)(n2−m)/((m+1)²(m+2)).
+- **Verdict:** a real statistic, but it is biased by load-balancer stickiness, so it is a lower bound. Report it as "≥ k observed, ≈ N̂ (INFERRED, stickiness-biased)".
+- **Minimum viable version:** distinct-count plus Chapman over the guest pass and the session pass.
+
+**M3. Passive CNAME chains via Electron `netLog`.**
+- Chromium's NetLog records host-resolver jobs. With the built-in async DNS client, it may include alias chains. Whether it does on macOS Monterey and Electron 28 is unverified.
+- If it does, CNAME chains come for free without C9b's extra queries. Record with `netLog.startLogging(tmp, {captureMode: "default"})`, parse in memory, extract the aliases, and delete the file. It holds full URLs, so it must never persist.
+- **Verdict:** a spike is needed (1 day). If aliases are absent, keep C9b.
+
+**M4. Infrastructure drift timeline.**
+- Across the history, detect migrations: a CDN switch (vendor header set and IP ranges changed), a cloud move (provider or region changed), a CA change, a framework major upgrade, a gateway introduced, a service split (cluster count +1 with endpoint provenance).
+- Use the C5 cluster matching across scans: Hungarian assignment on endpoint-overlap Jaccard.
+- Output a dated "architecture changelog" with an evidence diff for each event.
+- **Verdict:** feasible after C2, C5 and C7.
+- **Minimum viable version:** a provider, CDN and stack diff added to `diff.js`.
+
+**M5. Clock forensics from IDs to order the hops.**
+- For each time-bearing identifier (X-Ray root, Vercel ms ID, Fly or Netlify ULID, Fastly `X-Timer` start, `x-azure-ref` prefix), compute `mintSkew = idTime − responseTime`.
+- The distributions separate IDs minted at the edge (skew ≈ −rttEdge/2) from IDs minted at the origin (skew includes origin-clock offset plus processing).
+- That gives the order of the hops, and which layer generates the trace root.
+- **Verdict:** research-grade and noisy, because many IDs have only 1-second resolution. The ms-resolution IDs (Vercel, ULID) are the promising case.
+
 ## 5. Prior art
+
+| tool / paper | license | borrow / how ours is better | URL |
+|---|---|---|---|
+| Wappalyzer (npm ≤ 6.10.54) | MIT (5.9.33–6.10.54); GPL-3.0 from 6.10.55; proprietary from 7.0 | Vendor the MIT data and its rule semantics (implies, excludes, requires, version captures). Ours adds back-end behavioural classes, two-class CONFIRMED, CONTRADICTED and NOT DETERMINED | https://www.npmjs.com/package/wappalyzer |
+| enthec/webappanalyzer | GPL-3.0 (data) | Reference for facts only, consulted per rule; never bulk-copied | https://github.com/enthec/webappanalyzer |
+| HTTPArchive/wappalyzer | GPL-3.0 | Same as above. Its use in the Web Almanac makes it a possible accuracy benchmark | https://github.com/HTTPArchive/wappalyzer |
+| projectdiscovery/wappalyzergo (httpx `-tech-detect`) | MIT code, GPL-derived data | Matcher design. Its data is pulled from the two GPL repos | https://github.com/projectdiscovery/wappalyzergo |
+| nuclei-templates (technologies) | MIT | Header and body matchers (they actively probe; we only consume what the page fetched) | https://github.com/projectdiscovery/nuclei-templates |
+| WhatWeb | GPL-2.0 | Ideas only (aggression levels; we stay at level 1, passive) | https://github.com/urbanadventurer/WhatWeb |
+| BuiltWith, WhatRuns | proprietary | Product UX benchmark; no data | https://builtwith.com |
+| openstatus header-analysis | AGPL-3.0 | Facts only: a list of headers worth parsing (x-vercel-id, fly-request-id) | https://github.com/openstatusHQ/openstatus |
+| retire.js DB (already vendored) | Apache-2.0 | Model for a pinned, checksummed data pattern | vendor/VENDOR.json |
+| iptoasn ip2asn | PDDL-1.0 (per mirror) | Subset of hosting ASNs | https://iptoasn.com |
+| DB-IP ASN Lite; IPinfo Lite; MaxMind GeoLite2 | CC-BY-4.0; CC-BY-SA-4.0; EULA | Alternatives (attribution or share-alike terms; GeoLite needs an account) | db-ip.com, ipinfo.io, maxmind.com |
+| AWS, GCP and Azure published IP ranges | no explicit licence (customer-facing) | Region and service attribution | https://ip-ranges.amazonaws.com/ip-ranges.json |
+| OurAirports | public domain | IATA POP → city table | https://ourairports.com/data/ |
+| lbd; Halberd | GPL | Date-header skew to detect load balancers. We do it passively, from the page's own responses | https://github.com/jmbr/halberd |
+| Gueye et al., "Constraint-based geolocation of Internet hosts" (2006); Wang et al., NSDI 2011 | paper | RTT → distance constraints (C6, M1) | doi:10.1109/TNET.2006.886332 |
+| Mono2Micro (Kalia et al., FSE 2021) | paper | Clusters runtime traces into services; ours works black-box from the client side | https://arxiv.org/abs/2107.09698 |
+| Dapper (Sigelman et al. 2010); W3C Trace Context | paper / spec | Semantics of trace propagation | https://github.com/w3c/trace-context |
 
 ## 6. Must NOT do
 
+- **No forced error pages or fingerprint probes.** No requesting `/nonexistent` to read a default 404, no OPTIONS or TRACE, no malformed requests to trigger stack traces, no Wappalyzer `probe` or `robots` rules. C4 uses only errors the page produced.
+- **Never send captured IDs anywhere.** No vendor-side lookup of trace or request IDs. No validating Sentry DSNs, Firebase keys, Algolia keys or LaunchDarkly IDs against live APIs. Never fetch flag configurations, datafiles or search indexes the page did not fetch itself.
+- **Do not feed CT or DNS-discovered hosts** into the crawler, lazy-chunk fetcher or metadata fetcher. Never resolve or connect to hostnames that were not observed (C9b is limited to hosts the page contacted).
+- **No active latency measurement.** No ping, traceroute, TCP connect probes or repeated timing requests to the origin or POPs. C6 uses only the page's own requests.
+- **No raw values at rest.** No raw `cf-ray`, trace, request or correlation IDs, BIG-IP addresses, LaunchDarkly contexts, flag values or targeting rules, `baggage` free-text, Vercel branch names or ETags that might be per-user tracking tags. Store only decoded classes, times and counts.
+- **No GPL or AGPL fingerprint data** in `vendor/` (webappanalyzer, HTTPArchive, wappalyzergo data, openstatus). No vendoring GeoLite2 without accepting its EULA.
+- **No "CONFIRMED" from one signal class.** No guessed origin regions without a stated bound. No "no CDN" claims when IPs were hidden by a proxy (the result is UNKNOWN).
+- **Do not run main-world getters.** The globals probe reads data properties only.
+- **No bot-detection evasion.** WAF and bot-manager cookies are only reported.
+
 ## 7. Tests & fixtures
+
+**Unit tests (`test/unit/edge-decode.test.js`).**
+- Decode the official examples:
+  - `cf-ray 230b030023ae2822-SJC` gives SJC;
+  - `X-Amzn-Trace-Id Root=1-5759e988-…` gives 2016-06-09T22:11:20Z, and `0x58406520 = 1480615200`;
+  - W3C `00-4bf92f…-00f067aa0ba902b7-01` gives sampled;
+  - Fastly `cache-iad-kiad7000025-IAD, cache-fra-etou8220040-FRA` gives shield IAD → FRA;
+  - `X-Timer S1503330393.193234,VS0,VE1`;
+  - Vercel `sfo1::iad1::4f7bd-1767573844669-…` gives edge sfo1 and function iad1;
+  - Fly and Netlify ULIDs.
+- ETags generated by the real algorithms in-test (nginx and Apache format strings; `etag@1.8.1` logic re-implemented for the test only): each decodes to its family and exact mtime.
+- Non-matching values give `shape: "other"`.
+- The redaction leak guard still reports 0 hits.
+
+**Regression tests for the §2 bugs.**
+- `classifyThirdParty("cdnjs.cloudflare.com") === "Public JS CDN"`.
+- The x-runtime disclosure shows the decoded class, not `[REDACTED`.
+- A DOM-only React hit is INFERRED, not CONFIRMED.
+
+**IP attribution.**
+- `vendor/ipranges` boundary tests: the first and last address of a /22 inside it, the address just outside, IPv6 cases, 8.8.8.8 not AWS.
+- A synthetic journal (`test/fixtures/synthetic-evidence.js`) with injected `remoteIPAddress` values covers: provider CONFIRMED with a matching hostname; ASN-only gives INFERRED; a proxy (all requests on one IP) gives UNKNOWN; a dataset older than 90 days is downgraded.
+- A checksum test for each new `VENDOR.json` entry, extending the existing PSL test.
+
+**Tech engine.**
+- Express (`X-Powered-By` + `connect.sid`) gives CONFIRMED.
+- A Next.js global alone gives INFERRED, page-reported.
+- PHP header with Express ETag and cookie gives CONTRADICTED.
+- `implies` never yields CONFIRMED.
+- Version conflicts are listed.
+- Performance: 3,588 technologies over 500 requests in ≤ 300 ms on CI, with a ×3 budget documented for the 2015 MacBook Air.
+- ReDoS: every vendored regex stays under 5 ms on 2 KB of adversarial input.
+
+**Fixture site `test/fixtures/sites/infra.js`.** Hosts `api.rsfix.test`, `cat.rsfix.test` and `static.rsfix.test`.
+- Service A: Express-like headers, `connect.sid`, a NestJS error envelope, 3-digit `Z` dates, Kong `Via` and latency headers.
+- Service B: Spring error envelope, `JSESSIONID.node1` / `.node2`, `x-envoy-upstream-service-time`, 6-digit `+00:00` dates.
+- A fake edge layer adds `cf-ray`-like headers, `cf-cache-status` HIT/MISS, `Age`, and `Server-Timing: db;dur=…, cfOrigin;dur=…`, with an artificial origin delay on MISS.
+- Static assets carry nginx ETags with one shared mtime.
+- A `?deploy=2` switch changes the buildId, asset hashes and mtime between two scans.
+
+**Ground truth and metrics.**
+- 2 origin services, 1 gateway (A only), 1 edge layer (both).
+- Clustering adjusted Rand index (ARI) ≥ 0.9, with stable clusters at τ ± 0.1.
+- Gateway attributed to A only.
+- Origin-fetch estimate within ±20% of the injected delay.
+- Exactly one deploy event, CONFIRMED (2 components), with the time taken from the mtime cluster.
+- `tools/replay.js` reproduces identical `facts.infra` from the journal (determinism).
+
+**Optional real-world calibration.** Measure precision of CONFIRMED stack labels on 50 public sites with known stacks, labelled by hand (user decision: no automation against third-party sites without authorisation).
 
 ## 8. User decisions
 
+1. **Tech data.** Vendor the MIT Wappalyzer 6.10.54 data (about 0.9 MB stripped; stale since Feb 2023, covering about 46% of today's fork by count) plus our own rules. **Recommended: yes.** Write current gaps (Supabase, Render, Railway, Hono, …) by hand from vendor docs. Never import GPL data.
+2. **IP range data.** The files carry no explicit licence. **Recommended:** vendor the compacted, dated, checksummed copies (about 0.5 MB in total). Add `tools/update-vendor.js`, run by maintainers only and never during a scan. The alternative is a first-run download by the user.
+3. **ASN dataset.** **Recommended:** an iptoasn (PDDL) subset of hosting ASNs under 1 MB. Alternatively DB-IP Lite (CC-BY, needs attribution) or none.
+4. **Public config identifiers (C8 P1).** **Recommended:** masked plus HMAC by default, with an explicit per-scan opt-in to show them verbatim, labelled "public by design".
+5. **Opt-ins.**
+   - C9a getCertificate: default on, since it makes no request.
+   - C9b DNS via the system resolver: offer it, default off.
+   - Apex TXT/MX: default off.
+   - C9c CT (crt.sh): default off; it is reconnaissance-adjacent, so do you want it at all?
+6. **Schema.**
+   - Add `contradicted` to the confidence enum (`finding.js:16`).
+   - Keep the reduced `timing`, `responseTime` and `connectionId` in the journal, and add the `rsEdge` and `facts.infra` sections.
+   - Bump the schema `rs.bundle/1` → `/2` with a migration in `diff.js`.
+7. **Server IP storage.** **Recommended:** the full IP when it is provider-attributed, otherwise a /24 or /48. This also applies to HAR `serverIPAddress`, which today always holds the full IP.
+8. **Release-cadence histograms** (weekday and hour of deploys) indirectly profile a team's working hours. **Recommended:** on, aggregated only, never per person.
+
 ## 9. Verification log
+
+**Verified in this session (primary source, or code run locally).**
+- Repository bugs, verified by running the code:
+  - `classifyThirdParty("cdnjs.cloudflare.com")` returns "Cloudflare".
+  - `redactHeaderValue` redacts `cf-ray`, `x-amz-cf-pop`, `x-served-by`, `x-runtime`, `x-envoy-upstream-service-time` and `etag`, while `server-timing` stays verbatim.
+  - `H.disclosure` on ingested headers emits `[REDACTED:len=8]` values.
+- Repository facts, verified by reading the code: the deletion of `timing` (`ingest.js:140`), the 20-name SAN cap (`ingest.js:138`), the fake HAR timings (`formats.js:88`), the CONFIRMED frameworks label (`summary.js:54`), the confidence enum (`finding.js:16`) and the `domscan.js:140` "Cloudflare" selector.
+- CDP for Chromium 120 (npm `devtools-protocol@0.0.1218079`):
+  - `Response` has `timing`, `connectionId`, `connectionReused`, `responseTime`, `alternateProtocolUsage` and `remotePort`;
+  - `ResourceTiming` includes `receiveHeadersStart`;
+  - `SecurityDetails` has `sanList`, `issuer` and SCTs;
+  - `Network.getCertificate(origin)` exists (experimental);
+  - ExtraInfo carries `resourceIPAddressSpace`.
+- W3C trace-context, from the `w3c/trace-context` repo: version 00 grammar (32-hex trace ID, 16-hex parent ID, flags; bit 1 random), `tracestate` at most 32 members, propagation of at least 512 characters.
+- W3C Server-Timing (`w3c/server-timing` gh-pages): the ABNF and the `dur` / `desc` parameters. MDN confirms the `Timing-Allow-Origin` exposure rule.
+- Cloudflare `Cf-Ray` (`cloudflare/cloudflare-docs` http-headers.mdx): example `230b030023ae2822-SJC`, three-letter data-centre code, Argo / Tiered Cache rewrite note.
+- AWS `X-Amzn-Trace-Id`: `Root=1-<8 hex epoch seconds>-<24 hex>` (ALB request-tracing docs via search). The arithmetic 1480615200 = 0x58406520 was checked locally.
+- AWS `ip-ranges.json`: downloaded and measured (2,759,214 B; 10,777 v4 and 7,063 v6 prefixes; 43 regions; createDate 2026-11-29). The compaction and lookup benchmark ran locally.
+- ETag source code: nginx `ngx_http_core_module.c:1773` `"%xT-%xO"`; Apache 2.4 `http_etag.c` (inode, size and mtime, µs) and `http_core.h` `ETAG_BACKWARD = MTIME|SIZE`; mod_deflate `AddSuffix`; npm `etag@1.8.1` formats; Next.js `etag.ts` fnv1a52 base36; Express `app.set('etag','weak')`.
+- Gateways: Envoy router docs define `x-envoy-upstream-service-time`; Kong `constants.lua` lists Proxy, Response and Upstream latency, `X-Kong-Request-Id` and `Via`.
+- Licences:
+  - Wappalyzer licence history from npm metadata; the 6.10.54 tarball is MIT (sha256 above), with 3,588 technologies counted.
+  - enthec/webappanalyzer is GPL-3.0 with 7,715 technologies; HTTPArchive/wappalyzer is GPL-3.0.
+  - wappalyzergo is MIT, and its updater pulls from the two GPL repos (read in its source).
+  - nuclei-templates is MIT; WhatWeb is GPL-2.0; openstatus is AGPL-3.0.
+- iptoasn: the npm mirror metadata says PDDL-1.0, and the mirror is deprecated for data bugs.
+- Fastly `X-Served-By` and `X-Timer` templates, from Fastly's reference pages via search results.
+- Heroku `Via` values, from the Heroku blog via search results.
+- Cloud Run deterministic URL `SERVICE-PROJECT_NUMBER.REGION.run.app`, from the Cloud Run docs via search results.
+- Sentry DSN host `o<n>.ingest[.de].sentry.io`, and that DSNs are not secrets, from Sentry docs via search results.
+
+**Inferred from examples only.**
+- The `x-vercel-id` grammar and its ms timestamp (two examples).
+- Fly `fly-request-id` and Netlify `x-nf-request-id` as ULIDs: the prototype decodes the forum examples to plausible dates.
+- The Azure `x-azure-ref` timestamp prefix (Microsoft calls it opaque).
+- The CloudFront POP suffix meaning.
+- Render `x-render-origin-server`.
+
+**(unverified)**
+- Every C4 error-envelope, cookie-family and date-runtime signature.
+- C2 certificate-issuer names, hosting ASN numbers, and the GCP and Azure file sizes.
+- Hostname grammars except Cloud Run and Sentry.
+- C8 identifier grammars (Firebase, Supabase, Clerk, LaunchDarkly, Statsig hashing, Stripe account derivation, Vercel `?dpl=`).
+- Akamai headers beyond `akamai-grn`, `X-Cache` and `cdn-cache`.
+- Bunny and KeyCDN headers; Netlify and S3 ETag forms.
+- Node `dns` HTTPS-record support in Node 18.
+- NetLog DNS aliases (M3).
+- OurAirports and IATA redistribution terms.
+- Licence terms of the cloud IP range files.
+
+**Unreachable from this sandbox:** docs.aws.amazon.com, developers.cloudflare.com, vercel.com, w3.org, gstatic.com, cloudflare.com, api.fastly.com, crt.sh, iptoasn.com, Oracle and DigitalOcean (each returned ENOTFOUND or connection failure). They were worked around via GitHub raw mirrors of the official docs, npm and search.

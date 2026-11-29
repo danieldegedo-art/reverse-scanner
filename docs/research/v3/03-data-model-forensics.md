@@ -270,3 +270,80 @@ The leak guard (`src/redact/guard.js`) cannot catch IDs (they are not secret-sha
 - Call page functions in the main world (`__APOLLO_CLIENT__.cache.extract()`, Redux `getState()`) by default. They run page code (tamper/fingerprinting risk). Read only serialized blobs and storage. In-memory cache snapshots are an opt-in at most (Q3).
 - Vendor GPL/AGPL code, or Mermaid/DBML renderers, without a user decision.
 
+## 7. Tests & fixtures
+
+- **Unit (pure, Node)**:
+  - `test/unit/ids-catalog.test.js`: every decoder against the public vectors in section 9, which double as golden values. RFC 9562 v1/v6/v7 → 2022-02-22T19:22:22Z; Discord docs ID → 2016-04-30T11:18:25.796Z, worker 1, process 0, increment 7; ObjectId docs example → 2012-10-15T21:26:17Z; KSUID README → 2017-10-10T04:00:47Z; ULID examples; GitHub legacy and next-gen IDs → same DB id 3407303; ES scroll docs example → queryAndFetch, 1 shard, 1 node; Spanner reversal round-trip.
+  - Negative cases: random 64-bit ints must not decode as a "plausible snowflake" for ≥99% of samples (plausibility window test). v4 UUIDs must never yield a time.
+  - Solver tests: synthetic pairs per layout plus a custom epoch, MAD < 50 ms; ≥95% recovery at n = 8 with 0-40 ms jitter. Invalid when the pairs are shuffled (no stable epoch, so NOT DETERMINED).
+  - Estimators: CI coverage within 0.93-0.97 over 2000 simulated draws. KS gate rejects latest-N and clustered samples. GCD step detection with steps 2, 3, 10.
+  - SD: big-int preservation (`context.source`), map-object detection, caps and the `truncated` flag, envelope unwrap. A leak test plants 50 unique canary values (emails, UUIDs, ints, cursors) and asserts none appears in `rs.shape`, the bundle, reports or the HAR (extends the existing guard-zero tests).
+  - B1-B3 regressions: `redactUrl` output for UUID/ObjectId/snowflake/`cus_`/short-cursor URLs becomes typed `{kind}` placeholders.
+- **Fixture site `test/fixtures/sites/datamodel.js`** (new; same zero-dependency server style as `shop.js`):
+  - An in-memory relational model generated from a seeded schema: User, Org, Membership (join), Post, Comment, Tag (N:M), Order, LineItem, Product, polymorphic Attachment (`attachable_type/id`), STI `type`.
+  - Served through several API styles on different hosts: REST snake_case with DRF envelopes and decimal strings; JSON:API with `included[]`; GraphQL-shaped responses with `__typename` plus an SSR `__APOLLO_STATE__`; Mongo-ish `_id` ObjectIds with `__v`; snowflake string IDs with a custom epoch; a WS channel pushing graphql-ws `next` frames; a persisted `persist:root` in localStorage.
+  - Ground truth = the seeded schema. Metrics: entity recall, FK edge precision and recall, cardinality accuracy, and the calibration curve (fraction correct per confidence label, which must be monotone: CONFIRMED ≥0.95, INFERRED-strong ≥0.85).
+  - Volume ground truth: the sequence high-water mark and the seeded insert rate.
+- **e2e**: scan the fixture (guest + session) and assert `datamodel.mmd` and `datamodel.dbml` exist; the FK set ⊇ ground-truth FKs that were observable; zero raw canaries on disk (grep the scan dir); the fixture server log proves no extra requests (observe-only, existing mechanism in `test/fixtures/server.js`).
+- **Performance**: a 5 MB JSON feed and 2,000 WS frames in a worker on a throttled CPU (`--cpu-prof`). Budget ≤150 ms per MB SD time and ≤40 MB RSS growth; caps disclosed in `rs.shape.caps`.
+
+## 8. User decisions
+
+1. **Cross-scan record linking** (lifecycle across scans, growth per entity). Recommendation: **off by default**. If on, use a separate domain-separated key derived from the install salt (`HMAC(K_install, "rs.id/1|"+v)`), shown in the report as "pseudonymous record tracking ON".
+2. **Time granularity for decoded creation times.** Recommendation: month histograms (k≥3) and quarter precision for the logged-in user's own account entity. Day granularity as an opt-in for public-content entities only.
+3. **Main-world normalized-cache snapshot** (`__APOLLO_CLIENT__.cache.extract()`, Relay store) and IndexedDB object-store reads (`IndexedDB.requestData`, a local read with no network). Recommendation: IndexedDB/localStorage full reads of known cache keys **on** (local, passive); main-world function calls **off** (an opt-in labelled page-reported).
+4. **Fix B3 at ingest** (typed placeholders for numeric and prefixed IDs in URLs). This changes the URL text in reports and HAR and breaks diff baselines once. Recommendation: **yes**, with a migration note in `diff.js` that maps the old `{n}` to the new `{int}`.
+5. **Hashids decoding with a salt found in first-party JS.** Recommendation: **no** (detect-only), because it turns obfuscated IDs back into raw sequential IDs.
+6. **Vendor data files**: the ID-prefix catalog (own JSON, about 15 KB, every row with a source URL) and the ISO 4217/3166 lists (public-domain facts, about 8 KB). Recommendation: yes, pinned and checksummed. The IEEE OUI registry for UUIDv1 MAC vendors (about 4 MB): **no** (privacy, size).
+7. **Mermaid rendering in the HTML report.** Recommendation: emit text plus the tiny built-in SVG. Do not vendor mermaid.js (MIT, multi-MB).
+
+## 9. Verification log
+
+Verified by computation in this session (scratch code in `/tmp/claude-0/-home-user-reverse-scanner/9b4dcae2-4ae2-5b39-b478-53c156484782/scratchpad/datamodel/`; outputs in `selftest.out`, `estimators.out`, `er.out`):
+
+**Identifier decoders** (`ids.js`, `selftest.js`):
+- RFC 9562 vectors (recalled from memory; three independent encodings agree): v1 `C232AB00-9414-11EC-…`, v6 `1EC9414C-232A-6B00-…` and v7 `017F22E2-79B0-7CC3-…` all decode to 2022-02-22T19:22:22Z, matching the RFC's "2:22:22 PM GMT-05:00". The v1 node has the multicast bit set (random node), as the RFC vector states.
+- Discord docs ID 175928847299117063 → 2016-04-30T11:18:25.796Z, worker 1, process 0, increment 7 (formula from Discord docs via search; matches a third-party decoder).
+- Twitter 1541815603606036480 → 2022-06-28T16:07:40.105Z (date consistent with the search summary).
+- MongoDB docs `507c7f79bcf86cd7994f6c0e` → 2012-10-15T21:26:17Z (matches the docs).
+- ULID: `01ARYZ6S41…` → 1469918176385 (matches Elixir lib docs). The spec README example `01ARZ3NDEK…` → 2016-07-30T23:54:10.259Z.
+- KSUID README example → 2017-10-10T04:00:47Z (epoch 1400000000 from memory; the result matches the README timestamp I recall, so (unverified-primary)).
+- Firebase blog push ID `-JhLeOlGIEjaIOFHR0xd` → 2015-02-04 (the blog was published Feb 2015).
+- cuid crate example → 2020-10-02.
+- GitHub docs pair `MDQ6VXNlcjM0MDczMDM=` (→ "04:User3407303") and `U_kgDOADP9xw` (→ msgpack [0, 3407303]): same DB ID, so the format interpretation is verified.
+- ES docs scroll ID: header "\x0dqueryAndFetch", 1 shard context, 1 node; prefixes `DnF1…` = queryThenFetch, `FGlu…` = include_context_uuid.
+- Spanner 63-bit reversal round-trips.
+- TypeID round-trip of the v7 vector.
+- A NEWSEQUENTIALID-shaped string (synthesized by the documented Data1/2/3 swap) decodes to the right v1 time, while a naive read gives "version 14", which is the detection signal.
+
+**Solver and estimators** (`estimators.js`, synthetic data):
+- Epoch/shift solver recovers Twitter, Instagram, Mastodon, Sonyflake, TikTok-like and a custom epoch from 15-25 pairs.
+- German tank: 95% CI coverage 0.960, mean MVUE 48205 vs N = 48213.
+- KS gate p-values: latest-feed 6e-19, own-cluster 2e-11.
+- GCD step 10 detected; insert-rate OLS 1240.04/day vs a truth of 1240.
+- ObjectId per-process throughput recovered exactly (30/s, 4/s).
+
+**ER prototype** (`er.js`, synthetic): 6/6 planted FKs, 1 correct UNKNOWN, 0 raw-value leaks. The v0 bugs it exposed (off-by-document index, envelopes, aliases) are reflected in C2.
+
+**Serializer grammars**, run on real runtimes here:
+- Node 22: `toISOString` 3 digits + Z; `JSON.parse` loses >2^53 ints; the reviver `context.source` works.
+- Python 3.13: `isoformat` gives 6 digits / +00:00.
+- Go: `encoding/json` trims to `.12Z`.
+- Java: `Instant` uses 3/6/9 groups; `LocalDateTime` omits `:00`.
+- PHP: `json_encode(DateTime)` gives the `{date,timezone_type,timezone}` object.
+- Ruby: plain `to_json` gives "… UTC".
+
+**Repo bugs B1-B3**: confirmed by running `redactUrl` on sample URLs.
+
+**From web search (secondary summaries, not primary pages)**:
+- Discord bit layout. Twitter epoch and 5/5/12 split. Instagram 41/13/10 (epoch 1314220021721 from a secondary source only).
+- Mastodon 48/16 with a hashed sequence. Firebase push ID structure. GitHub ID migration example.
+- ClearDB increment 10. Spanner bit-reversed sequences. CockroachDB `unique_rowid` = time + node, > 53 bits.
+- TypeID structure. cuid1 deprecation. Laravel `_pointsToNextItems`. Laravel 7 toJSON. Postgres default constraint suffixes. PostgREST PGRST200.
+- Mermaid cardinality and key syntax; DBML `> < - <>`. JXPLAIN authors.
+
+**Unverified (marked inline)**:
+- Field layouts: Sonyflake (beyond the solver), exact CockroachDB bits, LinkedIn shift, exact NEWSEQUENTIALID byte positions, the PostGraphile cursor format.
+- Paging and serializer details: the DRF cursor token names, Rails/.NET/MySQL/Postgres JSON timestamp formats (the local Postgres cluster could not start due to sandbox permissions), Jackson defaults.
+- Framework fingerprints: Mongoose subdoc `_id`, the framework column-name fingerprints, the vendor prefix rows, the licenses of Unfurl/Optic/Akita/Daikon, the Electron 28 V8 support for `context.source`, performance numbers.
+- Network: primary sources (rfc-editor, ietf, datatracker) were unreachable from this sandbox (DNS blocked), so RFC facts rest on memory plus the self-consistent computation.

@@ -138,7 +138,7 @@ Algorithm (prototype `scripts/astx.js`, ~250 lines):
 - Feeds: retire.js vulns for bannerless copies, vendor triage for A1 (skip fingerprinted vendor modules), and the tech-stack angle (axios, apollo-client, relay-runtime, @tanstack/query, zod, socket.io-client, firebase, supabase-js versions). Confidence INFERRED with the similarity score; CONFIRMED with a banner, version string or sha1 hit.
 
 ### A7. Source maps beyond inventory (S-M, ~250 lines)
-- Run A2-A5 over first-party `sourcesContent` (TypeScript/TSX parsed with acorn after a ~150-line type-stripping pre-pass? **No**: acorn cannot parse TS. Use the tokenizer path for `.ts/.tsx` and the AST only for `.js/.jsx/.mjs`.) Dagster ships 64 maps with `sourcesContent`: the original `*.graphql.ts`, generated `types/*.ts` (graphql-codegen output = the **typed schema of every operation**), and the API client sources.
+- Run A2-A5 over first-party `sourcesContent`. Acorn cannot parse TypeScript or JSX, so `.ts/.tsx/.jsx/.vue/.svelte` sources go through the tokenizer path plus the A0 fixes, and the AST runs only on `.js/.mjs` (a TS type-stripper is not worth it: the compiled bundle carries the same calls). Dagster ships 64 maps with `sourcesContent`: the original `*.graphql.ts`, generated `types/*.ts` (graphql-codegen output = the **typed schema of every operation**), and the API client sources.
 - Reconstruct the original file tree (top dirs already done), `process.env.X`/`import.meta.env.X` usage per file, comments with TODO/security tags (already), and map module id -> original path for A4.
 - TS interfaces in `sourcesContent` become direct schema mirrors (`interface DagRun { dag_id: string; state: DagRunState }`): a ~200-line TS-type-literal parser gives exact request/response types (INFERRED; CONFIRMED when a response shape matches).
 
@@ -153,3 +153,122 @@ Algorithm (prototype `scripts/astx.js`, ~250 lines):
 ### A10. Deobfuscation (scope decision; S-M, ~250 lines)
 - In scope, static and bounded: (1) obfuscator.io string arrays: find the array function (`function _0x...(){const a=[...strings];return ...}`), the rotation IIFE (`while(!![]){try{const x=-parseInt(...)...;if(x===N)break;else a.push(a.shift())}...}`) and the decoder (base64/RC4 variants). Recover the rotation count by **solving offline**: try k = 0..n-1 rotations and evaluate the `parseInt` checksum expression with our literal-only evaluator, then decode with a reimplemented base64/RC4 (no page code runs). Replace `_0xabc(0x1f)` calls in the token stream for the extractors only. (2) Packers `eval(function(p,a,c,k,e,d){...}('...',62,1234,'a|b|c'.split('|'),0,{}))`: the dictionary substitution is a known algorithm; reimplement it. (3) Control-flow flattening: detect only (`while(!![]){switch(order[i++])}` with a `"3|1|0|2".split("|")` order string); report it, no reconstruction.
 - Out of scope: running any decoder function from the page, VM-based obfuscators (Jscrambler, PerimeterX/Akamai sensor code). Detecting them is fine, decoding them would amount to anti-bot circumvention research.
+
+### Pipeline design (plugs into the existing analyzers)
+```
+capture (pass.js)            body worker #1 (tasks.js, existing)        parse worker #2 (new, js/ast/*)
+-----------------            -----------------------------------        -------------------------------
+script/xhr/wasm body  --->   hash, secrets, scrub, store (unchanged)
+ JS cap 12 MB (new)          tokenize -> A0 extractors (fixed)
+ wasm cap 20 MB (new)        triage: hotScore, vendor? (A6 hash index)
+                             if hot: transfer text ------------------>  acorn parse (<=12 MB) or islands
+                                                                         one fused walk: A2 api, A3 gql,
+                                                                         A4 runtime/module map, A5 schemas,
+                                                                         A9 SW, A10 string arrays
+                             wasm: A8 section walk (no store)    <----  facts only (no source text)
+scan level (runner.js)       join: module graph across chunks, wrapper methods across chunks,
+                             source-map module names (A7), traffic join -> confidence
+analyzer (static.js -> new api-surface.js, pure)  -> facts.static.api/gql/schemas/bundle/wasm/sw
+report: OpenAPI skeleton, partial SDL, module graph summary, coverage table with every cap
+```
+- **Workers:** keep pool size 1 for raw bodies and add a second, lazily started parse worker (2 cores: main/CDP thread plus 2 workers is the maximum). Parse jobs are queued behind captures and run while the pass settles. Per-job timeout of 20 s; the worker is replaced on timeout or OOM (pool.js:57 already does this).
+- **Order by yield/sec:** (1) A0 everywhere; (2) A8/A9 (tiny inputs, high yield); (3) A2+A3+A4 on the top-k hot first-party scripts (k by budget); (4) A5; (5) A6 hashing on vendor-suspect files only; (6) A7 over `sourcesContent` with the remaining budget.
+- **Budgets (default/deep):** AST 25 s / 90 s per scan; 12 MB per file; islands 256 KB, 2,000 per file; evaluator 20k steps per expression, depth 6; helper inlining depth 1 (2 in deep); wrapper inference across at most 2 module hops. All disclosed in the report's "Limits in effect" (txt.js:167 pattern).
+- **Determinism:** sort outputs and fingerprint endpoints by `method + template`, so diff.json can show "API added/removed since baseline" (a strong change-over-time signal).
+
+## 4. Moonshots
+
+1. **"OpenAPI from a page load" with typed bodies.** Combine A2 descriptors + A5 schemas + response-shape observations from other angles into one OpenAPI 3.1 document, each element carrying `x-rs-confidence` and `x-rs-evidence`. Feasibility: HIGH for codegen clients (Airflow already gives 98% method+path, 100% operationIds, 100% query-parameter names); MEDIUM for hand-written fetch wrappers (MLflow 87% paths, ~50% methods). MVP: A2 output serialized to OpenAPI paths/parameters, no schemas.
+2. **Cross-chunk whole-program dataflow without executing anything.** Treat the webpack module graph as a program and run a bounded, flow-insensitive points-to analysis (Andersen-style over `n(id)` imports and `n.d` exports, with string domains limited to concatenation and templates). That resolves `baseURL` configured in one chunk (`axios.create({baseURL: env.API})`) and used in another. Feasibility: MEDIUM-LOW on a 2015 laptop if you go whole-program; MVP: exports-only summaries (each exported function -> its method/URL shape), composed at the call site. That is the wrapper inference already prototyped, generalized.
+3. **Client/server version skew detector.** Compare operation sets across chunks with different content hashes (stale lazy chunks still on the CDN), and the GraphQL fields selected vs fields that responses contain. A field that responses contain but no document selects means the server is ahead of the client; operations whose documents are present but never sent mark dead code. Feasibility: MEDIUM, needs A3 plus the response-shape capture. MVP: list operations by "sent in traffic / present only in code".
+4. **Fingerprint-DB-backed "Wappalyzer for npm" with versions from AST shapes.** Offline-built winnowed shape hashes for about 300 packages × versions. Turns every bannerless vendor chunk into an SBOM entry with a version, feeding retire.js and an OSV data snapshot. Feasibility: HIGH technically; the cost is the build pipeline and a data file of ~5-15 MB (unverified estimate). MVP: 30 high-signal packages (react, axios, apollo, relay, tanstack-query, zod, socket.io-client, firebase, supabase-js, lodash, moment, jquery).
+5. **Relay/codegen artifacts -> entity-relation graph.** `concreteType` plus the fields of type T that resolve to type U give the edges of the backend object graph (Phoenix: 248 types). Feasibility: HIGH. MVP: a type adjacency list from Relay normalization ASTs.
+
+## 5. Prior art
+
+| Tool / paper | License | What to borrow / how ours differs | URL |
+|---|---|---|---|
+| jsluice (Bishop Fox, Go, tree-sitter) | MIT (verified LICENSE) | URL extraction from `fetch`/XHR/`$.ajax`/`location` assignments with method/header/body context; string concat resolution. Ours adds descriptor objects, operationIds, wrapper inference, and the traffic join | https://github.com/BishopFox/jsluice |
+| LinkFinder | MIT (verified) | regex endpoint families (already used, extractors.js:28) | https://github.com/GerbenJavado/LinkFinder |
+| xnLinkFinder | MIT (verified) | wide link harvesting incl. relative paths; noisy. We gate by call/descriptor context | https://github.com/xnl-h4ck3r/xnLinkFinder |
+| webcrack | MIT (verified) | webpack/browserify unpacking, obfuscator.io string-array decoding *by evaluation in a sandbox* (we must not evaluate; borrow the pattern catalogue only) | https://github.com/j4k0xb/webcrack |
+| wakaru | Apache-2.0 (verified) | unminify transforms, bundler detection catalogue (webpack, esbuild, browserify, metro) | https://github.com/pionxzh/wakaru |
+| humanify | MIT (verified) | LLM-based identifier renaming. Out of scope (cost, nondeterminism); our names come from operationIds, export maps and source maps | https://github.com/jehna/humanify |
+| retire.js | Apache-2.0 | already vendored DB; add shape fingerprints for bannerless code | https://github.com/RetireJS/retire.js |
+| acorn / acorn-walk | MIT | the parser to vendor (8.19.0 / 8.3.5) | https://github.com/acornjs/acorn |
+| meriyah | ISC | faster, heavier; rejected on heap | https://github.com/meriyah/meriyah |
+| es-module-lexer | MIT | 205 MB/s import/export scan; optional for ESM-only (Vite/rolldown) module graphs | https://github.com/guybedford/es-module-lexer |
+| JSNice (Raychev et al., POPL'15), DeGuard | paper / concept | statistical name recovery; we use deterministic anchors instead (operation names survive minification as property keys) | https://www.srl.inf.ethz.ch/papers/jsnice15.pdf |
+| CodeQL JS / Semgrep JS | proprietary-free-for-OSS / LGPL engine | concepts only: "remote flow sources", `ClientRequest` models for fetch/axios/superagent; do not vendor | https://codeql.github.com/ |
+| Wappalyzer (now proprietary) / webappanalyzer fork | GPL-3.0 fork | do NOT copy code/data (GPL); our A6 is AST-shape based, not regex | https://github.com/enthec/webappanalyzer |
+| Workbox | MIT | precache manifest format `{url,revision}`, strategy class names | https://developer.chrome.com/docs/workbox |
+| WebAssembly spec (binary format) | W3C | section ids/encodings for A8 | https://webassembly.github.io/spec/core/binary/ |
+
+## 6. Must NOT do
+
+- Never `eval`, `new Function`, `vm.runIn*`, or a WASM instantiation of page code, string-array decoders or packers, not even "sandboxed". Only the literal-only evaluator (whitelisted node types, step budget) is allowed.
+- Never request endpoints recovered from code, not even GraphQL documents found in code, persisted-query hashes, server action ids or OpenAPI paths. "Declared in client code, not observed" is the strongest claim allowed without traffic. Lazy chunks stay behind the existing opt-in (lazychunks.js) and A4 only makes that list exact.
+- Never fetch third-party source maps or WASM that the page did not load (sourcemaps.js:53 policy stays).
+- Never store request-body *values* or regex-captured literal data from code beyond names/keys/types. Never store recovered obfuscated strings in full; they pass to the secret scanner (which masks) and the extractors (which emit templates).
+- Never run an LLM renamer or upload code to a service. Never decode VM obfuscation or anti-bot sensors (bot-detection evasion is excluded by the brief).
+- Never vendor GPL code/data (Wappalyzer forks, some fingerprint sets).
+- Never present INFERRED wrapper methods as CONFIRMED.
+
+## 7. Tests & fixtures
+
+- **Real-bundle regression corpus (offline, pinned):** a repo script downloads the 5 wheels above by exact version and sha256 from PyPI (`fixtures/realworld/manifest.json`; not committed, CI-cached; opt-in `npm run test:realworld`). Metrics with ground truth, gated as thresholds:
+  - Airflow: method+path recall ≥ 0.95, operationId exact ≥ 0.95, query-name exactness ≥ 0.95, false positives ≤ 3 (from `v2-rest-api-generated.yaml` + `_private_ui.yaml`);
+  - MLflow: ajax-api recall ≥ 0.85, method coverage ≥ 0.45;
+  - Dagster: GraphQL definitions ≥ 327; Phoenix: Relay ops = 410, `concreteType` ≥ 240;
+  - JupyterLab: ≥ 12 of 16 roots, with `POST api/sessions`, `DELETE api/kernels/{p}`;
+  - chunk URLs: MLflow ≥ 230.
+- **Synthetic fixture sites** (`test/fixtures/sites/*`, tiny, committed):
+  - `api-codegen/` (hey-api style descriptors + zod bodies);
+  - `api-wrappers/` (fetch wrapper exported through a hand-written webpack-5-shaped module map);
+  - `gql-forms/` (raw string, `\n`-escaped helper, Relay params, DocumentNode, APQ hash);
+  - `rtk-trpc/`; `sw-workbox/` (precache + `registerRoute`);
+  - `wasm/` (three 1-2 KB hand-assembled modules with bindgen/go/emscripten import names);
+  - `obfuscated/` (obfuscator.io output of a known string set, generated offline, committed as data);
+  - `packer/`.
+- **Unit tests:**
+  - the evaluator rejects every non-whitelisted node (a property-based test over random ASTs: no side effects, step budget honoured);
+  - an adversarial 12 MB file stays within the heap limit;
+  - island boundaries on webpack shorthand modules;
+  - B1-B6 regressions (each a 3-line fixture).
+- **Performance test:** 40 MB synthetic-plus-real mix in the parse worker with `--max-old-space-size=768`, wall time recorded in CI. Fail if over 2x the baseline. Record MB/s in the report footer.
+- **Privacy tests:** leak guard over all new facts with seeded secrets/PII in body literals, query strings and zod `.default("...")` values. Assert keys survive and values do not.
+
+## 8. User decisions
+
+1. **Vendor acorn 8.19.0 + acorn-walk 8.3.5 (MIT, ~263 KB, ~66 KB gz)?** Recommend YES. Without it, A2-A5 stay regex-grade (MLflow and JupyterLab methods, wrappers, constants and schemas are unreachable). Alternative: A0 only.
+2. **Raise the JS body cap to 12 MB (separate from the 3 MB general cap) and add a 20 MB WASM cap?** Recommend YES. 208/409 Phoenix operations are lost today. Memory: transient ~31x source in the parse worker only.
+3. **Second worker thread for parsing?** Recommend YES (lazy start, 768 MB old-space limit). On 2 cores the UI stays responsive because CDP handling is I/O-bound (unverified on the target laptop).
+4. **Build and ship a library shape-fingerprint DB (data file, 5-15 MB est.)?** Recommend LATER (after A2/A3). Start with 30 packages.
+5. **Static string-array decoding for obfuscator.io (reimplemented algorithm, no page code executed)?** Recommend YES for detection plus string recovery fed only to the extractors and the secret scanner. NO for control-flow unflattening.
+6. **Emit the reconstructed OpenAPI/SDL as report artifacts?** Recommend YES, marked "reconstructed from client code; not an official spec", with no examples.
+
+## 9. Verification log
+
+Verified in this session (scripts and outputs in the scratch dir above):
+- npm metadata (`npm view`): acorn 8.19.0 MIT, acorn-walk 8.3.5 MIT, meriyah 7.4.3 ISC, @babel/parser 8.1.3 MIT (ESM-only; depends on @babel/types), es-module-lexer 3.0.5 MIT, esprima 4.0.1 BSD-2, oxc-parser 0.160.0 MIT, @swc/wasm-web 1.16.22 Apache-2.0 (18.4 MB unpacked). File sizes measured from the tarballs (`npm pack`).
+- Parser benchmark (`scripts/bench.js`) on 804 files / 84.6 MB: numbers in A1. Heap is peak `heapUsed` per process.
+- Current-pipeline yield (`scripts/current.js`, repo code unmodified) and prototype yield (`scripts/astx.js`); Airflow ground truth parsed from the wheel's OpenAPI yaml (`scripts/gt_airflow.py`, `scripts/score_airflow.js`).
+- Grep-based ground truth: MLflow 198 ajax-api literals; Dagster 327 tagged-template GraphQL definitions; Phoenix 410 Relay operations, 248 `concreteType`s; JupyterLab 16 API roots; 208/409 Phoenix ops past 3 MB.
+- Code facts: every file:line in section 2 was read in this session (extractors.js, tokenizer.js, static.js, tasks.js, pass.js, extras.js, context.js, profiles.js, mask.js, secrets/decode.js, sourcemaps.js, lazychunks.js).
+- WASM section walk (`scripts/wasm.js`) on Airflow's `sqlparser_rs_wasm_bg` module: producers, imports and exports as quoted; crate paths via `strings`.
+- Licenses of jsluice, LinkFinder, xnLinkFinder, webcrack (MIT), humanify (MIT) and wakaru (Apache-2.0) from their LICENSE files on raw.githubusercontent.com.
+
+Unverified:
+- the ~3x slowdown factor for a 2015 MacBook Air;
+- the 3-5x speedup from the A0 prefilter;
+- the fingerprint-DB size;
+- Workbox/ngsw formats (from memory of the docs);
+- OXC/SWC WASM practicality;
+- obfuscator.io's current rotation/encoding variants;
+- Turbopack/Parcel/SystemJS runtime shapes (no sample in the corpus);
+- Next.js app-router server-action encoding (the Dagster build uses the pages router);
+- tRPC/RTK/zod/Supabase/Firebase patterns (no sample in this corpus; designs follow the libraries' public APIs);
+- the Wappalyzer fork's license;
+- the CodeQL licence wording.
+
+Live sites (e.g. nextjs.org) were blocked by this session's egress proxy, so no live-site measurements were made.
