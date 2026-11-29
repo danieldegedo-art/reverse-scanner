@@ -101,6 +101,7 @@ function buildReportModel(data) {
   push(kv("Scan started", scan.startedAt || "(unknown)"));
   push(kv("Scan finished", scan.finishedAt || "(unknown)"));
   push(kv("Duration", scan.durationMs != null ? (scan.durationMs / 1000).toFixed(1) + "s" : "(unknown)"));
+  if (scan.cancelled) { push(""); push("*** SCAN CANCELLED - PARTIAL RESULTS: only the passes/loads that completed are reported. ***"); }
   push("");
   push("SCOPE & ETHICS: This report contains only evidence observed during an");
   push("authorized scan of a target the operator is permitted to test. Findings are");
@@ -131,6 +132,10 @@ function buildReportModel(data) {
 
   // ------------------------------------------------------ 2. Coverage
   section("2. CAPTURE COVERAGE & LIMITS");
+  const cfg = scan.config;
+  if (cfg) {
+    push("  Profile: " + cfg.profile + "   loads per state: " + cfg.loads + (cfg.betweenLoadsMs && cfg.loads > 1 ? " (" + cfg.betweenLoadsMs / 1000 + "s apart)" : "") + "   states: " + (cfg.states || []).map((x) => x.label + (x.name ? " (\"" + x.name + "\" " + (x.kind || "") + ", " + (x.mode || "?") + ")" : "")).join(", "));
+  }
   const covs = data.coverage || [];
   if (!covs.length) push("  No per-step coverage was recorded for this scan.");
   covs.forEach((c) => {
@@ -255,6 +260,13 @@ function buildReportModel(data) {
 
   // ------------------------------- 5. Access states & content loading
   section("5. ACCESS STATES & CONTENT-LOADING (" + (sessionApplied ? "session vs guest" : "guest view only") + ")");
+  const allPasses = data.passes || [];
+  if (allPasses.length && allPasses.some((pe) => (pe.loads || []).length > 1 || allPasses.length > 2)) {
+    push("  States x loads (same partition per state; meters accumulate across loads):");
+    push("    " + pad("state", 22) + pad("load", 6) + pad("HTTP", 6) + pad("words", 8) + pad("indicators", 12) + pad("overlays", 10) + pad("blur", 6) + "login/logout");
+    allPasses.forEach((pe) => (pe.loads || []).forEach((l) => push("    " + pad(pe.label, 22) + pad(String(l.step), 6) + pad(String((l.document && l.document.status) || "?"), 6) + pad(String(l.words), 8) + pad(String(l.indicators), 12) + pad(String(l.overlays), 10) + pad(String(l.blurred), 6) + l.login + "/" + l.logout)));
+    push("");
+  }
   const ac = (auth.dom && auth.dom.content) || {};
   push("  " + passName + " pass:");
   push("    HTTP status: " + (auth.status || "?") + "   final URL: " + ru((auth.dom && auth.dom.location && auth.dom.location.href) || auth.finalUrl || "?"));
@@ -304,6 +316,13 @@ function buildReportModel(data) {
   } else {
     push("  GUEST pass: not performed" + (guest && guest.skippedReason ? " (" + guest.skippedReason + ")" : "") + ".");
   }
+
+  const extraSessions = allPasses.filter((pe, i) => i > 0 && /^session/.test(pe.label));
+  extraSessions.forEach((pe) => {
+    const c = (pe.dom && pe.dom.content) || {};
+    const v = loginVerdictOf(pe.dom);
+    push("  " + pe.label.toUpperCase() + " pass (additional session): HTTP " + (pe.status || "?") + "   ~words: " + (c.wordCountApprox || 0) + "   paywall indicators: " + ((pe.dom && pe.dom.paywall && pe.dom.paywall.totalIndicators) || 0) + "   requests: " + (pe.requests || []).length + "   logged-in verdict: " + v.verdict);
+  });
 
   // ---------------------------- 6. Navigation, flow & redirects
   section("6. NAVIGATION, USER FLOW & REDIRECTS");

@@ -1,0 +1,46 @@
+"use strict";
+
+// Scan profiles: pure data turned into an effective scan configuration. The
+// effective configuration is stored in every bundle (scan.config), so a report
+// always says exactly which limits were in force.
+//
+//   quick     ~1 min    one load per state, small caps, no screenshots
+//   standard  3-4 min   two loads per state (meter observation), default caps
+//   deep      <=15 min  five loads, long late-observation window, tall
+//                       viewport (lazy content loads without any input),
+//                       script sources, stylesheets, more source maps
+
+const { DEFAULT_CAPS } = require("./context");
+
+const PROFILES = {
+  quick: {
+    label: "Quick", etaMinutes: 1, loads: 1, betweenLoadsMs: 0,
+    caps: { settleMaxMs: 8000, minDwellMs: 1500, maxBodyBytes: 1 * 1024 * 1024, maxTotalBodyBytesPerPass: 15 * 1024 * 1024, maxBodiesPerPass: 200,
+      maxSourceMaps: 0, scriptInventory: "metadata", screenshots: false, cssInventory: false, viewportHeight: 900, passDeadlineMs: 60000 },
+  },
+  standard: {
+    label: "Standard", etaMinutes: 4, loads: 2, betweenLoadsMs: 3000,
+    caps: { settleMaxMs: 12000, minDwellMs: 2000, maxSourceMaps: 5, scriptInventory: "metadata", screenshots: true, cssInventory: false, viewportHeight: 900, passDeadlineMs: 150000 },
+  },
+  deep: {
+    label: "Deep", etaMinutes: 15, loads: 5, betweenLoadsMs: 3000,
+    caps: { settleMaxMs: 20000, minDwellMs: 15000, maxTotalBodyBytesPerPass: 80 * 1024 * 1024, maxBodiesPerPass: 800, maxSourceMaps: 20,
+      scriptInventory: "source", screenshots: true, cssInventory: true, viewportHeight: 2400, passDeadlineMs: 360000 },
+  },
+};
+
+// opts: { profile, loads, caps (overrides) } -> { profile, loads, betweenLoadsMs, caps }
+function resolveProfile(opts) {
+  const o = opts || {};
+  const name = PROFILES[o.profile] ? o.profile : "standard";
+  const p = PROFILES[name];
+  const loads = Math.max(1, Math.min(10, parseInt(o.loads, 10) || p.loads));
+  const caps = Object.assign({}, DEFAULT_CAPS, p.caps, o.caps || {});
+  return { profile: name, label: p.label, etaMinutes: p.etaMinutes, loads, betweenLoadsMs: o.betweenLoadsMs != null ? o.betweenLoadsMs : p.betweenLoadsMs, caps };
+}
+
+function listProfiles() {
+  return Object.entries(PROFILES).map(([id, p]) => ({ id, label: p.label, etaMinutes: p.etaMinutes, loads: p.loads }));
+}
+
+module.exports = { PROFILES, resolveProfile, listProfiles };

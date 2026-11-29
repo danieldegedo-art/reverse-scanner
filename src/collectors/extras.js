@@ -95,6 +95,7 @@ function createDiagnosticsCollector() {
 function createStorageCollector() {
   const writes = []; const keys = new Map(); const cookieChanges = []; const changeCounts = { set: 0, removed: 0 };
   let cookies = null, cookiesVia = null, inventory = null;
+  const snapshots = [];
   const registrations = new Map(); const versions = new Map();
   return {
     name: "storage", version: 1,
@@ -112,6 +113,7 @@ function createStorageCollector() {
         case "rs.cookieChange": cap(cookieChanges, 500, p); if (p.removed) changeCounts.removed++; else changeCounts.set++; break;
         case "rs.cookies": cookies = p.cookies; cookiesVia = p.via; break;
         case "rs.storageInventory": inventory = p; break;
+        case "rs.storageSnapshot": snapshots.push({ step: p.step, items: p.items, cookies: p.cookies }); break;
         case "ServiceWorker.workerRegistrationUpdated": for (const r of p.registrations || []) registrations.set(r.registrationId, r); break;
         case "ServiceWorker.workerVersionUpdated": for (const v of p.versions || []) versions.set(v.versionId, v); break;
         default: break;
@@ -120,7 +122,7 @@ function createStorageCollector() {
     finalize() {
       return { status: "ok", data: {
         writes, keysWritten: Array.from(keys.values()).slice(0, 200), cookieChanges, cookieChangeCounts: changeCounts,
-        cookies, cookiesVia, inventory, serviceWorkers: { registrations: Array.from(registrations.values()), versions: Array.from(versions.values()) },
+        cookies, cookiesVia, inventory, snapshots, serviceWorkers: { registrations: Array.from(registrations.values()), versions: Array.from(versions.values()) },
       } };
     },
   };
@@ -155,18 +157,18 @@ function createScriptsCollector() {
 
 function createExtrasCollector() {
   let backstop = null, netlog = null, mutations = null, env = null;
-  const screenshots = [];
+  const screenshots = [], mutationsByLoad = [];
   return {
     name: "extras", version: 1,
     onEvent(ev) {
       const p = ev.p || {};
       if (ev.m === "rs.backstop") backstop = p;
       else if (ev.m === "rs.netlog") netlog = p;
-      else if (ev.m === "rs.mutations") mutations = p;
+      else if (ev.m === "rs.mutations") { if (!p.step || p.step === 1) mutations = p; mutationsByLoad.push(p); }
       else if (ev.m === "rs.screenshot") screenshots.push(p);
       else if (ev.m === "rs.env") env = p;
     },
-    finalize() { return { status: "ok", data: { backstop, netlog, mutations, screenshots, env } }; },
+    finalize() { return { status: "ok", data: { backstop, netlog, mutations, mutationsByLoad, screenshots, env } }; },
   };
 }
 

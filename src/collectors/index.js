@@ -7,12 +7,21 @@
 const { createNetworkCollector } = require("./network");
 const extras = require("./extras");
 
+// Compact per-load DOM summary (for meter / wall changes across loads).
+function summarizeDom(step, d) {
+  if (!d) return { step, ok: false };
+  const pw = d.paywall || {}, c = d.content || {}, au = (d.authUi && d.authUi.counts) || {};
+  return { step, ok: !!d.ok, words: c.wordCountApprox || 0, textLength: c.bodyTextLength || 0, paragraphs: c.paragraphCount || 0,
+    indicators: pw.totalIndicators || 0, overlays: pw.overlayElements || 0, blurred: pw.blurredElements || 0, clamped: pw.clampedElements || 0,
+    logout: au.logout || 0, login: au.login || 0, subscribe: au.subscribe || 0, title: d.title || null };
+}
+
 // Pass bookkeeping: capture-step coverage, session restore, denied popups and
 // the (redacted) DOM scan result.
 function createPassCollector() {
   const steps = {};
   let label = null, url = null, restore = null, dom = null, end = null;
-  const popups = [], permissions = [], downloads = [];
+  const popups = [], permissions = [], downloads = [], domSteps = [];
   return {
     name: "pass",
     version: 1,
@@ -25,13 +34,16 @@ function createPassCollector() {
         case "rs.popup": popups.push({ url: p.url, disposition: p.disposition, adopted: !!p.adopted, reason: p.reason || null }); break;
         case "rs.permission": if (permissions.length < 200) permissions.push({ kind: p.kind, permission: p.permission, origin: p.origin }); break;
         case "rs.download": downloads.push({ url: p.url, mime: p.mime, filename: p.filename }); break;
-        case "rs.dom": dom = p.result; break;
+        case "rs.dom":
+          if (!p.step || p.step === 1) dom = p.result;
+          domSteps.push(summarizeDom(p.step || 1, p.result));
+          break;
         case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs }; break;
         default: break;
       }
     },
     finalize() {
-      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, end } };
+      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end } };
     },
   };
 }

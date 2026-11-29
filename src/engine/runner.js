@@ -15,6 +15,10 @@ const { renderBundleJson } = require("../report/json");
 const { readJournal } = require("../store/journal");
 const { redactUrl } = require("../redact/mask");
 const { guardStats, resetGuardStats } = require("../redact/guard");
+const { resolveProfile } = require("./profiles");
+const { setFingerprintSalt } = require("../analyzers/secrets/patterns");
+
+const slug = (s) => String(s || "session").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "session";
 
 const SCAN_PARTITION = "rs-scan";   // in-memory, cleared each pass
 const GUEST_PARTITION = "rs-guest"; // in-memory, no session applied
@@ -43,8 +47,10 @@ async function chooseSessionMode(rec, exportState) {
   return exportState ? "restore" : null;
 }
 
-// opts: { rootDir, session: { record, exportState } | null, authorization:
-//         { host, acknowledged, at, by }, appVersion, caps, testMode, salt, saltStable }
+// opts: { rootDir, sessions: [{ record, exportState }] (or legacy `session`),
+//         includeGuest (default true), profile, loads, caps, scope,
+//         authorization: { host, acknowledged, at, by }, controller (AbortController),
+//         appVersion, testMode, salt, saltStable, osSandbox }
 async function performScan(targetUrl, emit, opts) {
   const o = opts || {};
   let target;
@@ -59,70 +65,91 @@ async function performScan(targetUrl, emit, opts) {
   }
   const startedAt = new Date();
   resetGuardStats();
-  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: o.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable });
+  if (o.salt) setFingerprintSalt(o.salt);
+  const prof = resolveProfile({ profile: o.profile, loads: o.loads, caps: o.caps });
+  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller });
+  ctx.phase = (pass, stepNo, phase, status) => { try { emit && emit({ kind: "phase", pass, step: stepNo, phase, status, text: pass + " load " + stepNo + ": " + phase + " (" + status + ")" }); } catch (e) {} };
   const emitScan = (m, p) => ctx.scanJournal.append({ t: Date.now(), m, p });
-  const rec = o.session && o.session.record || null;
-  const exportState = o.session && o.session.exportState || null;
-  const mode = await chooseSessionMode(rec, exportState);
+
+  // State matrix: every selected named session, then the guest view.
+  const selected = (o.sessions || (o.session ? [o.session] : [])).filter((x) => x && (x.record || x.exportState));
+  const states = [];
+  for (const sx of selected) {
+    const mode = await chooseSessionMode(sx.record, sx.exportState);
+    states.push({ kind: "session", record: sx.record || null, exportState: sx.exportState || null, mode });
+  }
+  const usable = states.filter((x) => x.mode);
+  usable.forEach((x, i) => { x.label = usable.length === 1 ? "session" : "session-" + (i + 1) + "-" + slug(x.record && x.record.name); });
+  const includeGuest = o.includeGuest !== false || !usable.length;
+  const first = usable[0] || null;
+  const rec = first ? first.record : (states[0] && states[0].record) || null;
+  const exportState = first ? first.exportState : null;
+  const mode = first ? first.mode : null;
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
     tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox" },
-    target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: "standard",
+    target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: prof.profile,
     sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
+    config: { profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
+      states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
+      scope: o.scope || null },
+    sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
     fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)" },
   } });
 
   try {
     ctx.progress("Target: " + redactUrl(targetUrl), "muted");
-    if (rec && !mode) ctx.progress("Session \"" + rec.name + "\" has no login data yet - scanning as a guest only.", "warn");
-    else ctx.progress(state ? ("Session \"" + (rec ? rec.name : "saved") + "\"" + (rec ? " [" + rec.label + "]" : "") + " - " + (mode === "partition" ? "live session partition" : "cookie restore from encrypted export") + ".") : "No session selected - scanning as a guest only.", state ? "info" : "warn");
+    ctx.progress("Profile: " + prof.label + " (" + prof.loads + " load(s) per state, about " + prof.etaMinutes + " min). States: " + usable.map((x) => x.label).concat(includeGuest ? [usable.length ? "guest" : "guest-primary"] : []).join(", ") + ".", "muted");
+    for (const x of states.filter((y) => !y.mode)) ctx.progress("Session \"" + (x.record ? x.record.name : "?") + "\" has no login data yet - skipped.", "warn");
+    if (!usable.length) ctx.progress("No usable session selected - scanning as a guest only.", "warn");
 
-    // 1) Primary pass (with the saved session if there is one).
-    const primaryLabel = state ? "session" : "guest-primary";
-    ctx.progress(state ? "Session pass: restoring saved session, capturing network + DOM..." : "Primary pass (guest, no session): capturing network + DOM...", "info");
-    const live = mode === "partition";
-    const p1 = await runPass(ctx, { label: primaryLabel, partition: live ? rec.partition : SCAN_PARTITION, live, useSession: !!state, state, targetUrl });
-    emitScan("rs.pass.done", { label: p1.label, journal: p1.journal });
-    const ev1 = passEvidence(p1.label, p1.collectors, p1.journal);
-    const restore = ev1.evidence.sessionRestore;
-    const sessionApplied = !!(state && restore && restore.applied > 0);
-    if (state && restore && restore.mode === "partition") {
-      ctx.progress("Live session partition: " + restore.total + " cookie(s) present.", restore.total ? "ok" : "warn");
-    } else if (state) {
-      ctx.progress("Session cookies applied: " + restore.applied + " of " + restore.total +
-        (restore.failed.length ? " (" + restore.failed.length + " failed: " + restore.failed.map((f) => f.name).slice(0, 6).join(", ") + ")" : "") +
-        (restore.skipped.length ? " (" + restore.skipped.length + " skipped)" : ""), restore.failed.length || !restore.applied ? "warn" : "ok");
+    // 1) Session passes (each named session, in selection order), then guest.
+    const passes = [];
+    const raws = [];
+    for (const st of usable) {
+      if (ctx.signal.aborted) break;
+      const live = st.mode === "partition";
+      const sstate = st.exportState || { cookies: [], origins: [] };
+      ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
+      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs });
+      emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
+      const evp = passEvidence(pr.label, pr.collectors, pr.journal);
+      passes.push(evp); raws.push(pr);
+      const rs0 = evp.evidence.sessionRestore;
+      if (rs0 && rs0.mode === "partition") ctx.progress("Live session partition: " + rs0.total + " cookie(s) present.", rs0.total ? "ok" : "warn");
+      else if (rs0) ctx.progress("Session cookies applied: " + rs0.applied + " of " + rs0.total + (rs0.failed.length ? " (" + rs0.failed.length + " failed: " + rs0.failed.map((f) => f.name).slice(0, 6).join(", ") + ")" : "") + (rs0.skipped.length ? " (" + rs0.skipped.length + " skipped)" : ""), rs0.failed.length || !rs0.applied ? "warn" : "ok");
+      ctx.progress(st.label + " pass: HTTP " + (evp.evidence.status || "?") + " | " + evp.evidence.requests.length + " requests | " + (evp.evidence.bodyStats.captured || 0) + " bodies captured", evp.evidence.reachable ? "ok" : "warn");
     }
-    ctx.progress((sessionApplied ? "Session" : "Primary") + " pass: HTTP " + (ev1.evidence.status || "?") + " | " + ev1.evidence.requests.length + " requests | " + (ev1.evidence.bodyStats.captured || 0) + " bodies captured", ev1.evidence.reachable ? "ok" : "warn");
-    if (ev1.evidence.loadError) emitScan("rs.diag", { text: "Primary navigation error: " + ev1.evidence.loadError });
-    if (ev1.evidence.navTimedOut) emitScan("rs.diag", { text: "Primary navigation hit the " + ctx.caps.navTimeoutMs / 1000 + "s timeout." });
-    const passes = [ev1];
-
-    // 2) Guest comparison pass: same capture and timing, fresh partition.
-    if (state && !ctx.signal.aborted) {
-      ctx.progress("Guest comparison pass (no session, same capture and timing)...", "info");
+    if (includeGuest && !ctx.signal.aborted) {
+      const gl = usable.length ? "guest" : "guest-primary";
+      ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
       try {
-        const p2 = await runPass(ctx, { label: "guest", partition: GUEST_PARTITION, useSession: false, state: null, targetUrl });
-        emitScan("rs.pass.done", { label: p2.label, journal: p2.journal });
-        const ev2 = passEvidence(p2.label, p2.collectors, p2.journal);
-        passes.push(ev2);
-        ctx.progress("Guest pass: HTTP " + (ev2.evidence.status || "?") + " | " + ev2.evidence.requests.length + " requests", ev2.evidence.reachable ? "ok" : "warn");
+        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs });
+        emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
+        const evg = passEvidence(pg.label, pg.collectors, pg.journal);
+        passes.push(evg); raws.push(pg);
+        ctx.progress(gl + " pass: HTTP " + (evg.evidence.status || "?") + " | " + evg.evidence.requests.length + " requests", evg.evidence.reachable ? "ok" : "warn");
       } catch (e) { emitScan("rs.diag", { text: "Guest pass failed: " + e.message }); }
     }
+    if (!passes.length) throw new Error(ctx.signal.aborted ? "scan cancelled before any pass completed" : "no pass completed");
+    const ev1 = passes[0], p1 = raws[0];
+    const sessionApplied = !!(state && ev1.evidence.sessionRestore && ev1.evidence.sessionRestore.applied > 0);
+    if (ev1.evidence.loadError) emitScan("rs.diag", { text: "Primary navigation error: " + ev1.evidence.loadError });
+    if (ev1.evidence.navTimedOut) emitScan("rs.diag", { text: "Primary navigation hit the " + ctx.caps.navTimeoutMs / 1000 + "s timeout." });
 
     // 3) Tool-made requests: first-party source maps (bounded, listed).
     ctx.progress("Checking for source maps...", "info");
-    try { await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(SCAN_PARTITION)); }
+    try { if (!ctx.signal.aborted) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
     catch (e) { emitScan("rs.sourcemap.info", { overCap: 0, skippedThirdParty: [], error: e.message }); }
 
     const finishedAt = new Date();
     emitScan("rs.scan.end", {
-      finishedAt: finishedAt.toISOString(), durationMs: finishedAt - startedAt,
+      finishedAt: finishedAt.toISOString(), durationMs: finishedAt - startedAt, cancelled: !!ctx.signal.aborted,
       notes: [
-        "One page load of the target URL " + (sessionApplied ? "with the saved session" : "without a session") + " (no crawling, no endpoint guessing, no fuzzing).",
-        state ? "One guest load with identical capture and timing for access comparison." : "No guest comparison: without a saved session the primary load already is the guest view.",
+        "Profile \"" + prof.label + "\": " + prof.loads + " load(s) of the target URL per state (" + passes.map((x) => x.label).join(", ") + "); no crawling, no endpoint guessing, no fuzzing.",
+        usable.length && includeGuest ? "A guest state with identical capture and timing for access comparison." : usable.length ? "No guest comparison (deselected)." : "No guest comparison: without a saved session the primary load already is the guest view.",
         "Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.",
         "Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs/bodies and first-party source maps.",
       ],

@@ -44,9 +44,10 @@ function passEvidence(label, collectorsOut, journalSummary) {
       targets: tg.targets || [], targetsByType: tg.byType || {}, popups: tg.popups || [],
       frames: pg.frames || [], spaNavigations: pg.spaNavigations || [], lifecycle: pg.lifecycle || [], dialogs: pg.dialogs || [], windowOpens: pg.windowOpens || [], frameDoms: pg.frameDoms || [],
       diagnostics: { issues: dg.issues || [], logs: dg.logs || { counts: {}, samples: [] }, console: dg.console || { counts: {}, samples: [], total: 0 }, reports: dg.reports || [] },
-      storage: { writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
+      storage: { snapshots: stg.snapshots || [], writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
       scripts: { list: sc.scripts || [], counts: sc.counts || {}, stylesheets: sc.stylesheets || [], stylesheetCounts: sc.stylesheetCounts || {} },
-      backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, screenshots: ex.screenshots || [], env: ex.env || null,
+      backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, mutationsByLoad: ex.mutationsByLoad || [], screenshots: ex.screenshots || [], env: ex.env || null,
+      loads: (ps.domSteps || []).map((x) => Object.assign({}, x, { document: (net.documentsByLoad || {})[x.step] || null })),
     },
     coverage: ps.coverage || { pass: label, steps: {} },
     collectors: Object.fromEntries(Object.entries(collectorsOut).map(([k, v]) => [k, { status: v.status, error: v.error || null }])),
@@ -87,6 +88,9 @@ function assembleBundle(scan, passes, extra) {
       sessionApplied: false, // set below from the primary pass
       authorization: meta.authorization || null,
       fingerprints: meta.fingerprints || null,
+      config: meta.config || null,
+      sessions: meta.sessions || [],
+      cancelled: !!end.cancelled,
     },
     passes,
     sourceMaps: scan.sourceMaps,
@@ -101,6 +105,7 @@ function assembleBundle(scan, passes, extra) {
 
 function primaryOf(bundle) { return bundle.passes[0] || null; }
 function guestOf(bundle) { return bundle.passes.find((p, i) => i > 0 && /^guest/.test(p.label)) || null; }
+function sessionPassesOf(bundle) { return bundle.passes.filter((p) => /^session/.test(p.label)); }
 
 function sessionApplied(bundle) {
   const p = primaryOf(bundle);
@@ -142,7 +147,11 @@ function toLegacyData(bundle, facts) {
       caps: bundle.scan.caps,
       notes: bundle.scan.notes,
       authorization: bundle.scan.authorization || null,
+      config: bundle.scan.config || null,
+      cancelled: !!bundle.scan.cancelled,
+      passLabels: bundle.passes.map((p) => p.label),
     },
+    passes: bundle.passes.map((p) => p.evidence),
     auth: pe,
     guest: guest ? Object.assign({ attempted: true }, guest.evidence) : { attempted: false, skippedReason: bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" },
     network: pe.requests,
@@ -155,4 +164,4 @@ function toLegacyData(bundle, facts) {
   };
 }
 
-module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionApplied, loginVerdict };
+module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionPassesOf, sessionApplied, loginVerdict };

@@ -89,21 +89,30 @@ async function runSmokeTest() {
   let code = 1;
   console.log("[smoke] scanning " + redactUrl(url));
   try {
-    let rec = null;
+    const recs = [];
     if (process.env.RS_SEED_STATE) {
       if (!(TEST_MODE && process.env.RS_USER_DATA)) throw new Error("RS_SEED_STATE requires RS_TEST=1 and an isolated RS_USER_DATA directory");
-      rec = ctx.sessions.importState(process.env.RS_SEED_STATE, { name: process.env.RS_SEED_NAME || "seed", label: process.env.RS_SEED_LABEL || "subscriber" });
-      if (process.env.RS_SEED_MODE === "partition") {
-        const r = await sessionLib.restoreCookies(session.fromPartition(rec.partition), (ctx.sessions.loadExport(rec.id) || {}).cookies || []);
-        console.log("[smoke] seeded session partition: " + r.applied + " cookie(s)");
+      // Comma-separated lists seed several sessions (state matrix tests).
+      const files = process.env.RS_SEED_STATE.split(","), names = String(process.env.RS_SEED_NAME || "seed").split(","), labels = String(process.env.RS_SEED_LABEL || "subscriber").split(",");
+      for (let i = 0; i < files.length; i++) {
+        const rec = ctx.sessions.importState(files[i], { name: names[i] || names[0] + (i + 1), label: labels[i] || labels[0] });
+        if (process.env.RS_SEED_MODE === "partition") {
+          const r = await sessionLib.restoreCookies(session.fromPartition(rec.partition), (ctx.sessions.loadExport(rec.id) || {}).cookies || []);
+          console.log("[smoke] seeded session partition: " + r.applied + " cookie(s)");
+        }
+        console.log("[smoke] seeded session " + rec.id + " (" + ctx.sessions.box.kind + ")");
+        recs.push(rec);
       }
-      console.log("[smoke] seeded session " + rec.id + " (" + ctx.sessions.box.kind + ")");
-    } else if (process.env.RS_SMOKE_SESSION) rec = ctx.sessions.get(process.env.RS_SMOKE_SESSION);
+    } else if (process.env.RS_SMOKE_SESSION) recs.push(ctx.sessions.get(process.env.RS_SMOKE_SESSION));
+    const controller = new AbortController();
+    if (TEST_MODE && process.env.RS_SMOKE_CANCEL_AFTER_MS) setTimeout(() => { console.log("[smoke] cancelling"); controller.abort(); }, parseInt(process.env.RS_SMOKE_CANCEL_AFTER_MS, 10));
     let host = null; try { host = new URL(url).hostname; } catch (e) {}
     const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), {
       rootDir: STATE_DIR, appVersion: APP_VERSION, testMode: TEST_MODE, salt: ctx.salt.salt, saltStable: ctx.salt.stable, osSandbox: OS_SANDBOX,
       caps: TEST_MODE && process.env.RS_CAPS_JSON ? JSON.parse(process.env.RS_CAPS_JSON) : undefined,
-      session: rec ? { record: Object.assign({ storage: ctx.sessions.box.kind }, rec), exportState: ctx.sessions.loadExport(rec.id) } : null,
+      sessions: recs.filter(Boolean).map((rec) => ({ record: Object.assign({ storage: ctx.sessions.box.kind }, rec), exportState: ctx.sessions.loadExport(rec.id) })),
+      profile: process.env.RS_SMOKE_PROFILE || "standard", loads: process.env.RS_SMOKE_LOADS || (TEST_MODE ? 1 : null),
+      includeGuest: process.env.RS_SMOKE_NO_GUEST !== "1", controller,
       authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
     });
     if (res && res.ok) {
@@ -136,7 +145,9 @@ async function runUiProbe() {
     bridge: typeof window.scanner === "object" && typeof window.scanner.runScan === "function",
     node: typeof require !== "undefined" || typeof process !== "undefined",
     sessionsListed: document.querySelectorAll("#sessionList .session-item").length,
-    startDisabled: document.getElementById("btnStart").disabled
+    startDisabled: document.getElementById("btnStart").disabled,
+    profiles: Array.from(document.querySelectorAll("#profile option")).map((o) => o.value),
+    historyShown: !!document.querySelector("#history .muted, #history .h")
   })`, false);
   await wc.executeJavaScript("location.href = 'https://example.invalid/'; 1", false).catch(() => {});
   await new Promise((r) => setTimeout(r, 800));

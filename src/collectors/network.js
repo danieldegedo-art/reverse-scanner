@@ -20,7 +20,7 @@ function createNetworkCollector() {
   const extraInfo = new Map(); // key -> { statusCode, headers, blockedCookies }
   const reqExtra = new Map();  // key -> { headers, cookies }
   const sockets = new Map();   // key -> WebSocket / EventSource channel
-  const st = { mainFrameId: null, sawMainDoc: false, mainStatus: null, mainStatusText: null, mainFinalUrl: null, loadEventAt: 0, lastActivity: 0 };
+  const st = { mainFrameId: null, sawMainDoc: false, mainStatus: null, mainStatusText: null, mainFinalUrl: null, loadEventAt: 0, lastActivity: 0, step: 1, docSteps: {} };
   const bodyStats = { captured: 0, failed: 0, truncated: 0, skippedCap: 0, skippedType: 0, skippedNoBody: 0, unfinished: 0, capturedLate: 0, statusFromExtraInfo: 0 };
 
   const isMainDocument = (p, sid) => !sid && p.type === "Document" && (st.mainFrameId ? p.frameId === st.mainFrameId : !st.sawMainDoc);
@@ -32,6 +32,7 @@ function createNetworkCollector() {
     const K = (id) => (sid ? sid + "|" + id : id);
     switch (m) {
       case "rs.frameTree": st.mainFrameId = p.mainFrameId || null; break;
+      case "rs.load.start": st.step = p.step || 1; st.sawMainDoc = false; st.loadEventAt = 0; break;
       case "Network.requestWillBeSent": {
         const r = p.request || {};
         st.lastActivity = t;
@@ -40,7 +41,7 @@ function createNetworkCollector() {
         if (p.redirectResponse) {
           const hop = { url: p.redirectResponse.url, status: p.redirectResponse.status };
           if (existing) existing.redirects.push(hop);
-          if (existing && existing.isDocument) redirectChain.push(hop);
+          if (existing && existing.isDocument && (existing.step || 1) === 1) redirectChain.push(hop);
         }
         if (existing) { Object.assign(existing, { url: r.url, method: r.method || existing.method }); break; }
         const type = String(p.type || "Other").toLowerCase();
@@ -61,7 +62,7 @@ function createNetworkCollector() {
           status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [],
           bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: [], failed: null,
           fromCache: false, fromServiceWorker: false, finished: false,
-          isDocument: isDoc, startedAt: t,
+          isDocument: isDoc, startedAt: t, step: st.step,
         };
         requests.set(key, rec); order.push(key);
         if (!STREAMING_TYPES.test(type)) inflight.set(key, { started: t, responded: false, lastData: 0 });
@@ -90,7 +91,10 @@ function createNetworkCollector() {
         if (resp.remoteIPAddress) rec.remoteIPAddress = resp.remoteIPAddress;
         if (resp.securityState) rec.securityState = resp.securityState;
         if (resp.securityDetails) rec.security = resp.securityDetails;
-        if (rec.isDocument) { st.mainStatus = resp.status; st.mainStatusText = resp.statusText; st.mainFinalUrl = resp.url; }
+        if (rec.isDocument) {
+          st.docSteps[rec.step || 1] = { status: resp.status, url: resp.url };
+          if ((rec.step || 1) === 1) { st.mainStatus = resp.status; st.mainStatusText = resp.statusText; st.mainFinalUrl = resp.url; }
+        }
         const inf = inflight.get(K(p.requestId)); if (inf) { inf.responded = true; inf.lastData = t; }
         st.lastActivity = t;
         break;
@@ -232,7 +236,7 @@ function createNetworkCollector() {
       status: "ok",
       data: {
         requests: reqs, redirectChain: redirectChain.slice(), mainStatus: st.mainStatus, mainStatusText: st.mainStatusText,
-        mainFinalUrl: st.mainFinalUrl, mainFrameId: st.mainFrameId, loadEventSeen: !!st.loadEventAt, bodyStats: stats, channels,
+        mainFinalUrl: st.mainFinalUrl, mainFrameId: st.mainFrameId, loadEventSeen: !!st.loadEventAt, bodyStats: stats, channels, documentsByLoad: st.docSteps,
       },
     };
   }

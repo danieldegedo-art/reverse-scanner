@@ -5,16 +5,22 @@ const els = {
   sessionList: $("sessionList"), sessionNotice: $("sessionNotice"), newSession: $("newSession"),
   sessName: $("sessName"), sessLabel: $("sessLabel"), loginUrl: $("loginUrl"), btnLogin: $("btnLogin"),
   loginWait: $("loginWait"), btnConfirm: $("btnConfirm"), targetUrl: $("targetUrl"), authorized: $("authorized"),
-  authText: $("authText"), btnStart: $("btnStart"), btnDownload: $("btnDownload"), summary: $("summary"), log: $("log"),
+  authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
+  profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
+  log: $("log"), history: $("history"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
-let selectedSession = ""; // "" = guest only
+let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] } };
+let lastScanId = null;
+const tree = new Map(); // pass -> Map(load -> { phase, status })
+
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 
 function log(text, kind) {
-  const line = document.createElement("span"); line.className = "l";
-  const stamp = document.createElement("span"); stamp.className = "t"; stamp.textContent = new Date().toLocaleTimeString() + "  ";
-  const body = document.createElement("span"); body.className = kind || "info"; body.textContent = text;
-  line.appendChild(stamp); line.appendChild(body); els.log.appendChild(line); els.log.scrollTop = els.log.scrollHeight;
+  const line = el("span", "l");
+  line.appendChild(el("span", "t", new Date().toLocaleTimeString() + "  "));
+  line.appendChild(el("span", kind || "info", text));
+  els.log.appendChild(line); els.log.scrollTop = els.log.scrollHeight;
 }
 
 function normalizeUrl(raw) {
@@ -24,13 +30,23 @@ function normalizeUrl(raw) {
   try { return new URL(v).href; } catch (e) { return null; }
 }
 
-function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+async function persistSettings() {
+  settings.profile = els.profile.value;
+  settings.loads = els.loads.value ? parseInt(els.loads.value, 10) : null;
+  settings.scope = { extraFirstPartyHosts: els.extraHosts.value.split(/[\s,]+/).filter(Boolean) };
+  try { const r = await window.scanner.saveSettings(settings); if (r && r.settings) settings = r.settings; } catch (e) {}
+}
 
-function sessionRow(value, title, meta, tags, removable) {
+function stateRow(value, title, meta, tags, checked, removable) {
   const row = el("label", "session-item");
-  const r = document.createElement("input"); r.type = "radio"; r.name = "session"; r.value = value; r.checked = selectedSession === value;
-  r.addEventListener("change", () => { selectedSession = value; });
-  row.appendChild(r);
+  const c = document.createElement("input"); c.type = "checkbox"; c.checked = checked;
+  c.addEventListener("change", () => {
+    if (value === "__guest__") settings.includeGuest = c.checked;
+    else if (c.checked) { if (!settings.selectedSessions.includes(value)) settings.selectedSessions.push(value); }
+    else settings.selectedSessions = settings.selectedSessions.filter((x) => x !== value);
+    persistSettings();
+  });
+  row.appendChild(c);
   row.appendChild(el("strong", null, title));
   row.appendChild(el("span", "meta", meta));
   for (const t of tags) row.appendChild(el("span", "tag " + (t.cls || ""), t.text));
@@ -39,7 +55,7 @@ function sessionRow(value, title, meta, tags, removable) {
     del.addEventListener("click", async (ev) => {
       ev.preventDefault();
       const res = await window.scanner.deleteSession(value);
-      if (res && res.success) { log("Session deleted.", "info"); if (selectedSession === value) selectedSession = ""; refreshSessions(); }
+      if (res && res.success) { log("Session deleted.", "info"); settings.selectedSessions = settings.selectedSessions.filter((x) => x !== value); persistSettings(); refreshSessions(); }
       else log("Delete failed: " + ((res && res.error) || "unknown"), "error");
     });
     row.appendChild(del);
@@ -51,16 +67,46 @@ async function refreshSessions() {
   let res;
   try { res = await window.scanner.listSessions(); } catch (e) { res = { sessions: [] }; }
   const list = (res && res.sessions) || [];
-  if (selectedSession && !list.some((s) => s.id === selectedSession)) selectedSession = "";
+  settings.selectedSessions = settings.selectedSessions.filter((id) => list.some((s) => s.id === id));
   els.sessionList.textContent = "";
-  els.sessionList.appendChild(sessionRow("", "No session", "guest view only", [], false));
+  els.sessionList.appendChild(stateRow("__guest__", "Guest", "no session (comparison view)", [], settings.includeGuest !== false, false));
   for (const s of list) {
     const meta = (s.cookieCount || 0) + " cookie(s)" + (s.savedAt ? " · saved " + new Date(s.savedAt).toLocaleString() : " · not logged in yet") + (s.loginHost ? " · " + s.loginHost : "");
     const tags = [{ text: s.label }, s.encrypted ? { text: "encrypted", cls: "enc" } : { text: s.storage === "memory" ? "memory only" : s.storage, cls: "mem" }];
-    els.sessionList.appendChild(sessionRow(s.id, s.name, meta, tags, true));
+    els.sessionList.appendChild(stateRow(s.id, s.name, meta, tags, settings.selectedSessions.includes(s.id), true));
   }
   els.sessionNotice.textContent = (res && res.notice) || "";
   els.sessionNotice.classList.toggle("hidden", !(res && res.notice));
+}
+
+async function refreshHistory() {
+  let res; try { res = await window.scanner.listHistory(); } catch (e) { res = { history: [] }; }
+  els.history.textContent = "";
+  const items = (res && res.history) || [];
+  if (!items.length) { els.history.appendChild(el("span", "muted", "No scans yet.")); return; }
+  for (const h of items.slice(0, 15)) {
+    const row = el("div", "h");
+    const sev = h.severities || {};
+    row.appendChild(el("span", "t", (h.startedAt ? new Date(h.startedAt).toLocaleString() : h.id) + "  " + (h.target || "") + "  [" + (h.profile || "?") + "]" + (h.cancelled ? " (cancelled)" : "")));
+    row.appendChild(el("span", null, ["critical", "high", "medium"].map((k) => (sev[k] ? sev[k] + " " + k : "")).filter(Boolean).join(", ") || "no high findings"));
+    const b = el("button", "ghost", "Open");
+    b.addEventListener("click", () => window.scanner.openScanFolder(h.id));
+    row.appendChild(b);
+    els.history.appendChild(row);
+  }
+}
+
+function renderTree() {
+  els.progressTree.textContent = "";
+  for (const [pass, loads] of tree) {
+    els.progressTree.appendChild(el("div", "pass", pass));
+    for (const [n, st] of loads) {
+      const row = el("div", "load");
+      row.appendChild(el("span", null, "load " + n + ": "));
+      row.appendChild(el("span", st.status === "done" ? "done" : "running", st.status === "done" ? "done" : st.phase + "…"));
+      els.progressTree.appendChild(row);
+    }
+  }
 }
 
 function updateStart() {
@@ -68,6 +114,7 @@ function updateStart() {
   let host = null; try { host = url ? new URL(url).hostname : null; } catch (e) {}
   els.authText.textContent = host ? "I am authorized to test " + host + "." : "I am authorized to test this site.";
   els.btnStart.disabled = appState === "SCANNING" || !url || !els.authorized.checked;
+  els.btnCancel.classList.toggle("hidden", appState !== "SCANNING");
 }
 
 function setState(s) {
@@ -90,8 +137,9 @@ els.btnLogin.addEventListener("click", async () => {
   setState("IDLE");
   if (res && res.success) {
     log("Session saved: " + res.cookieCount + " cookie(s)" + (res.origins && res.origins.length ? " for " + res.origins.join(", ") : "") + " (" + res.storage + ").", "ok");
-    if (res.uncapturedOrigins && res.uncapturedOrigins.length) log("Storage not captured for: " + res.uncapturedOrigins.join(", ") + " (the live session partition still has it).", "muted");
-    selectedSession = res.sessionId; els.newSession.open = false;
+    if (res.uncapturedOrigins && res.uncapturedOrigins.length) log("Storage not exported for: " + res.uncapturedOrigins.join(", ") + " (the live session partition still has it).", "muted");
+    if (!settings.selectedSessions.includes(res.sessionId)) settings.selectedSessions.push(res.sessionId);
+    persistSettings(); els.newSession.open = false;
   } else log("Login not saved: " + ((res && res.error) || "unknown error"), "warn");
   refreshSessions();
 });
@@ -100,20 +148,24 @@ function confirmLogin() { if (appState !== "LOGIN_WAIT") return; log("Saving ses
 els.btnConfirm.addEventListener("click", confirmLogin);
 els.targetUrl.addEventListener("input", updateStart);
 els.authorized.addEventListener("change", updateStart);
+for (const x of [els.profile, els.loads, els.extraHosts]) x.addEventListener("change", persistSettings);
 
 els.btnStart.addEventListener("click", async () => {
   if (appState === "SCANNING") return;
   const url = normalizeUrl(els.targetUrl.value);
   if (!url) { log("Enter a valid target (paywall) URL first.", "error"); return; }
   if (!els.authorized.checked) { log("Confirm that you are authorized to test this site.", "error"); return; }
-  els.summary.classList.add("hidden"); els.summary.textContent = ""; els.btnDownload.classList.add("hidden"); els.log.textContent = "";
+  await persistSettings();
+  els.results.classList.add("hidden"); els.results.textContent = "";
+  for (const b of [els.btnDownload, els.btnOpenFolder]) b.classList.add("hidden");
+  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
   setState("SCANNING");
   log("Starting scan of " + url, "info");
   let res;
-  try { res = await window.scanner.runScan({ url, sessionId: selectedSession || null, authorized: true }); } catch (e) { res = { success: false, error: e.message }; }
+  try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start scan: " + res.error, "error"); setState("IDLE"); }
 });
-
+els.btnCancel.addEventListener("click", async () => { log("Cancelling - finishing the current step and reporting partial results...", "warn"); await window.scanner.cancelScan(); });
 els.btnDownload.addEventListener("click", async () => {
   let res;
   try { res = await window.scanner.saveReport(); } catch (e) { res = { success: false, error: e.message }; }
@@ -121,22 +173,30 @@ els.btnDownload.addEventListener("click", async () => {
   else if (res && res.error === "cancelled") log("Save cancelled.", "muted");
   else log("Save failed: " + ((res && res.error) || "unknown"), "error");
 });
+els.btnOpenFolder.addEventListener("click", () => { if (lastScanId) window.scanner.openScanFolder(lastScanId); });
 
-window.scanner.onScanProgress((d) => log(d.text, d.kind));
+window.scanner.onScanProgress((d) => {
+  if (d && d.kind === "phase") {
+    if (!tree.has(d.pass)) tree.set(d.pass, new Map());
+    tree.get(d.pass).set(d.step, { phase: d.phase, status: d.status });
+    renderTree();
+    return;
+  }
+  log(d.text, d.kind);
+});
 window.scanner.onScanDone((d) => {
   setState("IDLE");
   if (d && d.ok) {
     const s = d.summary || {};
-    els.summary.textContent =
-      "HTTP status        : " + (s.status || "?") + "\n" +
-      "Session applied    : " + (s.sessionApplied ? "yes" : "no") + "\n" +
-      "Network requests   : " + (s.requests || 0) + "\n" +
-      "Distinct hosts     : " + (s.hosts || 0) + "\n" +
-      "Paywall indicators : " + (s.paywallIndicators || 0) + "\n" +
-      "Secret findings    : " + (s.confirmedSecrets || 0) + " confirmed, " + (s.suspectedSecrets || 0) + " suspected\n" +
-      "Findings (bundle)  : " + (s.findings || 0) + "\n" +
-      "Scan folder        : " + (d.scanDir || "?");
-    els.summary.classList.remove("hidden"); els.btnDownload.classList.remove("hidden");
+    lastScanId = d.scanId || null;
+    els.results.textContent = "";
+    if (d.cancelled) els.results.appendChild(el("div", "banner", "Scan cancelled - the report covers only the completed passes/loads."));
+    const sev = s.severities || {};
+    for (const k of ["critical", "high", "medium", "low", "info"]) els.results.appendChild(el("span", "sev " + k, (sev[k] || 0) + " " + k));
+    els.results.appendChild(el("div", "muted", "Coverage warnings (NOT DETERMINED): " + (s.coverageWarnings || 0) + " · requests: " + (s.requests || 0) + " · hosts: " + (s.hosts || 0) + " · secrets: " + (s.confirmedSecrets || 0) + " confirmed, " + (s.suspectedSecrets || 0) + " suspected · session applied: " + (s.sessionApplied ? "yes" : "no")));
+    els.results.classList.remove("hidden");
+    for (const b of [els.btnDownload, els.btnOpenFolder]) b.classList.remove("hidden");
+    refreshHistory();
   } else log("Scan did not complete" + (d && d.error ? ": " + d.error : "."), "error");
 });
 
@@ -146,6 +206,14 @@ document.addEventListener("keydown", (e) => {
   if (document.activeElement === els.targetUrl && !els.btnStart.disabled) { e.preventDefault(); els.btnStart.click(); }
 });
 
-refreshSessions();
-updateStart();
-log("Ready. Step 1: pick or create a session (optional). Step 2: enter a URL, confirm authorization, Start.", "muted");
+(async function init() {
+  try { const p = await window.scanner.listProfiles(); for (const pr of (p && p.profiles) || []) { const o = document.createElement("option"); o.value = pr.id; o.textContent = pr.label + " (~" + pr.etaMinutes + " min, " + pr.loads + " load" + (pr.loads > 1 ? "s" : "") + ")"; els.profile.appendChild(o); } } catch (e) {}
+  try { const r = await window.scanner.getSettings(); if (r && r.settings) settings = r.settings; } catch (e) {}
+  els.profile.value = settings.profile || "standard";
+  els.loads.value = settings.loads || "";
+  els.extraHosts.value = ((settings.scope && settings.scope.extraFirstPartyHosts) || []).join(", ");
+  await refreshSessions();
+  refreshHistory();
+  updateStart();
+  log("Ready. Step 1: pick the states (guest and/or sessions). Step 2: enter a URL, confirm authorization, Start.", "muted");
+})();

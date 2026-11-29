@@ -15,9 +15,9 @@
   <main>
     <!-- Step 1: Sessions -->
     <section class="card">
-      <div class="step">Step 1 &mdash; Sessions</div>
+      <div class="step">Step 1 &mdash; States to scan</div>
       <div id="sessionNotice" class="status warn-text hidden"></div>
-      <div id="sessionList" class="session-list" role="radiogroup" aria-label="Session to scan with"></div>
+      <div id="sessionList" class="session-list" aria-label="States to scan"></div>
       <details id="newSession" class="new-session">
         <summary>New session (manual login)</summary>
         <div class="grid">
@@ -41,18 +41,30 @@
       <div class="step">Step 2 &mdash; Scan</div>
       <label for="targetUrl">Paywall website URL</label>
       <input id="targetUrl" type="text" placeholder="https://example.com/premium-article" autocomplete="off" spellcheck="false" />
+      <div class="grid3">
+        <div><label for="profile">Profile</label><select id="profile"></select></div>
+        <div><label for="loads">Loads per state</label><input id="loads" type="number" min="1" max="10" placeholder="profile default" /></div>
+        <div><label for="extraHosts">Extra first-party hosts</label><input id="extraHosts" type="text" placeholder="cdn.example.net, …" autocomplete="off" spellcheck="false" /></div>
+      </div>
       <label class="check"><input id="authorized" type="checkbox" /> <span id="authText">I am authorized to test this site.</span></label>
       <div class="row">
         <button id="btnStart" class="primary" disabled>Start</button>
+        <button id="btnCancel" class="hidden">Cancel</button>
         <button id="btnDownload" class="hidden">Download .txt</button>
+        <button id="btnOpenFolder" class="hidden">Open scan folder</button>
       </div>
-      <div id="summary" class="summary hidden"></div>
+      <div id="progressTree" class="tree hidden" aria-live="polite"></div>
+      <div id="results" class="results hidden"></div>
     </section>
 
-    <!-- Log -->
+    <!-- Activity + history -->
     <section class="card log-card">
       <div class="step">Activity</div>
       <div id="log" class="log" aria-live="polite"></div>
+    </section>
+    <section class="card">
+      <div class="step">History</div>
+      <div id="history" class="history"></div>
     </section>
   </main>
 

@@ -28,13 +28,14 @@ Verify every finding before acting on it.
   - Payment/billing-relevant endpoints observed: 0
 
   Methodology notes:
-    * One page load of the target URL without a session (no crawling, no endpoint guessing, no fuzzing).
+    * Profile "Standard": 1 load(s) of the target URL per state (guest-primary); no crawling, no endpoint guessing, no fuzzing.
     * No guest comparison: without a saved session the primary load already is the guest view.
     * Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.
     * Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs/bodies and first-party source maps.
 
 2. CAPTURE COVERAGE & LIMITS
 ------------------------------------------------------------------------------
+  Profile: standard   loads per state: 1   states: guest-primary
   Pass "guest-primary":
     clearPartition: ok
     debugger:       ok
@@ -45,8 +46,9 @@ Verify every finding before acting on it.
     settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
     globalsProbe:   ok
     domscan:        ok
-    frameScans:     ok (frames=0, scanned=0, failed=0, cap=12)
     mutationTimeline:ok
+    loads:          ok (requested=1, completed=1)
+    frameScans:     ok (frames=0, scanned=0, failed=0, cap=12)
     storageInventory:ok (errors=0)
     cookieDump:     ok (via=session.cookies, count=0)
     unloadHop:      ok

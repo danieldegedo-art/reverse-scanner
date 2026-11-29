@@ -76,6 +76,21 @@ function loadWithTimeout(win, url, ms) {
   });
 }
 
+// Isolated-world read of both storage areas (raw values, reduced at once).
+const STORAGE_READ_SOURCE = `(() => { const out = []; for (const [area, st] of [["localStorage", localStorage], ["sessionStorage", sessionStorage]]) { try { for (let i = 0; i < st.length && out.length < 300; i++) { const k = st.key(i); out.push({ area, key: k, value: String(st.getItem(k)).slice(0, 4096) }); } } catch (e) {} } return out; })()
+//# sourceURL=__rs_scanner__/storage-read.js`;
+
+function reduceValue(base, value) {
+  const { valueShape } = require("../redact/mask");
+  const { fingerprint } = require("../analyzers/secrets/patterns");
+  const v = value == null ? "" : String(value);
+  const shape = valueShape(v);
+  const out = Object.assign({}, base, { length: v.length, shape, fp: fingerprint("storage|" + v) });
+  if (shape === "number" && v.length <= 12) out.num = Number(v);
+  else if (shape === "boolean") out.bool = /^true$/i.test(v);
+  return out;
+}
+
 function jsonKeys(s) {
   try { const o = JSON.parse(s); if (o && typeof o === "object") return Object.keys(Array.isArray(o) ? (o[0] || {}) : o).slice(0, 20).map((k) => String(k).slice(0, 60)); } catch (e) {}
   return [];
@@ -149,7 +164,7 @@ async function runPass(ctx, spec) {
   ses.cookies.on("changed", onCookie);
 
   const win = new BrowserWindow({
-    show: false, width: 1280, height: 900,
+    show: false, width: 1280, height: caps.viewportHeight || 900,
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   win.webContents.setAudioMuted(true);
@@ -396,55 +411,96 @@ async function runPass(ctx, spec) {
     emit("rs.screenshot", { when, ok: true, sha256: sha, bytes: buf.length, width: 320, height: 225 });
   };
 
-  // ---- navigate + settle ----------------------------------------------------
+  // ---- loads 1..N in the same partition (meters accumulate) ----------------
+  // Every load: navigate, settle, body sweep, DOM scan, mutation timeline and a
+  // value-free storage snapshot. Step names carry "#n" from the second load.
+  const loads = Math.max(1, spec.loads || 1);
+  const passStart = Date.now();
+  const overDeadline = () => caps.passDeadlineMs && Date.now() - passStart > caps.passDeadlineMs;
+  const stop = () => (ctx.signal && ctx.signal.aborted) || overDeadline();
   const navStarted = Date.now();
-  const nav = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
-  step("navigation", nav.timedOut ? "timeout" : nav.ok ? "ok" : "failed: " + nav.error);
-  await shoot("load");
-  const s = await settle({
-    activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity,
-    maxMs: caps.settleMaxMs, idleMs: caps.settleIdleMs, minDwellMs: caps.minDwellMs, longLivedMs: caps.longLivedMs, signal: ctx.signal,
-  });
-  step("settle", s.status === "idle" ? "ok" : s.status === "cancelled" ? "cancelled" : "timeout", { waitedMs: s.waitedMs, pendingAtEnd: s.pendingAtEnd, longLived: s.longLived });
-  await shoot("settled");
+  let nav = { ok: false, error: "not started" };
+  let loadsDone = 0;
+  for (let i = 1; i <= loads; i++) {
+    const sfx = i === 1 ? "" : "#" + i;
+    if (stop()) { step("load" + sfx, ctx.signal && ctx.signal.aborted ? "cancelled" : "skipped", { reason: ctx.signal && ctx.signal.aborted ? "scan cancelled" : "pass deadline reached" }); break; }
+    if (i > 1 && spec.betweenLoadsMs) await new Promise((r) => setTimeout(r, spec.betweenLoadsMs));
+    ctx.phase && ctx.phase(label, i, "navigate", "running");
+    emit("rs.load.start", { step: i });
+    const navI = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
+    if (i === 1) nav = navI;
+    step("navigation" + sfx, navI.timedOut ? "timeout" : navI.ok ? "ok" : "failed: " + navI.error);
+    if (i === 1) await shoot("load");
+    ctx.phase && ctx.phase(label, i, "settle", "running");
+    const s = await settle({
+      activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity,
+      maxMs: caps.settleMaxMs, idleMs: caps.settleIdleMs, minDwellMs: caps.minDwellMs, longLivedMs: caps.longLivedMs, signal: ctx.signal,
+    });
+    step("settle" + sfx, s.status === "idle" ? "ok" : s.status === "cancelled" ? "cancelled" : "timeout", { waitedMs: s.waitedMs, pendingAtEnd: s.pendingAtEnd, longLived: s.longLived });
+    if (i === 1 || i === loads) await shoot(i === 1 ? "settled" : "settled#" + i);
 
-  // ---- body sweep: responses whose loadingFinished never arrived ------------
-  net.mergeExtraInfo();
-  let unfinished = 0;
-  for (const rec of net.requests.values()) {
-    const bs = bodyState.get(rec.requestId) || {};
-    if (bs.queued || rec.failed || /^(eventsource|websocket)$/.test(rec.resourceType)) continue;
-    if (bs.deferred) { queueBody(rec, "sweep"); continue; }
-    if (rec.status != null && !rec.finished) { unfinished++; queueBody(rec, "sweep"); }
-  }
-  emit("rs.sweep", { unfinished });
+    // Body sweep: responses whose loadingFinished never arrived.
+    net.mergeExtraInfo();
+    let unfinished = 0;
+    for (const rec of net.requests.values()) {
+      const bs = bodyState.get(rec.requestId) || {};
+      if (bs.queued || rec.failed || /^(eventsource|websocket)$/.test(rec.resourceType)) continue;
+      if (bs.deferred) { queueBody(rec, "sweep"); continue; }
+      if (rec.status != null && !rec.finished) { unfinished++; queueBody(rec, "sweep"); }
+    }
+    emit("rs.sweep", { unfinished, step: i });
 
-  // ---- structural DOM scan (isolated world) + page-world globals probe ------
-  let dom = null;
-  try {
-    if (fault("domscan")) dom = { ok: false, errors: ["injected fault"] };
-    else dom = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: DOMSCAN_SOURCE }], false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
-  } catch (e) { dom = { ok: false, errors: ["domscan failed: " + e.message] }; }
-  if (dom && dom.ok) {
-    const g = await withTimeout(win.webContents.executeJavaScript(GLOBALS_PROBE_SOURCE, false).catch(() => null), 4000, null);
-    if (g && Array.isArray(g.frameworks)) {
-      dom.pageGlobals = { frameworks: g.frameworks.slice(0, 40), hydration: (g.hydration || []).slice(0, 20), webpack: !!g.webpack, dataLayer: g.dataLayer };
-      dom.frameworks = Array.from(new Set((dom.frameworks || []).concat(g.frameworks)));
+    // Structural DOM scan (isolated world) + page-world globals probe.
+    ctx.phase && ctx.phase(label, i, "analyze page", "running");
+    let dom = null;
+    try {
+      if (fault("domscan")) dom = { ok: false, errors: ["injected fault"] };
+      else dom = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: DOMSCAN_SOURCE }], false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
+    } catch (e) { dom = { ok: false, errors: ["domscan failed: " + e.message] }; }
+    if (dom && dom.ok) {
+      const g = await withTimeout(win.webContents.executeJavaScript(GLOBALS_PROBE_SOURCE, false).catch(() => null), 4000, null);
+      if (g && Array.isArray(g.frameworks)) {
+        dom.pageGlobals = { frameworks: g.frameworks.slice(0, 40), hydration: (g.hydration || []).slice(0, 20), webpack: !!g.webpack, dataLayer: g.dataLayer };
+        dom.frameworks = Array.from(new Set((dom.frameworks || []).concat(g.frameworks)));
+      }
+      step("globalsProbe" + sfx, g ? "ok" : "failed: no result");
     }
-    step("globalsProbe", g ? "ok" : "failed: no result");
-  }
-  const domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
-  if (dom) {
-    for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index);
-    for (const e of dom.storageValues || []) scanForSecrets(e.value, "[" + label + "] " + e.kind + "[" + e.key + "]");
-    for (const ref of dom.inlineSourceMaps || []) {
-      if (/^data:/i.test(ref)) continue;
-      try { mapRefs.push({ requestId: null, ref: new URL(ref, (dom.location && dom.location.href) || targetUrl).href, via: "inline script", from: redactUrl((dom.location && dom.location.href) || targetUrl) }); } catch (e) {}
+    const domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
+    if (dom) {
+      if (i === 1) {
+        for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index);
+        for (const e of dom.storageValues || []) scanForSecrets(e.value, "[" + label + "] " + e.kind + "[" + e.key + "]");
+        for (const ref of dom.inlineSourceMaps || []) {
+          if (/^data:/i.test(ref)) continue;
+          try { mapRefs.push({ requestId: null, ref: new URL(ref, (dom.location && dom.location.href) || targetUrl).href, via: "inline script", from: redactUrl((dom.location && dom.location.href) || targetUrl) }); } catch (e) {}
+        }
+      }
+      emit("rs.dom", { step: i, result: redactDomResult(dom) });
     }
-    emit("rs.dom", { result: redactDomResult(dom) });
+    step("domscan" + sfx, domStatus);
+    dom = null;
+
+    // Mutation timeline of this load (the observer is re-injected per document).
+    if (attached) {
+      const obs = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(OBSERVER_WORLD_ID, [{ code: OBSERVER_READ_SOURCE }], false).catch(() => null), 4000, null);
+      emit("rs.mutations", obs ? { step: i, ok: true, t0: obs.t0, events: obs.events, dropped: obs.dropped, locked: obs.locked } : { step: i, ok: false });
+      step("mutationTimeline" + sfx, obs ? "ok" : "failed: observer not readable");
+    }
+
+    // Value-free storage snapshot (meter observation across loads): shapes,
+    // lengths and keyed fingerprints; short numbers are kept so counters stay
+    // visible. Raw values never leave this function.
+    const snap = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: STORAGE_READ_SOURCE }], false).catch(() => null), 4000, null);
+    let jar = []; try { jar = await ses.cookies.get({}); } catch (e) {}
+    emit("rs.storageSnapshot", {
+      step: i,
+      items: snap ? snap.map((x) => reduceValue({ area: x.area, key: String(x.key).slice(0, 200) }, x.value)) : null,
+      cookies: jar.slice(0, 300).map((c) => reduceValue({ name: String(c.name).slice(0, 128), domain: c.domain, httpOnly: !!c.httpOnly }, c.value)),
+    });
+    loadsDone = i;
+    ctx.phase && ctx.phase(label, i, "load", "done");
   }
-  step("domscan", domStatus);
-  dom = null;
+  step("loads", loadsDone === loads ? "ok" : "partial", { requested: loads, completed: loadsDone });
 
   // ---- sub-frame DOM scans (same-process and out-of-process frames) ---------
   if (attached && !fault("domscan")) {
@@ -473,10 +529,6 @@ async function runPass(ctx, spec) {
 
   // ---- mutation timeline, script sources, storage inventory, cookies --------
   if (attached) {
-    const obs = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(OBSERVER_WORLD_ID, [{ code: OBSERVER_READ_SOURCE }], false).catch(() => null), 4000, null);
-    emit("rs.mutations", obs ? { ok: true, t0: obs.t0, events: obs.events, dropped: obs.dropped, locked: obs.locked } : { ok: false });
-    step("mutationTimeline", obs ? "ok" : "failed: observer not readable");
-
     if (scriptsMode === "source") {
       const sc = collectors.find((c) => c.name === "scripts");
       const list = sc ? sc.pendingSources() : [];

@@ -4,14 +4,55 @@
 // checks that the sender is the app UI and validates its arguments.
 
 const fs = require("fs");
-const { ipcMain, dialog, session } = require("electron");
+const path = require("path");
+const { ipcMain, dialog, session, shell } = require("electron");
+const { listProfiles, PROFILES } = require("../engine/profiles");
 const { openLoginBrowser } = require("./login");
 const { performScan } = require("../engine/runner");
 const { senderIsUi, V } = require("./security");
 
+const SETTINGS_DEFAULT = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] } };
+
+function readSettings(stateDir) {
+  try { return Object.assign({}, SETTINGS_DEFAULT, JSON.parse(fs.readFileSync(path.join(stateDir, "settings.json"), "utf-8"))); } catch (e) { return Object.assign({}, SETTINGS_DEFAULT); }
+}
+function cleanSettings(a) {
+  const o = a || {};
+  const hosts = Array.isArray(o.scope && o.scope.extraFirstPartyHosts) ? o.scope.extraFirstPartyHosts : [];
+  return {
+    profile: PROFILES[o.profile] ? o.profile : "standard",
+    loads: o.loads == null || o.loads === "" ? null : Math.max(1, Math.min(10, parseInt(o.loads, 10) || 1)),
+    includeGuest: o.includeGuest !== false,
+    selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
+    scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
+  };
+}
+
+// Scan history: newest first, summaries only (from bundle.json).
+function listHistory(stateDir) {
+  const dir = path.join(stateDir, "scans");
+  let names = [];
+  try { names = fs.readdirSync(dir).sort().reverse().slice(0, 50); } catch (e) { return []; }
+  return names.map((id) => {
+    try {
+      const b = JSON.parse(fs.readFileSync(path.join(dir, id, "bundle.json"), "utf-8"));
+      const sev = {}; for (const f of b.findings || []) if (f.confidence !== "unknown") sev[f.severity] = (sev[f.severity] || 0) + 1;
+      return { id, target: b.scan.target, startedAt: b.scan.startedAt, profile: b.scan.profile, cancelled: !!b.scan.cancelled, passes: (b.passes || []).map((p) => p.label), severities: sev, unknown: (b.findings || []).filter((f) => f.confidence === "unknown").length };
+    } catch (e) { return { id, error: "no readable bundle" }; }
+  });
+}
+
+function summarizeFindings(bundle) {
+  const sev = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
+  let unknown = 0;
+  for (const f of bundle.findings || []) { if (f.confidence === "unknown") unknown++; else sev[f.severity] = (sev[f.severity] || 0) + 1; }
+  return { severities: sev, coverageWarnings: unknown };
+}
+
 function registerIpc(app) {
   let scanning = false;
   let last = null;
+  let controller = null;
   const send = (ch, d) => { const w = app.mainWindow(); if (w && !w.isDestroyed()) w.webContents.send(ch, d); };
   const handle = (ch, fn) => ipcMain.handle(ch, async (e, ...args) => {
     if (!senderIsUi(e)) return { success: false, error: "rejected: sender is not the app UI" };
@@ -34,27 +75,46 @@ function registerIpc(app) {
     try { await session.fromPartition(rec.partition).clearStorageData(); } catch (e) {}
     return { success: true };
   });
+  handle("list-profiles", () => ({ success: true, profiles: listProfiles() }));
+  handle("get-settings", () => ({ success: true, settings: readSettings(app.stateDir) }));
+  handle("save-settings", (a) => {
+    const clean = cleanSettings(a);
+    fs.mkdirSync(app.stateDir, { recursive: true });
+    fs.writeFileSync(path.join(app.stateDir, "settings.json"), JSON.stringify(clean, null, 2));
+    return { success: true, settings: clean };
+  });
   handle("run-scan", async (arg) => {
     const a = arg || {};
     const url = V.httpUrl(a.url);
     if (!url) return { success: false, error: "invalid target URL" };
     if (!V.bool(a.authorized)) return { success: false, error: "authorization acknowledgement required" };
-    const sid = a.sessionId ? V.id(a.sessionId) : null;
-    const rec = sid ? app.sessions.get(sid) : null;
-    if (a.sessionId && !rec) return { success: false, error: "unknown session" };
+    const ids = Array.isArray(a.sessionIds) ? a.sessionIds : (a.sessionId ? [a.sessionId] : []);
+    const recs = [];
+    for (const id of ids.slice(0, 10)) { const sid = V.id(id); const rec = sid && app.sessions.get(sid); if (!rec) return { success: false, error: "unknown session" }; recs.push(rec); }
+    const settings = cleanSettings(Object.assign({}, readSettings(app.stateDir), a.settings || {}));
     if (scanning) return { success: false, error: "a scan is already running" };
-    scanning = true; last = null;
+    scanning = true; last = null; controller = new AbortController();
     send("scan-start", {});
     try {
       const res = await performScan(url, (p) => send("scan-progress", p), {
         rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, osSandbox: app.osSandbox,
-        session: rec ? { record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) } : null,
+        sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
+        includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller,
         authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
       });
-      if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: res.summary, reportName: res.reportName, scanDir: res.scanDir }); }
+      if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
       else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
-    } finally { scanning = false; }
+    } finally { scanning = false; controller = null; }
     return { success: true };
+  });
+  handle("cancel-scan", () => { if (controller) { controller.abort(); return { success: true }; } return { success: false, error: "no scan running" }; });
+  handle("list-history", () => ({ success: true, history: listHistory(app.stateDir) }));
+  handle("open-scan-folder", async (id) => {
+    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
+    const dir = path.join(app.stateDir, "scans", id);
+    if (!dir.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(dir)) return { success: false, error: "unknown scan" };
+    const err = await shell.openPath(dir);
+    return err ? { success: false, error: err } : { success: true };
   });
   handle("save-report", async () => {
     if (!last) return { success: false, error: "No report available yet" };
@@ -67,4 +127,4 @@ function registerIpc(app) {
   });
 }
 
-module.exports = { registerIpc };
+module.exports = { registerIpc, cleanSettings, listHistory, summarizeFindings };
