@@ -162,7 +162,7 @@ function jsonKeys(s) {
 async function runPass(ctx, spec) {
   const { label, partition, useSession, state, targetUrl } = spec;
   const live = !!spec.live;
-  const caps = ctx.caps;
+  const caps = Object.assign({}, ctx.caps, spec.capsOverride || {});
   const target = (() => { try { return new URL(targetUrl); } catch (e) { return null; } })();
   const journal = new Journal(path.join(ctx.scanDir.passDir(label), "events.ndjson"), { maxBytes: caps.journalMaxBytes });
   const collectors = createCollectors({});
@@ -209,6 +209,7 @@ async function runPass(ctx, spec) {
   const ownCreds = new Map();
   const addOwn = (value, where) => { const v = String(value || ""); if (v.length >= 8 && ownCreds.size < 2000) { const fp = fingerprint(v); if (!ownCreds.has(fp)) ownCreds.set(fp, where); } };
   const rawChunks = [];
+  let rawLinks = null;
 
   emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live });
   const ses = session.fromPartition(partition);
@@ -611,6 +612,13 @@ async function runPass(ctx, spec) {
       emit("rs.vendor", { step: i, dom: vd, globals: vg, domOk: !!vd, globalsOk: Array.isArray(vg) });
     }
 
+    // Links on the page (opt-in crawl frontier): raw hrefs kept in memory, count journaled.
+    if (i === 1 && spec.collectLinks && !fault("domscan")) {
+      const l = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: require("./crawl").LINKS_SOURCE }], false).catch(() => null), 4000, null);
+      rawLinks = Array.isArray(l) ? l : [];
+      emit("rs.links", { count: rawLinks.length });
+    }
+
     // Event listeners on sensitive inputs, forms, document and window (load 1).
     if (i === 1 && attached && mainFrameId && !fault("domscan")) {
       try { emit("rs.listeners", await sensitiveListeners()); } catch (e) { emit("rs.listeners", { ok: false, error: e.message }); }
@@ -857,7 +865,7 @@ async function runPass(ctx, spec) {
   try { win.destroy(); } catch (e) {}
   emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null });
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: rawLinks } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

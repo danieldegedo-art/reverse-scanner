@@ -26,7 +26,7 @@ function cleanSettings(a) {
     selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
     scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
     // Opt-in extra requests (lazy chunks, public metadata files): off unless true.
-    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true) },
+    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true), crawl: !!(o.optIns && o.optIns.crawl === true) },
     // Opt-in leak channels: off unless explicitly true.
     leakChannels: { noJs: !!(o.leakChannels && o.leakChannels.noJs === true), crawlerUa: !!(o.leakChannels && o.leakChannels.crawlerUa === true), alternates: !!(o.leakChannels && o.leakChannels.alternates === true) },
   };

@@ -354,6 +354,18 @@ function buildReportModel(data) {
       (cg.blocks || []).slice(0, 20).forEach((b) => push("    * BLOCKED " + b.method + " " + b.url + "  (rule " + b.rule + ")"));
     }
   }
+  const cr = data.crawl;
+  if (cr) {
+    if (cr.error) push("  Bounded crawl (opt-in): FAILED - " + cr.error);
+    else {
+      push("  Bounded crawl (opt-in): " + cr.pages.length + " page(s) (limits: " + cr.limits.maxPages + " pages, depth " + cr.limits.maxDepth + ", >= " + Math.round(cr.limits.delayMs / 100) / 10 + " s between pages; same host; GET links only; forms never submitted)");
+      push("    robots.txt: " + (cr.robots ? (cr.robots.error ? "NOT FETCHED (" + cr.robots.error + ")" : "HTTP " + cr.robots.status + ", " + cr.robots.rules + " rule(s) honoured") : "n/a"));
+      cr.pages.forEach((p) => push("    " + p.n + ". [depth " + p.depth + "] " + p.url + "  HTTP " + (p.status == null ? "?" : p.status) + (p.error ? "  ERROR " + p.error : "") + "  (" + p.label + ")"));
+      const sk = cr.skipped || {};
+      push("    skipped: robots " + (sk.robots || 0) + ", logout/delete-style links " + (sk.denylist || 0) + ", off-site " + (sk.offsite || 0) + ", duplicate path templates " + (sk.duplicateTemplate || 0) + ", assets " + (sk.asset || 0) + ", beyond depth " + (sk.depth || 0) + ", over the page cap " + (sk.cap || 0));
+      if ((cr.rescans || []).length) push("    re-scanned in other states: " + cr.rescans.map((r) => r.of + " as " + r.state + " (HTTP " + (r.status == null ? "?" : r.status) + ")").join("; "));
+    }
+  }
   const subRedirects = net.filter((r) => !r.isDocument && r.redirects && r.redirects.length);
   if (subRedirects.length) {
     push("  Subresource redirects (hops before the final URL):");

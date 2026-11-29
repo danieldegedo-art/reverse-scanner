@@ -51,6 +51,7 @@
         <div class="muted small">Leak channels load the page again in ways a visitor could: counts and keyed hashes only, never content.</div>
         <label class="check"><input id="optLazyChunks" type="checkbox" /> Fetch lazy JS chunks / build manifests the page's bundles reference (same site, cookie-less, max 150 files)</label>
         <label class="check"><input id="optMetadata" type="checkbox" /> Fetch public metadata files (robots.txt, security.txt, OpenID configuration)</label>
+        <label class="check"><input id="optCrawl" type="checkbox" /> Bounded crawl: same host, 25 pages, depth 2, robots.txt, 2 s between pages, GET links only, never logout / delete links; top pages re-scanned in the other states</label>
         <label class="check"><input id="optNoJs" type="checkbox" /> Leak channel: load with JavaScript disabled</label>
         <label class="check"><input id="optCrawlerUa" type="checkbox" /> Leak channel: load declaring a crawler user agent (Googlebot)</label>
         <label class="check"><input id="optAlternates" type="checkbox" /> Leak channel: the page's own advertised alternates (AMP / feed / print, first party, max 3)</label>

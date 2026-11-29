@@ -238,7 +238,7 @@ function cacheVerdict(r) {
 function run(view) {
   const bundle = view.bundle;
   const passes = bundle.passes || [];
-  const statePasses = passes.filter((p) => !/^leak-/.test(p.label));
+  const statePasses = passes.filter((p) => !/^(leak|crawl)-/.test(p.label));
   const leakPasses = passes.filter((p) => /^leak-/.test(p.label));
   const guest = guestOf(bundle) || (primaryOf(bundle) && /^guest/.test(primaryOf(bundle).label) ? primaryOf(bundle) : null);
   const ov = (bundle.content && bundle.content.overlap) || null;

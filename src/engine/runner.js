@@ -11,6 +11,7 @@ const { runPass } = require("./pass");
 const { processSourceMaps } = require("./sourcemaps");
 const { fetchLazyChunks } = require("./lazychunks");
 const { fetchMetadata } = require("./metadata");
+const { crawl } = require("./crawl");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
 const { finishBundle, renderReport, reportModel } = require("../model/pipeline");
 const { renderHtml } = require("../report/html");
@@ -111,6 +112,7 @@ async function performScan(targetUrl, emit, opts) {
   const mode = first ? first.mode : null;
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
   const leakPlan = recordMode ? { wanted: [], authorized: false, reason: "not available in Record Flow" } : leakChannelPlan(o, target);
+  const crawlOn = !!(o.optIns && o.optIns.crawl) && !recordMode;
   const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000 } : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
@@ -120,7 +122,7 @@ async function performScan(targetUrl, emit, opts) {
     config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000) } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
-      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles) },
+      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode },
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
@@ -141,7 +143,7 @@ async function performScan(targetUrl, emit, opts) {
       const live = st.mode === "partition";
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
-      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec });
+      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0] });
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
       const evp = passEvidence(pr.label, pr.collectors, pr.journal);
       passes.push(evp); raws.push(pr);
@@ -154,7 +156,7 @@ async function performScan(targetUrl, emit, opts) {
       const gl = usable.length ? "guest" : "guest-primary";
       ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
       try {
-        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec });
+        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
         const evg = passEvidence(pg.label, pg.collectors, pg.journal);
         passes.push(evg); raws.push(pg);
@@ -194,6 +196,44 @@ async function performScan(targetUrl, emit, opts) {
       }
     }
 
+    // 2b) Opt-in bounded crawl in the primary state; the most interesting
+    //     pages are re-scanned in the other states.
+    if (crawlOn && !ctx.signal.aborted) {
+      const CRAWL_CAPS = { settleMaxMs: 8000, minDwellMs: 1000, screenshots: false, passDeadlineMs: 60000, netLog: false, maxSourceMaps: 0 };
+      const stateSpec = (st) => st ? { partition: st.mode === "partition" ? st.record.partition : SCAN_PARTITION, live: st.mode === "partition", useSession: true, state: st.exportState || { cookies: [], origins: [] } }
+        : { partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, live: false, useSession: false, state: null };
+      const primarySt = usable[0] || null;
+      const runIn = async (st, url, label, collectLinks) => {
+        const pr = await runPass(ctx, Object.assign({ label, targetUrl: url, loads: 1, betweenLoadsMs: 0, capsOverride: CRAWL_CAPS, collectLinks }, stateSpec(st)));
+        emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
+        const ev = passEvidence(pr.label, pr.collectors, pr.journal);
+        passes.push(ev); raws.push(pr);
+        return { pass: ev, raw: pr.raw };
+      };
+      try {
+        const startLinks = (raws[0] && raws[0].raw && raws[0].raw.links) || [];
+        const info = await crawl(ctx, { targetUrl, startLinks, maxPages: o.crawlMaxPages || 25, maxDepth: 2, delayMs: o.crawlDelayMs || 2000, extraHosts: (o.scope && o.scope.extraFirstPartyHosts) || [],
+          runPage: (url, label) => runIn(primarySt, url, label, true) }, emitScan);
+        // Re-scan the top pages in the other states.
+        const otherStates = primarySt ? usable.slice(1).map((st) => ({ st, tag: st.label })).concat(includeGuest ? [{ st: null, tag: "guest" }] : []) : [];
+        info.rescans = [];
+        const top = info.pages.filter((p) => !p.error && p.status && p.status < 400).sort((a, b) => b.interest - a.interest).slice(0, o.crawlRescanTop || 3);
+        for (const p of top) for (const os of otherStates) {
+          if (ctx.signal.aborted) break;
+          await new Promise((r) => setTimeout(r, 2000));
+          const rawUrlOf = raws.find((r) => r.label === p.label);
+          const url = rawUrlOf && rawUrlOf.raw && Array.from(rawUrlOf.raw.rawUrl.values())[0];
+          if (!url) continue;
+          const lab = p.label + "-" + os.tag;
+          emitScan("rs.active", { url: redactUrl(url), purpose: "opt-in crawl: re-scan of " + p.label + " in state " + os.tag, status: null });
+          const r = await runIn(os.st, url, lab, false);
+          info.rescans.push({ of: p.label, state: os.tag, label: lab, status: r.pass.evidence.status });
+        }
+        emitScan("rs.crawl", info);
+        ctx.progress("Crawl: " + info.pages.length + " page(s), " + info.rescans.length + " re-scan(s) in other states.", "ok");
+      } catch (e) { emitScan("rs.crawl", { error: e.message, pages: [] }); }
+    }
+
     // Cross-state text overlap (counts only; shingles stay in memory).
     try { emitScan("rs.textOverlap", computeTextOverlap(passes, raws)); }
     catch (e) { emitScan("rs.textOverlap", { error: e.message, reference: null, passes: [] }); }
@@ -229,7 +269,7 @@ async function performScan(targetUrl, emit, opts) {
     emitScan("rs.scan.end", {
       finishedAt: finishedAt.toISOString(), durationMs: finishedAt - startedAt, cancelled: !!ctx.signal.aborted,
       notes: [
-        "Profile \"" + prof.label + "\": " + prof.loads + " load(s) of the target URL per state (" + passes.map((x) => x.label).join(", ") + "); no crawling, no endpoint guessing, no fuzzing.",
+        (recordMode ? "Record Flow: an operator-driven recording (" + passes.map((x) => x.label).join(", ") + ")" : "Profile \"" + prof.label + "\": " + prof.loads + " load(s) of the target URL per state (" + passes.filter((x) => !/^(crawl|leak)-/.test(x.label)).map((x) => x.label).join(", ") + ")") + "; " + (crawlOn ? "plus an opt-in bounded crawl (" + passes.filter((x) => /^crawl-/.test(x.label)).length + " page load(s), same host, robots.txt honoured)" : "no crawling") + ", no endpoint guessing, no fuzzing.",
         usable.length && includeGuest ? "A guest state with identical capture and timing for access comparison." : usable.length ? "No guest comparison (deselected)." : "No guest comparison: without a saved session the primary load already is the guest view.",
         "Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.",
         "Paywall text accounting uses counts and per-run keyed hashes of 8-word shingles held in memory only; no article text is written to disk.",

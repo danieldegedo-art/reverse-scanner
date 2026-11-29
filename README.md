@@ -60,7 +60,12 @@ merged: a header grade compatible with the legacy Mozilla Observatory table,
 and a risk rating over all findings. A "NOT TESTED" list states every active
 check that is deliberately out of scope.
 
-Opt-in checks (off by default, under "Opt-in checks"): public metadata files
+Opt-in checks (off by default, under "Opt-in checks"): a bounded crawl
+(breadth-first over the pages' own links, same host as the authorized target,
+25 pages, depth 2, robots.txt honoured, at least 2 s between pages, GET links
+only, forms never submitted, logout / delete / cancel / unsubscribe-style
+links never followed, one page per path template; the most interesting pages
+are re-scanned in the other session states), public metadata files
 of the target origin (robots.txt, security.txt, OpenID configuration and other
 well-known files; GET only, cookie-less), fetching the lazy JS
 chunks / build manifests the page's own bundles reference (same site,

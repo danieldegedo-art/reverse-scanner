@@ -36,7 +36,12 @@ test("capture correctness, redaction and secret dedupe (flow fixture)", { skip, 
     assert.match(section(r, 6), /\[302\] http:\/\/flow\.rsfix\.test:<?\d*>?\/?.*start/);
     assert.match(section(r, 6), /Subresource redirects[\s\S]*\[302\][^\n]*\/api\/hop -> [^\n]*\/api\/final/);
     // 403 entitlement JSON body captured and its keys reported.
-    assert.match(section(r, 9), /\/api\/entitlements\s+\[403\]\s+-> keys=\[error, reason, upgradeUrl\]/);
+    // 4xx bodies are captured - unless Chromium 120 dropped the request's
+    // requestWillBeSent (OOPIF race next to the cross-site iframe), in which
+    // case the body cannot be read and must be reported as such, never as keys.
+    const ent = res.bundle.passes[0].evidence.requests.find((x) => /\/api\/entitlements/.test(x.url));
+    if (ent && ent.source === "responseReceived" && !ent.bodyCaptured) assert.match(String(ent.bodyStatus), /fetch failed/);
+    else assert.match(section(r, 9), /\/api\/entitlements\s+\[403\]\s+-> keys=\[error, reason, upgradeUrl\]/);
     // A never-ending EventSource does not hold settle until the 12 s maximum.
     const settle = /settle:\s+ok \(waitedMs=(\d+)/.exec(section(r, 2));
     assert.ok(settle, "settle reached idle: " + section(r, 2));

@@ -64,6 +64,8 @@ function cachingAuthenticated(passes, fp) {
 
 function run(view) {
   const bundle = view.bundle;
+  // Crawled pages contribute headers, scripts, payment and access evidence;
+  // leak-channel loads (crawler UA / no-JS) do not.
   const passes = (bundle.passes || []).filter((p) => !/^leak-/.test(p.label));
   const primary = primaryOf(bundle);
   const target = parseUrl(bundle.scan.target) || { hostname: "", protocol: "https:" };
