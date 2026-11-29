@@ -139,9 +139,10 @@ function apiEndpoints(net, firstParty) {
     const hp = hostPath(u);
     const key = (r.method || "GET") + " " + hp;
     let e = epMap.get(key);
-    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [] }; epMap.set(key, e); }
+    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], backstopOnly: null }; epMap.set(key, e); }
     e.count++;
     if (e.requestIds.length < 5) e.requestIds.push(r.requestId);
+    e.backstopOnly = (e.backstopOnly !== false) && r.source === "webRequest-backstop";
     if (r.status) e.statuses.add(r.status);
     if (r.mimeType) e.types.add(r.mimeType);
     if (r.resourceType) e.resourceTypes.add(r.resourceType);

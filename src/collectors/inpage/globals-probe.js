@@ -35,6 +35,7 @@ const GLOBALS_PROBE_SOURCE = `(() => {
   try { if (Array.isArray(w.dataLayer)) out.dataLayer = w.dataLayer.length; } catch (e) {}
   if (out.webpack) out.frameworks.push("webpack");
   return out;
-})()`;
+})()
+//# sourceURL=__rs_scanner__/globals-probe.js`;
 
 module.exports = { GLOBALS_PROBE_SOURCE };

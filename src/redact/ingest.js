@@ -19,6 +19,7 @@
 const { redactUrl, redactedTag, valueShape } = require("./mask");
 const { extractPostKeys } = require("../shared/capture-helpers");
 const { guardValue } = require("./guard");
+const { scrubSecrets } = require("../analyzers/secrets/patterns");
 
 const KEEP_HEADER_VALUES = new Set([
   "content-type", "content-length", "content-encoding", "content-language", "content-disposition",
@@ -132,6 +133,11 @@ function redactResponse(resp) {
   if (!resp) return resp;
   const out = Object.assign({}, resp);
   out.url = redactUrl(resp.url);
+  if (resp.securityDetails) {
+    const sd = resp.securityDetails;
+    out.securityDetails = { protocol: sd.protocol, keyExchange: sd.keyExchange, keyExchangeGroup: sd.keyExchangeGroup, cipher: sd.cipher, mac: sd.mac, subjectName: sd.subjectName, sanList: (sd.sanList || []).slice(0, 20), issuer: sd.issuer, validFrom: sd.validFrom, validTo: sd.validTo, signedCertificateTimestampCount: (sd.signedCertificateTimestampList || []).length, certificateTransparencyCompliance: sd.certificateTransparencyCompliance, encryptedClientHello: sd.encryptedClientHello };
+  }
+  delete out.timing; delete out.serviceWorkerRouterInfo;
   out.headers = redactHeaders(resp.headers);
   if (resp.requestHeaders) out.requestHeaders = redactHeaders(resp.requestHeaders);
   delete out.headersText; delete out.requestHeadersText;
@@ -188,6 +194,53 @@ function redactCdpEvent(method, params) {
     case "Network.dataReceived":
     case "Network.requestServedFromCache":
       return p;
+    case "DOMStorage.domStorageItemAdded":
+    case "DOMStorage.domStorageItemUpdated":
+    case "DOMStorage.domStorageItemRemoved":
+    case "DOMStorage.domStorageItemsCleared": {
+      const sid = p.storageId || {};
+      const out = { storageId: { securityOrigin: sid.securityOrigin ? redactUrl(sid.securityOrigin) : null, storageKey: sid.storageKey ? redactUrl(String(sid.storageKey).replace(/\/$/, "")) : null, isLocalStorage: !!sid.isLocalStorage }, key: p.key != null ? guardValue(String(p.key).slice(0, 200)) : undefined };
+      if (p.newValue != null) { out.newValueLength = String(p.newValue).length; out.newValueShape = valueShape(p.newValue); }
+      if (p.oldValue != null) out.oldValueLength = String(p.oldValue).length;
+      return out;
+    }
+    case "Debugger.scriptParsed":
+    case "Debugger.scriptFailedToParse":
+      return {
+        scriptId: p.scriptId, url: p.url ? redactUrl(p.url) : "", hash: p.hash, length: p.length, isModule: !!p.isModule,
+        executionContextId: p.executionContextId, hasSourceURL: !!p.hasSourceURL, embedderName: p.embedderName ? redactUrl(p.embedderName) : null,
+        scriptLanguage: p.scriptLanguage, startLine: p.startLine, endLine: p.endLine,
+        isolated: !!(p.executionContextAuxData && p.executionContextAuxData.type === "isolated"),
+        sourceMapURL: p.sourceMapURL ? (/^data:/i.test(p.sourceMapURL) ? "data:[inline]" : redactUrl(p.sourceMapURL)) : null,
+        failed: method === "Debugger.scriptFailedToParse",
+      };
+    case "CSS.styleSheetAdded": {
+      const h = p.header || {};
+      return { header: { styleSheetId: h.styleSheetId, frameId: h.frameId, sourceURL: h.sourceURL ? redactUrl(h.sourceURL) : "", origin: h.origin, isInline: !!h.isInline, isConstructed: !!h.isConstructed, isMutable: !!h.isMutable, length: h.length, hasSourceURL: !!h.hasSourceURL, sourceMapURL: h.sourceMapURL ? (/^data:/i.test(h.sourceMapURL) ? "data:[inline]" : redactUrl(h.sourceMapURL)) : null } };
+    }
+    case "Log.entryAdded": {
+      const e = p.entry || {};
+      return { entry: { source: e.source, level: e.level, text: scrubSecrets(String(e.text || "").slice(0, 300)), url: e.url ? redactUrl(e.url) : null, lineNumber: e.lineNumber, networkRequestId: e.networkRequestId, workerId: e.workerId, category: e.category } };
+    }
+    case "Audits.issueAdded":
+      return { issue: { code: p.issue && p.issue.code, details: deepRedact(p.issue && p.issue.details, 0) } };
+    case "Network.reportingApiReportAdded":
+    case "Network.reportingApiReportUpdated": {
+      const r = p.report || {};
+      return { report: { id: r.id, type: r.type, url: redactUrl(r.initiatorUrl || r.url), destination: r.destination, status: r.status, depth: r.depth, bodyKeys: r.body && typeof r.body === "object" ? Object.keys(r.body).slice(0, 30) : [] } };
+    }
+    case "ServiceWorker.workerRegistrationUpdated":
+      return { registrations: (p.registrations || []).map((r) => ({ registrationId: r.registrationId, scopeURL: redactUrl(r.scopeURL), isDeleted: !!r.isDeleted })) };
+    case "ServiceWorker.workerVersionUpdated":
+      return { versions: (p.versions || []).map((v) => ({ versionId: v.versionId, registrationId: v.registrationId, scriptURL: redactUrl(v.scriptURL), runningStatus: v.runningStatus, status: v.status })) };
+    case "Target.attachedToTarget": {
+      const ti = p.targetInfo || {};
+      return { sessionId: p.sessionId, waitingForDebugger: !!p.waitingForDebugger, targetInfo: { targetId: ti.targetId, type: ti.type, url: redactUrl(ti.url), openerId: ti.openerId || null, attached: !!ti.attached, subtype: ti.subtype || null } };
+    }
+    case "Target.detachedFromTarget":
+      return { sessionId: p.sessionId, targetId: p.targetId };
+    case "Page.lifecycleEvent":
+      return { frameId: p.frameId, loaderId: p.loaderId, name: p.name, timestamp: p.timestamp };
     case "Page.frameNavigated":
       return Object.assign({}, p, { frame: Object.assign({}, p.frame, { url: redactUrl(p.frame && p.frame.url), urlFragment: undefined, unreachableUrl: p.frame && p.frame.unreachableUrl ? redactUrl(p.frame.unreachableUrl) : undefined }) });
     case "Page.navigatedWithinDocument":

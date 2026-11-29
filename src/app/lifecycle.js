@@ -17,6 +17,10 @@ const APP_VERSION = "1.0.0";
 // sandbox:true, which restricts preload capabilities either way. The mode is
 // recorded in every scan bundle. The UI scheme must be registered before ready.
 const OS_SANDBOX = !app.commandLine.hasSwitch("no-sandbox");
+
+// Present the stock Chromium user agent everywhere (pages, workers, service
+// workers): strip the app name/version and Electron tokens.
+app.userAgentFallback = String(app.userAgentFallback || "").replace(/\sElectron\/\S+/, "").replace(/\sreverse-scanner\/\S+/, "").replace(/\s{2,}/g, " ").trim();
 if (OS_SANDBOX) app.enableSandbox();
 security.registerAppScheme();
 
@@ -98,6 +102,7 @@ async function runSmokeTest() {
     let host = null; try { host = new URL(url).hostname; } catch (e) {}
     const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), {
       rootDir: STATE_DIR, appVersion: APP_VERSION, testMode: TEST_MODE, salt: ctx.salt.salt, saltStable: ctx.salt.stable, osSandbox: OS_SANDBOX,
+      caps: TEST_MODE && process.env.RS_CAPS_JSON ? JSON.parse(process.env.RS_CAPS_JSON) : undefined,
       session: rec ? { record: Object.assign({ storage: ctx.sessions.box.kind }, rec), exportState: ctx.sessions.loadExport(rec.id) } : null,
       authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
     });

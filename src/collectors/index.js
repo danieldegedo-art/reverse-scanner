@@ -5,6 +5,7 @@
 // The registry is a static list (no dynamic loading).
 
 const { createNetworkCollector } = require("./network");
+const extras = require("./extras");
 
 // Pass bookkeeping: capture-step coverage, session restore, denied popups and
 // the (redacted) DOM scan result.
@@ -21,7 +22,7 @@ function createPassCollector() {
         case "rs.pass.start": label = p.label; url = p.url; break;
         case "rs.step": steps[p.name] = Object.assign({ status: p.status }, p.detail || {}); break;
         case "rs.restore": restore = p.result; break;
-        case "rs.popup": popups.push({ url: p.url, disposition: p.disposition }); break;
+        case "rs.popup": popups.push({ url: p.url, disposition: p.disposition, adopted: !!p.adopted, reason: p.reason || null }); break;
         case "rs.permission": if (permissions.length < 200) permissions.push({ kind: p.kind, permission: p.permission, origin: p.origin }); break;
         case "rs.download": downloads.push({ url: p.url, mime: p.mime, filename: p.filename }); break;
         case "rs.dom": dom = p.result; break;
@@ -50,6 +51,12 @@ const COLLECTORS = [
   { name: "network", create: (o) => createNetworkCollector(o) },
   { name: "pass", create: () => createPassCollector() },
   { name: "secrets", create: () => createSecretsCollector() },
+  { name: "targets", create: () => extras.createTargetsCollector() },
+  { name: "page", create: () => extras.createPageCollector() },
+  { name: "diagnostics", create: () => extras.createDiagnosticsCollector() },
+  { name: "storage", create: () => extras.createStorageCollector() },
+  { name: "scripts", create: () => extras.createScriptsCollector() },
+  { name: "extras", create: () => extras.createExtrasCollector() },
 ];
 
 function createCollectors(opts) {

@@ -152,7 +152,7 @@ console.log("\n[report] full build with synthetic evidence");
 console.log("\n[domscan] source is syntactically valid");
 {
   let okSyntax = true;
-  try { new vm.Script("(" + "function(){ return " + DOMSCAN_SOURCE + "; }" + ")"); }
+  try { new vm.Script("(" + "function(){ return " + DOMSCAN_SOURCE + "\n; }" + ")"); }
   catch (e) { okSyntax = false; console.error("  syntax error: " + e.message); }
   ok("DOMSCAN_SOURCE parses as valid JS", okSyntax);
   ok("DOMSCAN_SOURCE is a self-invoking expression", /^\(\(\)\s*=>/.test(DOMSCAN_SOURCE.trim()));

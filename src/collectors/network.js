@@ -10,27 +10,33 @@
 const STREAMING_TYPES = /^(eventsource|websocket)$/;
 const FRAME_RESOURCE_TYPES = /^(document|script|stylesheet|image|font|media)$/;
 
-function createNetworkCollector(opts) {
-  const o = opts || {};
-  const valueAllow = o.headerValueAllowlist || new Set(["content-type", "sourcemap", "x-sourcemap"]);
+function lowerKeys(h) { const o = {}; for (const k of Object.keys(h || {})) o[k.toLowerCase()] = String(h[k]).slice(0, 2000); return o; }
+
+function createNetworkCollector() {
   const requests = new Map();
   const order = [];
   const redirectChain = [];
   const inflight = new Map(); // requestId -> { started, responded, lastData }
-  const extraInfo = new Map(); // requestId -> { statusCode, headers }
+  const extraInfo = new Map(); // key -> { statusCode, headers, blockedCookies }
+  const reqExtra = new Map();  // key -> { headers, cookies }
+  const sockets = new Map();   // key -> WebSocket / EventSource channel
   const st = { mainFrameId: null, sawMainDoc: false, mainStatus: null, mainStatusText: null, mainFinalUrl: null, loadEventAt: 0, lastActivity: 0 };
   const bodyStats = { captured: 0, failed: 0, truncated: 0, skippedCap: 0, skippedType: 0, skippedNoBody: 0, unfinished: 0, capturedLate: 0, statusFromExtraInfo: 0 };
 
-  const isMainDocument = (p) => p.type === "Document" && (st.mainFrameId ? p.frameId === st.mainFrameId : !st.sawMainDoc);
+  const isMainDocument = (p, sid) => !sid && p.type === "Document" && (st.mainFrameId ? p.frameId === st.mainFrameId : !st.sawMainDoc);
+  const channel = (k, url) => { if (!sockets.has(k)) sockets.set(k, { key: k, url: url || null, kind: "websocket", sent: 0, received: 0, errors: 0, closed: false, handshakeStatus: null, keys: new Set(), sentBytes: 0, receivedBytes: 0 }); return sockets.get(k); };
 
   function onEvent(ev) {
     const m = ev.m, p = ev.p || {}, t = ev.t || 0;
+    const sid = ev.sid || "";
+    const K = (id) => (sid ? sid + "|" + id : id);
     switch (m) {
       case "rs.frameTree": st.mainFrameId = p.mainFrameId || null; break;
       case "Network.requestWillBeSent": {
         const r = p.request || {};
         st.lastActivity = t;
-        const existing = requests.get(p.requestId);
+        const key = K(p.requestId);
+        const existing = requests.get(key);
         if (p.redirectResponse) {
           const hop = { url: p.redirectResponse.url, status: p.redirectResponse.status };
           if (existing) existing.redirects.push(hop);
@@ -38,11 +44,11 @@ function createNetworkCollector(opts) {
         }
         if (existing) { Object.assign(existing, { url: r.url, method: r.method || existing.method }); break; }
         const type = String(p.type || "Other").toLowerCase();
-        const isDoc = isMainDocument(p);
+        const isDoc = isMainDocument(p, sid);
         if (isDoc) st.sawMainDoc = true;
         const init = p.initiator;
         const rec = {
-          requestId: p.requestId,
+          requestId: key, cdpRequestId: p.requestId, sid,
           url: r.url,
           method: r.method || "GET",
           resourceType: type,
@@ -50,48 +56,83 @@ function createNetworkCollector(opts) {
           initiator: init ? { type: init.type, url: (init.stack && init.stack.callFrames && init.stack.callFrames[0] && init.stack.callFrames[0].url) || init.url || null } : null,
           reqHeaderNames: r.headers ? Object.keys(r.headers) : [],
           postKeys: r.postKeys || [], postBodyType: r.postBodyType || null,
-          postDataMissing: !!r.postDataMissing,
+          postDataMissing: !!r.postDataMissing, postDataLength: r.postDataLength != null ? r.postDataLength : null,
+          reqHeaders: lowerKeys(r.headers), cookiesSent: null, blockedCookies: [], security: null,
           status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [],
           bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: [], failed: null,
           fromCache: false, fromServiceWorker: false, finished: false,
           isDocument: isDoc, startedAt: t,
         };
-        requests.set(p.requestId, rec); order.push(p.requestId);
-        if (!STREAMING_TYPES.test(type)) inflight.set(p.requestId, { started: t, responded: false, lastData: 0 });
+        requests.set(key, rec); order.push(key);
+        if (!STREAMING_TYPES.test(type)) inflight.set(key, { started: t, responded: false, lastData: 0 });
         break;
       }
       case "Network.responseReceived": {
-        const rec = requests.get(p.requestId); if (!rec) break;
+        let rec = requests.get(K(p.requestId));
         const resp = p.response || {};
+        if (!rec) {
+          // A child session can report a response whose request was announced
+          // elsewhere (e.g. an OOPIF's own document): keep it, so its body can
+          // still be read through the session that holds it.
+          const key = K(p.requestId);
+          rec = { requestId: key, cdpRequestId: p.requestId, sid, url: resp.url, method: "GET", resourceType: String(p.type || "Other").toLowerCase(), frameId: p.frameId || null,
+            initiator: null, reqHeaderNames: [], postKeys: [], postBodyType: null, postDataMissing: false, postDataLength: null, reqHeaders: {}, cookiesSent: null, blockedCookies: [], security: null,
+            status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [], bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: [], failed: null,
+            fromCache: false, fromServiceWorker: false, finished: false, isDocument: false, startedAt: t, source: "responseReceived" };
+          requests.set(key, rec); order.push(key);
+        }
         rec.status = resp.status; rec.statusText = resp.statusText; rec.mimeType = resp.mimeType;
         rec.respHeaderNames = resp.headers ? Object.keys(resp.headers) : [];
-        for (const k of rec.respHeaderNames) if (valueAllow.has(k.toLowerCase())) rec.respHeaders[k.toLowerCase()] = String(resp.headers[k]).slice(0, 500);
+        Object.assign(rec.respHeaders, lowerKeys(resp.headers));
         rec.fromCache = !!(resp.fromDiskCache || resp.fromPrefetchCache);
         rec.fromServiceWorker = !!resp.fromServiceWorker;
         if (resp.protocol) rec.protocol = resp.protocol;
         if (resp.remoteIPAddress) rec.remoteIPAddress = resp.remoteIPAddress;
+        if (resp.securityState) rec.securityState = resp.securityState;
+        if (resp.securityDetails) rec.security = resp.securityDetails;
         if (rec.isDocument) { st.mainStatus = resp.status; st.mainStatusText = resp.statusText; st.mainFinalUrl = resp.url; }
-        const inf = inflight.get(p.requestId); if (inf) { inf.responded = true; inf.lastData = t; }
+        const inf = inflight.get(K(p.requestId)); if (inf) { inf.responded = true; inf.lastData = t; }
         st.lastActivity = t;
         break;
       }
       case "Network.responseReceivedExtraInfo":
-        extraInfo.set(p.requestId, { statusCode: p.statusCode, headers: p.headers || {} });
+        extraInfo.set(K(p.requestId), { statusCode: p.statusCode, headers: p.headers || {}, blockedCookies: p.blockedCookies || [], cookiePartitionKey: p.cookiePartitionKey || null });
         break;
-      case "Page.loadEventFired": st.loadEventAt = t; break;
+      case "Network.requestWillBeSentExtraInfo":
+        reqExtra.set(K(p.requestId), { headers: p.headers || {}, cookies: p.associatedCookies || [] });
+        break;
+      case "Page.loadEventFired": if (!sid) st.loadEventAt = t; break;
       case "Network.dataReceived": {
-        const inf = inflight.get(p.requestId); if (inf) { inf.lastData = t; st.lastActivity = t; }
+        const inf = inflight.get(K(p.requestId)); if (inf) { inf.lastData = t; st.lastActivity = t; }
         break;
       }
       case "Network.loadingFinished": {
-        const rec = requests.get(p.requestId);
+        const rec = requests.get(K(p.requestId));
         if (rec) { rec.sizeBytes = p.encodedDataLength; rec.finished = true; }
-        inflight.delete(p.requestId); st.lastActivity = t;
+        inflight.delete(K(p.requestId)); st.lastActivity = t;
+        break;
+      }
+      case "Network.webSocketCreated": { const c = channel(K(p.requestId), p.url); c.url = p.url; break; }
+      case "Network.webSocketHandshakeResponseReceived": { const c = channel(K(p.requestId)); c.handshakeStatus = p.response && p.response.status; c.respHeaders = lowerKeys(p.response && p.response.headers); break; }
+      case "Network.webSocketFrameSent": { const c = channel(K(p.requestId)); c.sent++; c.sentBytes += (p.response && p.response.payloadLength) || 0; break; }
+      case "Network.webSocketFrameReceived": { const c = channel(K(p.requestId)); c.received++; c.receivedBytes += (p.response && p.response.payloadLength) || 0; break; }
+      case "Network.webSocketFrameError": { const c = channel(K(p.requestId)); c.errors++; break; }
+      case "Network.webSocketClosed": { const c = channel(K(p.requestId)); c.closed = true; break; }
+      case "Network.eventSourceMessageReceived": {
+        const rec = requests.get(K(p.requestId));
+        const c = channel(K(p.requestId), rec && rec.url); c.kind = "eventsource"; c.received++; c.receivedBytes += p.dataLength || 0;
+        break;
+      }
+      case "rs.wsKeys": { const c = sockets.get(p.requestId); if (c) for (const k of p.keys || []) if (c.keys.size < 40) c.keys.add(k); break; }
+      case "rs.postData": {
+        const rec = requests.get(p.requestId); if (!rec) break;
+        if (p.ok) { rec.postKeys = p.keys || []; rec.postBodyType = p.bodyType; rec.postDataLength = p.length; rec.postDataMissing = false; rec.postDataVia = "Network.getRequestPostData"; }
+        else rec.postDataError = p.error;
         break;
       }
       case "Network.loadingFailed": {
-        inflight.delete(p.requestId); st.lastActivity = t;
-        const rec = requests.get(p.requestId);
+        inflight.delete(K(p.requestId)); st.lastActivity = t;
+        const rec = requests.get(K(p.requestId));
         if (rec) rec.failed = { errorText: p.errorText || null, canceled: !!p.canceled, blockedReason: p.blockedReason || null, corsError: (p.corsErrorStatus && p.corsErrorStatus.corsError) || null };
         break;
       }
@@ -112,6 +153,23 @@ function createNetworkCollector(opts) {
         else if (p.outcome === "skippedNoBody") bodyStats.skippedNoBody++;
         break;
       }
+      case "rs.backstop": {
+        for (const h of p.methodHints || []) {
+          for (const rec of requests.values()) if (rec.source === "responseReceived" && rec.url === h.url && !rec.methodFromBackstop) { rec.method = h.method; rec.methodFromBackstop = true; if (h.resourceType && rec.resourceType === "other") rec.resourceType = String(h.resourceType).toLowerCase(); }
+        }
+        let n = 0;
+        for (const m of p.missingRequests || []) {
+          const key = "wr:" + (++n);
+          requests.set(key, { requestId: key, sid: "", url: m.url, method: m.method || "GET", resourceType: String(m.resourceType || "other").toLowerCase(), frameId: null, initiator: null,
+            reqHeaderNames: [], postKeys: [], postBodyType: null, postDataMissing: false, postDataLength: null, reqHeaders: {}, cookiesSent: null, blockedCookies: [], security: null,
+            status: m.status || null, statusText: null, mimeType: (m.respHeaders && m.respHeaders["content-type"] ? String(m.respHeaders["content-type"]).split(";")[0].trim() : null),
+            respHeaderNames: Object.keys(m.respHeaders || {}), respHeaders: m.respHeaders || {}, respSampleKeys: [], bodyCaptured: false,
+            bodyStatus: "not available (seen only by the network-layer backstop)", sizeBytes: null, redirects: [], failed: m.error ? { errorText: m.error } : null,
+            fromCache: !!m.fromCache, fromServiceWorker: false, finished: true, isDocument: false, source: "webRequest-backstop", remoteIPAddress: m.remoteIPAddress || null });
+          order.push(key);
+        }
+        break;
+      }
       case "rs.sweep":
         bodyStats.unfinished = p.unfinished || 0;
         break;
@@ -124,15 +182,29 @@ function createNetworkCollector(opts) {
   function mergeExtraInfo() {
     let merged = 0;
     for (const rec of requests.values()) {
+      const rx = reqExtra.get(rec.requestId);
+      if (rx && !rec.cookiesSent) {
+        rec.reqHeaders = Object.assign({}, rec.reqHeaders, lowerKeys(rx.headers));
+        rec.reqHeaderNames = Array.from(new Set(rec.reqHeaderNames.concat(Object.keys(rx.headers))));
+        rec.cookiesSent = rx.cookies.filter((c) => !(c.blockedReasons || []).length).map((c) => c.cookie && c.cookie.name).filter(Boolean).slice(0, 60);
+        const blockedSend = rx.cookies.filter((c) => (c.blockedReasons || []).length).map((c) => ({ name: c.cookie && c.cookie.name, reasons: c.blockedReasons, dir: "send" }));
+        rec.blockedCookies = rec.blockedCookies.concat(blockedSend).slice(0, 40);
+      }
       const ex = extraInfo.get(rec.requestId);
       if (!ex) continue;
+      if (!rec._exMerged) {
+        rec._exMerged = true;
+        Object.assign(rec.respHeaders, lowerKeys(ex.headers));
+        const blockedSet = (ex.blockedCookies || []).map((b) => ({ name: (b.cookie && b.cookie.name) || String(b.cookieLine || "").split("=")[0], reasons: b.blockedReasons, dir: "set", line: b.cookieLine || null }));
+        rec.blockedCookies = rec.blockedCookies.concat(blockedSet).slice(0, 40);
+        if (ex.cookiePartitionKey) rec.cookiePartitionKey = typeof ex.cookiePartitionKey === "string" ? ex.cookiePartitionKey : JSON.stringify(ex.cookiePartitionKey);
+      }
       if (rec.status == null && ex.statusCode) {
         rec.status = ex.statusCode; rec.statusSource = "responseReceivedExtraInfo"; merged++;
         rec.respHeaderNames = Object.keys(ex.headers);
         const ctKey = Object.keys(ex.headers).find((k) => k.toLowerCase() === "content-type");
         rec.mimeType = ctKey ? String(ex.headers[ctKey]).split(";")[0].trim() : null;
       }
-      for (const k of Object.keys(ex.headers)) if (valueAllow.has(k.toLowerCase()) && rec.respHeaders[k.toLowerCase()] == null) rec.respHeaders[k.toLowerCase()] = String(ex.headers[k]).slice(0, 500);
     }
     bodyStats.statusFromExtraInfo += merged; // idempotent: a second call merges 0
     return merged;
@@ -154,17 +226,18 @@ function createNetworkCollector(opts) {
   function finalize() {
     mergeExtraInfo();
     const stats = Object.assign({}, bodyStats);
-    const reqs = order.map((id) => requests.get(id)).filter(Boolean).map((r) => { const c = Object.assign({}, r); delete c.startedAt; return c; });
+    const reqs = order.map((id) => requests.get(id)).filter(Boolean).map((r) => { const c = Object.assign({}, r); delete c.startedAt; delete c._exMerged; return c; });
+    const channels = Array.from(sockets.values()).map((c) => Object.assign({}, c, { keys: Array.from(c.keys) }));
     return {
       status: "ok",
       data: {
         requests: reqs, redirectChain: redirectChain.slice(), mainStatus: st.mainStatus, mainStatusText: st.mainStatusText,
-        mainFinalUrl: st.mainFinalUrl, mainFrameId: st.mainFrameId, loadEventSeen: !!st.loadEventAt, bodyStats: stats,
+        mainFinalUrl: st.mainFinalUrl, mainFrameId: st.mainFrameId, loadEventSeen: !!st.loadEventAt, bodyStats: stats, channels,
       },
     };
   }
 
-  return { name: "network", version: 2, onEvent, finalize, mergeExtraInfo, activity, requests, state: st };
+  return { name: "network", version: 3, onEvent, finalize, mergeExtraInfo, activity, requests, state: st };
 }
 
 module.exports = { createNetworkCollector };

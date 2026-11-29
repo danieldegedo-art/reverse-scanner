@@ -159,8 +159,18 @@ function buildReportModel(data) {
     push("    settle max " + caps.settleMaxMs / 1000 + "s (idle " + caps.settleIdleMs / 1000 + "s, min dwell " + caps.minDwellMs / 1000 + "s, long-lived after " + caps.longLivedMs / 1000 + "s);");
     push("    navigation " + caps.navTimeoutMs / 1000 + "s; source maps " + caps.maxSourceMaps + " x " + (caps.maxSourceMapBytes / 1048576) + " MB.");
   }
-  push("  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside");
-  push("  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.");
+  for (const pe of [auth].concat(guest && guest.attempted && guest.requests ? [guest] : [])) {
+    const tbt = pe.targetsByType || {};
+    const tk = Object.keys(tbt);
+    if (tk.length) push("  Targets captured (" + (pe.label || "?") + "): page + " + tk.map((k) => tbt[k] + " " + k).join(", ") + (pe.targets && pe.targets.some((t) => t.ready === false || t.domainsOk === false) ? " (some child domains partial)" : ""));
+    const bk = pe.backstop;
+    if (bk && bk.ok) push("  Request coverage (" + (pe.label || "?") + "): CDP saw " + bk.seenByBoth + " of " + bk.webRequestTotal + " requests the network stack completed" + (bk.missingFromCdp ? " - " + bk.missingFromCdp + " seen only by the network-layer backstop (" + Object.entries(bk.missingByType || {}).map(([k, v]) => k + "=" + v).join(", ") + ")" : "") + ".");
+    else if (bk) push("  Request coverage (" + (pe.label || "?") + "): webRequest backstop unavailable (" + (bk.error || "?") + ").");
+    const nl = pe.netlog;
+    if (nl && nl.ok) push("  Chromium net log (" + (pe.label || "?") + "): " + nl.requests + " URL request(s), " + nl.hostCount + " host(s), " + nl.http2Sessions + " HTTP/2 and " + nl.quicSessions + " QUIC session(s)" + (nl.truncated ? " (log truncated)" : "") + "; raw log deleted after summarizing.");
+  }
+  push("  Not captured: response bodies of never-ending streams (SSE/long-poll) until they");
+  push("  complete, WebTransport payloads, anything that would require interacting with the page.");
 
   // -------------------------------------------- 3. Architecture & structure
   section("3. WEBSITE ARCHITECTURE & PAGE STRUCTURE");
@@ -196,6 +206,15 @@ function buildReportModel(data) {
     push("  Elements: images=" + (dom.imagesCount || 0) + "  iframes=" + ((dom.iframes || []).length) +
       "  forms=" + ((dom.forms || []).length) + "  stylesheets=" + ((dom.stylesheets || []).length));
     if (dom.iframes && dom.iframes.length) { push("  iframes:"); dom.iframes.forEach((f) => push("    * " + (f.src ? ru(f.src) : "(inline)") + (f.title ? "  [" + f.title + "]" : ""))); }
+    const fds = auth.frameDoms || [];
+    if (fds.length) {
+      push("  Sub-frames scanned (isolated world): " + fds.length + " (" + fds.filter((f) => f.crossProcess).length + " cross-site / out-of-process)");
+      fds.slice(0, 12).forEach((f) => {
+        const fdm = f.dom || {}; const fpw = fdm.paywall || {};
+        push("    * " + ru(f.url) + (f.crossProcess ? "  [OOPIF]" : "") + "  forms=" + ((fdm.forms || []).length) + "  scripts=" + ((fdm.scripts && fdm.scripts.total) || 0) + "  paywall-indicators=" + (fpw.totalIndicators || 0));
+        (fdm.forms || []).slice(0, 3).forEach((fm) => push("        form " + fm.method + " " + (fm.action ? ru(fm.action) : "(self)") + " fields=[" + (fm.inputs || []).map((i) => i.name + ":" + i.type + (i.autocomplete ? "/" + i.autocomplete : "")).join(", ") + "]"));
+      });
+    }
     if (dom.forms && dom.forms.length) {
       push("  Forms:");
       dom.forms.forEach((f) => push("    * " + f.method + " " + (f.action ? ru(f.action) : "(self)") + "  fields=[" + f.inputs.map((i) => i.name + ":" + i.type).join(", ") + "]"));
@@ -305,7 +324,15 @@ function buildReportModel(data) {
   const dls = auth.downloadsCancelled || [];
   if (dls.length) { push("  Downloads started by the page (cancelled, nothing saved): " + dls.length); dls.slice(0, 8).forEach((d) => push("    * " + ru(d.url) + "  (" + (d.mime || "?") + ")")); }
   const popups = auth.popupsBlocked || [];
-  if (popups.length) { push("  Popup windows requested by the page (denied, not opened): " + popups.length); popups.slice(0, 10).forEach((p) => push("    * " + ru(p.url) + "  (" + p.disposition + ")")); }
+  const adopted = popups.filter((p) => p.adopted), denied = popups.filter((p) => !p.adopted);
+  if (adopted.length) { push("  Popup windows opened by the page (adopted hidden into the same partition and captured): " + adopted.length); adopted.slice(0, 10).forEach((p) => push("    * " + ru(p.url) + "  (" + p.disposition + ")")); }
+  if (denied.length) { push("  Popup windows requested by the page (denied, not opened): " + denied.length); denied.slice(0, 10).forEach((p) => push("    * " + ru(p.url) + "  (" + p.disposition + (p.reason ? ", " + p.reason : "") + ")")); }
+  const spaNav = auth.spaNavigations || [];
+  if (spaNav.length) { push("  In-page (SPA) navigations, e.g. history.pushState: " + spaNav.length); spaNav.slice(0, 10).forEach((n) => push("    * " + ru(n.url) + (n.t != null ? "  (+" + n.t + " ms)" : ""))); }
+  const dlg = auth.dialogs || [];
+  if (dlg.length) push("  JavaScript dialogs opened by the page (dismissed, never accepted): " + dlg.length + " (" + Array.from(new Set(dlg.map((x) => x.type))).join(", ") + ")");
+  const lc = auth.lifecycle || [];
+  if (lc.length) push("  Page lifecycle (ms after pass start): " + lc.filter((x, i, a) => a.findIndex((y) => y.name === x.name) === i).map((x) => x.name + "=" + x.t).join("  "));
 
   // ---------------------------- 7. Endpoint & API map
   section("7. ENDPOINT & API MAP (observed requests only)");
@@ -329,7 +356,7 @@ function buildReportModel(data) {
     .sort((a, b) => b.count - a.count);
   push("  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): " + apiEndpoints.length);
   apiEndpoints.slice(0, 60).forEach((e) => {
-    push("    " + (e.firstParty ? "[1P]" : "[3P]") + " " + pad(e.method, 5) + " " + e.hp);
+    push("    " + (e.firstParty ? "[1P]" : "[3P]") + " " + pad(e.method, 5) + " " + e.hp + (e.backstopOnly ? "   (seen only by the network-layer backstop: no headers/body from CDP)" : ""));
     const parts = [];
     if (e.statuses.size) parts.push("status=" + Array.from(e.statuses).join("/"));
     if (e.types.size) parts.push("type=" + Array.from(e.types).slice(0, 2).join("/"));
@@ -338,6 +365,11 @@ function buildReportModel(data) {
     if (parts.length) push("          " + parts.join("  "));
   });
   if (apiEndpoints.length > 60) push("    ... and " + (apiEndpoints.length - 60) + " more (full list truncated).");
+  const chans = auth.channels || [];
+  if (chans.length) {
+    push("  Real-time channels (WebSocket / EventSource; payloads reduced to sizes and JSON key names):");
+    chans.slice(0, 15).forEach((c) => push("    * [" + c.kind + "] " + (c.url ? ru(c.url) : "?") + "  sent=" + c.sent + " received=" + c.received + (c.handshakeStatus ? " handshake=" + c.handshakeStatus : "") + (c.closed ? " closed" : "") + (c.keys && c.keys.length ? "  keys=[" + c.keys.slice(0, 12).join(",") + "]" : "")));
+  }
   const failedReqs = net.filter((r) => r.failed && !r.failed.canceled);
   if (failedReqs.length) {
     push("  Failed requests (" + failedReqs.length + "):");
@@ -439,6 +471,14 @@ function buildReportModel(data) {
   else {
     if (dom.frameworks && dom.frameworks.length) push("  Detected frameworks/libraries (runtime globals): " + dom.frameworks.join(", "));
     else push("  No common framework globals detected.");
+    const inv = (auth.scripts && auth.scripts.counts) || null;
+    if (inv && inv.total) {
+      push("  Script inventory (every script the JS engine parsed, all targets): total=" + inv.total + "  with URL=" + inv.withUrl + "  without URL (eval/inline/new Function)=" + inv.noUrl +
+        "  modules=" + inv.modules + "  with sourceMappingURL=" + inv.withSourceMap + "  in workers/frames=" + inv.fromWorkers + (inv.failedToParse ? "  failed to parse=" + inv.failedToParse : "") + (inv.wasm ? "  wasm=" + inv.wasm : ""));
+    }
+    const ssc = auth.scripts && auth.scripts.stylesheetCounts;
+    if (ssc && ssc.total) push("  Stylesheets: total=" + ssc.total + "  inline=" + ssc.inline + "  constructed=" + ssc.constructed);
+    if (dom.pageGlobals && dom.pageGlobals.hydration && dom.pageGlobals.hydration.length) push("  Hydration/state globals present (page-reported): " + dom.pageGlobals.hydration.join(", "));
     const sc = dom.scripts || {};
     push("  Scripts: total=" + (sc.total || 0) + "  external=" + (sc.externalCount || 0) + "  inline=" + (sc.inlineCount || 0));
     if (sc.external && sc.external.length) {
@@ -472,6 +512,17 @@ function buildReportModel(data) {
   const byType = {};
   net.forEach((r) => { const t = r.resourceType || "other"; byType[t] = (byType[t] || 0) + 1; });
   push("  Requests by resource type: " + (Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([t, c]) => t + "=" + c).join("  ") || "(none)"));
+  const protos = {};
+  net.forEach((r) => { if (r.protocol) protos[r.protocol] = (protos[r.protocol] || 0) + 1; });
+  if (Object.keys(protos).length) push("  Protocols: " + Object.entries(protos).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + "=" + v).join("  "));
+  const tls = new Map();
+  net.forEach((r) => { if (r.security) { const h = (parseUrl(r.url) || {}).host; if (h && !tls.has(h)) tls.set(h, r.security); } });
+  if (tls.size) {
+    push("  TLS (first response per host):");
+    Array.from(tls.entries()).slice(0, 20).forEach(([h, sd]) => push("    * " + pad(h, 36) + " " + (sd.protocol || "?") + " " + (sd.cipher || "") + "  issuer=" + (sd.issuer || "?") + (sd.validTo ? "  valid to " + new Date(sd.validTo * 1000).toISOString().slice(0, 10) : "") + (sd.certificateTransparencyCompliance ? "  CT=" + sd.certificateTransparencyCompliance : "")));
+  }
+  const reps = (auth.diagnostics && auth.diagnostics.reports) || [];
+  if (reps.length) push("  Reporting API reports queued by the page/browser: " + reps.length + " (" + Array.from(new Set(reps.map((x) => x && x.type))).join(", ") + ")");
   const cached = net.filter((r) => r.fromCache).length, swServed = net.filter((r) => r.fromServiceWorker).length;
   if (cached || swServed) push("  Served from cache: " + cached + "   served by a service worker: " + swServed);
   const thirdParties = {};
@@ -506,6 +557,22 @@ function buildReportModel(data) {
     push("  localStorage keys: " + ((st.localStorageKeys || []).map((k) => withShape("localStorage", k)).join(", ") || "(none)"));
     push("  sessionStorage keys: " + ((st.sessionStorageKeys || []).map((k) => withShape("sessionStorage", k)).join(", ") || "(none)"));
   }
+  const stor = auth.storage || {};
+  if (stor.cookies && stor.cookies.length) {
+    push("  Cookie jar at end of pass (" + stor.cookies.length + ", via " + stor.cookiesVia + "; names and attributes only):");
+    push("    " + pad("name", 28) + pad("domain", 26) + "Secure HttpOnly SameSite    scope   expiry");
+    stor.cookies.slice(0, 40).forEach((c) => push("    " + pad(String(c.name).slice(0, 27), 28) + pad(String(c.domain || "").slice(0, 25), 26) + pad(c.secure ? "yes" : "no", 7) + pad(c.httpOnly ? "yes" : "no", 9) + pad(c.sameSite || "-", 12) + pad(c.hostOnly ? "host" : "domain", 8) + (c.session ? "session" : c.expires ? new Date(c.expires * 1000).toISOString().slice(0, 10) : "?")));
+    if (stor.cookies.length > 40) push("    ... and " + (stor.cookies.length - 40) + " more (bundle.json has all).");
+  }
+  const blocked = net.filter((r) => r.blockedCookies && r.blockedCookies.length);
+  if (blocked.length) { push("  Cookies blocked by the browser (name: reasons):"); const seenB = new Set(); blocked.forEach((r) => r.blockedCookies.forEach((b) => { const k = b.dir + b.name + (b.reasons || []).join(); if (seenB.has(k) || seenB.size >= 15) return; seenB.add(k); push("    * [" + b.dir + "] " + b.name + ": " + (b.reasons || []).join(", ")); })); }
+  const cc = stor.cookieChangeCounts;
+  if (cc && (cc.set || cc.removed)) push("  Cookie changes during the pass: " + cc.set + " set, " + cc.removed + " removed (names: " + Array.from(new Set((stor.cookieChanges || []).map((c) => c.name))).slice(0, 15).join(", ") + ")");
+  if (stor.keysWritten && stor.keysWritten.length) push("  Storage writes during the pass: " + (stor.writes || []).length + " (keys: " + stor.keysWritten.slice(0, 15).map((k) => k.area.replace("Storage", "") + ":" + k.key + "x" + k.ops + (k.lastShape ? "/" + k.lastShape : "")).join(", ") + ")");
+  const sinv = stor.inventory;
+  if (sinv) push("  IndexedDB databases: " + ((sinv.indexedDB || []).join(", ") || "(none)") + "   Cache Storage: " + ((sinv.cacheStorage || []).join(", ") || "(none)") + (sinv.errors && sinv.errors.length ? "   (partial: " + sinv.errors.join("; ") + ")" : ""));
+  const sws = stor.serviceWorkers || {};
+  if (sws.registrations && sws.registrations.length) push("  Service workers: " + sws.registrations.filter((r) => !r.isDeleted).map((r) => "scope " + ru(r.scopeURL)).join(", ") + (sws.versions && sws.versions.length ? "  scripts: " + Array.from(new Set(sws.versions.map((v) => ru(v.scriptURL)))).slice(0, 5).join(", ") : ""));
   const ac2 = scan.authContext || {};
   if ((ac2.observed && ac2.observed.length) || (ac2.inferred && ac2.inferred.length)) {
     push("  Authentication evidence:");
@@ -557,6 +624,27 @@ function buildReportModel(data) {
 
   // ---------------------------- 18. Additional discoveries + errors
   section("18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS");
+  const dg = auth.diagnostics || {};
+  if (dg.issues && dg.issues.length) { push("  Browser-reported issues (Audits):"); dg.issues.slice(0, 15).forEach((i) => push("    * " + pad(i.code, 34) + " x" + i.count)); }
+  const cons = dg.console || {};
+  if (cons.total) push("  Console messages: " + cons.total + " (" + Object.entries(cons.counts || {}).map(([k, v]) => k + "=" + v).join(", ") + "); texts are secret-scanned, stored truncated.");
+  const lg = dg.logs || {};
+  if (lg.counts && Object.keys(lg.counts).length) push("  Browser log entries: " + Object.entries(lg.counts).map(([k, v]) => k + "=" + v).join(", "));
+  const mu = auth.mutations;
+  if (mu && mu.ok) {
+    const evs = mu.events || [];
+    const first = (k) => evs.find((e) => e.kind === k);
+    const fa = evs.find((e) => e.kind === "add" && (e.match || e.cover));
+    push("  DOM mutation timeline (isolated-world observer, ms after navigation start): " + evs.length + " event(s)" + (mu.dropped ? " (+" + mu.dropped + " dropped)" : ""));
+    if (fa) push("    first wall/overlay insertion at +" + fa.t + " ms: <" + fa.tag + ">" + (fa.match ? " token '" + fa.match + "'" : "") + (fa.cover ? " covers " + fa.cover + "% (z=" + fa.z + ")" : ""));
+    if (first("lock")) push("    scroll lock (overflow:hidden on " + first("lock").tag + ") at +" + first("lock").t + " ms");
+    if (first("dialog")) push("    modal dialog opened at +" + first("dialog").t + " ms");
+    const rm = evs.filter((e) => e.kind === "remove");
+    if (rm.length) push("    " + rm.length + " removal(s) of text-bearing subtrees (" + rm.reduce((a, e) => a + (e.chars || 0), 0) + " chars total), first at +" + rm[0].t + " ms");
+  } else if (mu) push("  DOM mutation timeline: NOT CAPTURED (observer not readable).");
+  const shots = (auth.screenshots || []).filter((x) => x.ok);
+  if (shots.length) push("  Screenshots (320x225 JPEG, text not legible by design): " + shots.map((x) => x.when + "=" + x.sha256.slice(0, 12)).join(", ") + " (store/shots/)");
+  if (auth.env && auth.env.userAgent) push("  User agent presented: " + auth.env.userAgent);
   if (dom.inlineSourceMaps && dom.inlineSourceMaps.length) push("  Inline sourceMappingURL references: " + dom.inlineSourceMaps.map((m) => (m.startsWith("data:") ? "(inline data: URI)" : ru(m))).join(", "));
   if (dom.errors && dom.errors.length) push("  In-page analyzer non-fatal errors: " + dom.errors.slice(0, 8).join(" | "));
   if (data.diagnostics && data.diagnostics.length) data.diagnostics.forEach((d) => push("  * " + d));

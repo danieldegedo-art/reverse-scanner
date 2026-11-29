@@ -16,6 +16,11 @@ function normalizeReport(text) {
     .replace(/127\.0\.0\.1:\d{2,5}\b/g, "127.0.0.1:<PORT>")
     .replace(/(Duration:\s+)\d+(?:\.\d+)?s/g, "$1<DUR>")
     .replace(/waitedMs=\d+/g, "waitedMs=<MS>")
+    .replace(/((?:DOMContentLoaded|load|networkAlmostIdle|networkIdle|firstContentfulPaint|firstMeaningfulPaint)=)\d+/g, "$1<MS>")
+    .replace(/(Screenshots \(320x225 JPEG[^:]*: ).*/g, "$1<SHOTS>")
+    .replace(/netLog:(\s+)ok \(requests=\d+, hosts=\d+\)/g, "netLog:$1ok (requests=<N>, hosts=<N>)")
+    .replace(/(Chromium net log \([^)]*\): )\d+ URL request\(s\), \d+ host\(s\), \d+ HTTP\/2 and \d+ QUIC/g, "$1<N> URL request(s), <N> host(s), <N> HTTP/2 and <N> QUIC")
+    .replace(/\(\+\d+ ms\)/g, "(+<MS> ms)")
     .replace(/\/tmp\/[A-Za-z0-9._\/-]+/g, "<TMP>");
 }
 

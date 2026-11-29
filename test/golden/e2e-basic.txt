@@ -40,18 +40,28 @@ Verify every finding before acting on it.
     debugger:       ok
     network:        ok
     page:           ok
+    domains:        ok (Network.enable=ok, Page.enable=ok, Page.setLifecycleEventsEnabled=ok, DOMStorage.enable=ok, Audits.enable=ok, Log.enable=ok, Debugger.enable=ok, Debugger.setSkipAllPauses=ok)
     navigation:     ok
     settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
     globalsProbe:   ok
     domscan:        ok
+    frameScans:     ok (frames=0, scanned=0, failed=0, cap=12)
+    mutationTimeline:ok
+    storageInventory:ok (errors=0)
+    cookieDump:     ok (via=session.cookies, count=0)
+    unloadHop:      ok
     bodies:         ok (captured=3, failed=0, truncated=0, skippedCap=0, skippedType=0, skippedNoBody=0, unfinished=0, capturedLate=0, statusFromExtraInfo=0)
+    backstop:       ok (cdp=3, webRequest=3, missingFromCdp=0)
+    netLog:         ok (requests=<N>, hosts=<N>)
   DOM paywall scan: 0 of 0 candidate elements
   Inline scripts captured for secret scan: 1 of 1
   Limits in effect: body 3 MB each, 40 MB / 400 bodies per pass;
     settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
     navigation 30s; source maps 5 x 15 MB.
-  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside
-  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.
+  Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
+  Chromium net log (guest-primary): <N> URL request(s), <N> host(s), <N> HTTP/2 and <N> QUIC session(s); raw log deleted after summarizing.
+  Not captured: response bodies of never-ending streams (SSE/long-poll) until they
+  complete, WebTransport payloads, anything that would require interacting with the page.
 
 3. WEBSITE ARCHITECTURE & PAGE STRUCTURE
 ------------------------------------------------------------------------------
@@ -91,6 +101,7 @@ Verify every finding before acting on it.
   No main-frame redirects observed (guest-primary pass).
   Browser permissions requested by the page (all denied): 1
     * background-sync (check)
+  Page lifecycle (ms after pass start): DOMContentLoaded=<MS>  load=<MS>  networkAlmostIdle=<MS>  networkIdle=<MS>  firstContentfulPaint=<MS>  firstMeaningfulPaint=<MS>
 
 7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------
@@ -119,6 +130,7 @@ Verify every finding before acting on it.
 11. SCRIPTS, MODULES & DEPENDENCIES
 ------------------------------------------------------------------------------
   No common framework globals detected.
+  Script inventory (every script the JS engine parsed, all targets): total=2  with URL=2  without URL (eval/inline/new Function)=0  modules=0  with sourceMappingURL=0  in workers/frames=0
   Scripts: total=2  external=1  inline=1
   External scripts (host-grouped):
     [1P] news.rsfix.test:<PORT>  (1)
@@ -131,6 +143,7 @@ Verify every finding before acting on it.
 13. NETWORK ACTIVITY & DATA FLOWS
 ------------------------------------------------------------------------------
   Requests by resource type: document=1  script=1  fetch=1
+  Protocols: http/1.1=3
   No third-party hosts observed.
 
 14. COMPONENT / PAGE / ENDPOINT / DEPENDENCY RELATIONSHIPS
@@ -145,6 +158,7 @@ Verify every finding before acting on it.
   document.cookie names (page-visible): (none)
   localStorage keys: (none)
   sessionStorage keys: (none)
+  IndexedDB databases: (none)   Cache Storage: (none)
 
 16. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS
 ------------------------------------------------------------------------------
@@ -173,6 +187,9 @@ Verify every finding before acting on it.
 
 18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
 ------------------------------------------------------------------------------
+  DOM mutation timeline (isolated-world observer, ms after navigation start): 0 event(s)
+  Screenshots (320x225 JPEG, text not legible by design): <SHOTS>
+  User agent presented: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.291 Safari/537.36
 
 ==============================================================================
 END OF REPORT - 3 requests | 1 hosts | 1 API endpoints | 0 confirmed + 0 suspected secret findings

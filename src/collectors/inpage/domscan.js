@@ -92,7 +92,7 @@ const DOMSCAN_SOURCE = `(() => {
   out.iframes = safe(() => cap(Array.from(document.getElementsByTagName("iframe")).map((f) => ({ src: (f.src || "").slice(0, 300), title: f.getAttribute("title") || null })), 25), []);
   out.forms = safe(() => cap(Array.from(document.forms).map((f) => ({
     action: (f.action || "").slice(0, 300), method: (f.method || "get").toUpperCase(),
-    inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase() })).filter((e) => e.name), 30)
+    inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase(), autocomplete: (e.getAttribute && e.getAttribute("autocomplete")) || null })).filter((e) => e.name), 30)
   })), 20), []);
 
   // --- Framework fingerprints visible in the DOM. (Page JS globals are not
@@ -269,6 +269,7 @@ const DOMSCAN_SOURCE = `(() => {
 
   out.ok = !!(out.location && out.location.href);
   return out;
-})()`;
+})()
+//# sourceURL=__rs_scanner__/domscan.js`;
 
 module.exports = { DOMSCAN_SOURCE };

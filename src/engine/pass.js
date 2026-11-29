@@ -1,38 +1,60 @@
 "use strict";
 
-// One capture pass = one fresh partition, one hidden window, one auth state,
-// one navigation + settle.
+// One capture pass = one partition, one hidden window, one auth state, one
+// navigation + settle - captured across EVERY target the page creates:
+// the page itself, cross-site (out-of-process) iframes, dedicated / shared /
+// service workers (flattened CDP child sessions, auto-attached recursively)
+// and popups (adopted into the same partition, with their own children).
 //
 // Pipeline for every raw CDP event:
-//   raw  -> ingest work that needs raw values (URL/post-body secret scan)
+//   raw  -> ingest work that needs raw values (secret scans of URLs, post
+//           bodies, WebSocket/EventSource payloads, console text, storage)
 //        -> redactCdpEvent()            (src/redact/ingest.js)
 //        -> journal.append()            (guarded NDJSON on disk)
 //        -> collectors.onEvent()        (pure reducers -> evidence)
-//        -> pass hooks (body capture decisions)
-// Raw bodies go straight to the worker pool (hash, secret scan, scrub, store
-// code) and only masked results come back as rs.body / rs.secrets events.
+//        -> pass hooks (body capture, dialog dismissal, child setup)
+// Events carry `sid`: "" for the page, the CDP sessionId for children,
+// "popupN" / "popupN/<sessionId>" for popups. Requests are keyed
+// "<sid>|<requestId>" (bare requestId for the page).
+//
+// Never: input events, request interception or modification, page JS
+// monkey-patching. Paused children are ALWAYS resumed (finally + timeout).
 
+const fs = require("fs");
 const path = require("path");
-const { BrowserWindow, session } = require("electron");
+const crypto = require("crypto");
+const { app, BrowserWindow, session } = require("electron");
 const { CdpMux, withTimeout, cdpStatus } = require("./cdp");
 const { settle } = require("./settle");
+const backstop = require("./backstop");
 const { Journal } = require("../store/journal");
 const { createCollectors, finalizeAll } = require("../collectors");
 const { redactCdpEvent, redactDomResult } = require("../redact/ingest");
 const { redactUrl } = require("../redact/mask");
+const { extractPostKeys } = require("../shared/capture-helpers");
 const { DOMSCAN_SOURCE } = require("../collectors/inpage/domscan");
 const { GLOBALS_PROBE_SOURCE } = require("../collectors/inpage/globals-probe");
+const { OBSERVER_SOURCE, OBSERVER_READ_SOURCE, OBSERVER_WORLD_ID } = require("../collectors/inpage/observer");
 const { hardenPartition } = require("../app/security");
-
-// Isolated JS world for the structural DOM scan (Electron uses 999 for
-// preloads; 0 is the page's main world). The page cannot monkeypatch the
-// APIs this world sees.
-const SCAN_WORLD_ID = 1001;
 const sessionLib = require("../sessions/apply");
+const { scrubSecrets } = require("../analyzers/secrets/patterns");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
 const URL_SECRET_HINT = /[?&#].*(key|token|secret|password|sig|signature|access|code)=/i;
-const HEADER_VALUE_ALLOWLIST = new Set(["content-type", "sourcemap", "x-sourcemap"]);
+const SCAN_WORLD_ID = 1001; // isolated world for the structural DOM scan (999 = preload, 0 = page)
+const MAX_POPUPS = 3;
+const MAX_FRAME_SCANS = 12;
+const MAX_WS_FRAMES_SCANNED = 400;
+const MAX_CONSOLE = 300;
+
+// Stock Chromium user agent: the app name/version and Electron tokens are
+// stripped (anti-bot and paywall vendors would see them otherwise).
+function cleanUserAgent() {
+  const esc = (x) => String(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  let ua = app.userAgentFallback || "";
+  ua = ua.replace(/\sElectron\/\S+/, "").replace(new RegExp("\\s" + esc(app.getName()) + "\\/\\S+"), "").replace(/\sreverse-scanner\/\S+/, "");
+  return ua.replace(/\s{2,}/g, " ").trim();
+}
 
 function loadWithTimeout(win, url, ms) {
   return new Promise((resolve) => {
@@ -54,78 +76,83 @@ function loadWithTimeout(win, url, ms) {
   });
 }
 
+function jsonKeys(s) {
+  try { const o = JSON.parse(s); if (o && typeof o === "object") return Object.keys(Array.isArray(o) ? (o[0] || {}) : o).slice(0, 20).map((k) => String(k).slice(0, 60)); } catch (e) {}
+  return [];
+}
+
 async function runPass(ctx, spec) {
   const { label, partition, useSession, state, targetUrl } = spec;
-  // live: scan INSIDE the named session's persistent partition (cookies,
-  // all-origin storage, IndexedDB and service workers exactly as after login).
   const live = !!spec.live;
   const caps = ctx.caps;
   const target = (() => { try { return new URL(targetUrl); } catch (e) { return null; } })();
   const journal = new Journal(path.join(ctx.scanDir.passDir(label), "events.ndjson"), { maxBytes: caps.journalMaxBytes });
-  const collectors = createCollectors({ headerValueAllowlist: HEADER_VALUE_ALLOWLIST });
+  const collectors = createCollectors({});
   const net = collectors.find((c) => c.name === "network");
+  const fault = (name) => !!ctx.testMode && String(process.env.RS_FAULT || "").split(",").includes(name);
 
-  // In-memory only (never journaled): raw URLs for body/map fetching.
+  // In-memory only (never journaled): raw URLs for body/map fetches and the
+  // backstop reconciliation, and the CDP route of every session.
   const rawUrl = new Map();
-  const mapRefs = []; // { requestId, ref (raw, absolute), via }
+  const rawMethod = new Map();
+  const mapRefs = [];
   const pending = [];
-  const bodyState = new Map(); // requestId -> { queued, deferred }
-  let totalBodyBytes = 0, bodiesQueued = 0;
+  const bodyState = new Map();
+  const routes = new Map(); // sid -> { mux, cdpSid, type }
+  const wsFrameScans = new Map();
+  let totalBodyBytes = 0, bodiesQueued = 0, consoleCount = 0, popupCount = 0, handlerErrors = 0;
+  const childWindows = [];
 
+  const keyOf = (sid, requestId) => (sid ? sid + "|" + requestId : requestId);
   const emit = (m, p, extra) => {
     const ev = Object.assign({ t: Date.now(), m, p }, extra || {});
     ev.seq = journal.append(ev);
     for (const c of collectors) { try { c.onEvent(ev); } catch (e) {} }
     return ev.seq;
   };
+  const sidExtra = (sid) => (sid ? { sid } : null);
   const step = (name, status, detail) => emit("rs.step", { name, status, detail: detail || null });
-  // Test-mode fault injection (RS_FAULT=domscan,bodies): proves that a failed
-  // capture step renders as NOT CAPTURED / NOT DETERMINED, never as "none".
-  const fault = (name) => !!ctx.testMode && String(process.env.RS_FAULT || "").split(",").includes(name);
   const scanForSecrets = (text, sourceLabel) => {
     if (!text) return;
-    pending.push(ctx.pool.run({ op: "text", text, label: sourceLabel }).then((r) => {
+    pending.push(ctx.pool.run({ op: "text", text: String(text), label: sourceLabel }).then((r) => {
       if (r && r.hits && r.hits.length) emit("rs.secrets", { source: sourceLabel, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
     }));
   };
 
-  emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession });
+  emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live });
   const ses = session.fromPartition(partition);
+  const ua = cleanUserAgent();
+  try { ses.setUserAgent(ua); } catch (e) {}
+  emit("rs.env", { userAgent: ua, partitionKind: live ? "live session partition" : partition.startsWith("persist:") ? "persistent" : "in-memory" });
   hardenPartition(ses, {
     permission: (d) => emit("rs.permission", { kind: d.kind, permission: d.permission, origin: d.origin ? redactUrl(d.origin) : null }),
     download: (d) => emit("rs.download", { url: redactUrl(d.url), mime: d.mime, filename: String(d.filename || "").slice(0, 120) }),
   });
   if (live) {
-    // Never wipe a live session: only the HTTP cache is cleared.
     step("clearPartition", await withTimeout(ses.clearCache().then(() => "ok (HTTP cache only - live session partition)", (e) => "failed: " + e.message), 5000, "timeout"));
     let n = 0; try { n = (await ses.cookies.get({})).length; } catch (e) {}
-    const restore = { mode: "partition", total: n, applied: n, failed: [], skipped: [] };
-    emit("rs.restore", { result: restore });
+    emit("rs.restore", { result: { mode: "partition", total: n, applied: n, failed: [], skipped: [] } });
     step("cookieRestore", n ? "ok" : "partial", { mode: "partition", cookiesInPartition: n });
   } else {
     step("clearPartition", await withTimeout(Promise.all([ses.clearStorageData(), ses.clearCache()]).then(() => "ok", (e) => "failed: " + e.message), 5000, "timeout"));
   }
-
   if (!live && useSession && state) {
     const restore = await sessionLib.restoreCookies(ses, state.cookies || []);
     emit("rs.restore", { result: restore });
     step("cookieRestore", restore.failed.length ? "partial" : "ok", { applied: restore.applied, total: restore.total, failed: restore.failed.length, skipped: restore.skipped.length });
   }
 
+  // Backstops and cookie-change observation for the whole partition.
+  const tap = backstop.startWebRequestTap(ses);
+  const netlogHandle = caps.netLog === false ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
+  const onCookie = (_e, cookie, cause, removed) => emit("rs.cookieChange", { name: String(cookie.name).slice(0, 128), domain: cookie.domain, path: cookie.path, cause, removed: !!removed, httpOnly: !!cookie.httpOnly, secure: !!cookie.secure, sameSite: cookie.sameSite, session: !!cookie.session, valueLength: String(cookie.value || "").length });
+  ses.cookies.on("changed", onCookie);
+
   const win = new BrowserWindow({
     show: false, width: 1280, height: 900,
     webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
   });
   win.webContents.setAudioMuted(true);
-  win.webContents.setWindowOpenHandler((d) => { emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition }); return { action: "deny" }; });
-
-  // Load about:blank FIRST so a renderer exists before CDP domains are enabled.
-  try { await loadWithTimeout(win, "about:blank", 8000); } catch (e) {}
-
-  const mux = new CdpMux(win.webContents);
-  let attached = false;
-  try { mux.attach(); attached = true; step("debugger", "ok"); }
-  catch (e) { step("debugger", "failed: " + e.message); ctx.progress("Debugger attach failed: " + e.message, "warn"); }
 
   // ---- body capture --------------------------------------------------------
   function bodyEvent(rec, outcome, bodyStatus, extra) {
@@ -135,17 +162,21 @@ async function runPass(ctx, spec) {
     const bs = bodyState.get(rec.requestId) || {};
     if (bs.queued) return;
     if (!rec.status && via === "loadingFinished") { bs.deferred = true; bodyState.set(rec.requestId, bs); return; }
-    if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { bs.queued = true; bodyState.set(rec.requestId, bs); return bodyEvent(rec, "skippedNoBody", "no body"); }
-    if (!TEXT_MIME.test(rec.mimeType || "")) { bs.queued = true; bodyState.set(rec.requestId, bs); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
-    if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { bs.queued = true; bodyState.set(rec.requestId, bs); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
-    bs.queued = true; bodyState.set(rec.requestId, bs); bodiesQueued++;
+    const mark = () => { bs.queued = true; bodyState.set(rec.requestId, bs); };
+    if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { mark(); return bodyEvent(rec, "skippedNoBody", "no body"); }
+    if (!TEXT_MIME.test(rec.mimeType || "")) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
+    if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { mark(); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
+    mark(); bodiesQueued++;
     if (fault("bodies")) return bodyEvent(rec, "failed", "fetch failed: injected fault", { via });
+    const route = routes.get(rec.sid || "");
+    if (!route) return bodyEvent(rec, "failed", "target gone (session closed before the body was read)", { via });
+    const cdpRequestId = rec.cdpRequestId || rec.requestId;
     pending.push((async () => {
-      let res = await mux.send("Network.getResponseBody", { requestId: rec.requestId }, { timeoutMs: 8000 });
+      let res = await route.mux.send("Network.getResponseBody", { requestId: cdpRequestId }, { timeoutMs: 8000, sessionId: route.cdpSid });
       let source = "Network.getResponseBody";
       const raw = rawUrl.get(rec.requestId) || rec.url;
       if ((!res || res.__timeout || res.__error || res.body == null) && rec.frameId && /^(document|script|stylesheet)$/.test(rec.resourceType)) {
-        const alt = await mux.send("Page.getResourceContent", { frameId: rec.frameId, url: raw }, { timeoutMs: 8000 });
+        const alt = await route.mux.send("Page.getResourceContent", { frameId: rec.frameId, url: raw }, { timeoutMs: 8000, sessionId: route.cdpSid });
         if (alt && !alt.__timeout && !alt.__error && alt.content != null) { res = { body: alt.content, base64Encoded: !!alt.base64Encoded }; source = "Page.getResourceContent"; }
       }
       if (!res || res.__timeout || res.__error || res.body == null) return bodyEvent(rec, "failed", "fetch " + (res && res.__timeout ? "timeout" : "failed" + (res && res.__error ? ": " + res.__error : "")), { via });
@@ -163,7 +194,7 @@ async function runPass(ctx, spec) {
         try { const abs = new URL(r.sourceMapRef, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: /css/i.test(rec.mimeType || "") ? "css comment" : "js comment", from: rec.url }); mapRef = redactUrl(abs); } catch (e) {}
       } else if (r.sourceMapRef === "data:[inline]") mapRef = "data:[inline]";
       const hdr = rec.respHeaders && (rec.respHeaders["sourcemap"] || rec.respHeaders["x-sourcemap"]);
-      if (hdr) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
+      if (hdr && !/^\[REDACTED/.test(hdr)) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
         via, truncated, sha256: r.sha256, sri384: r.sri384, size: r.size, stored: !!r.stored, topKeys: r.topKeys || [],
         sourceMapRef: mapRef, inlineMap: r.inlineMap || null, hitCount: (r.hits || []).length,
@@ -172,55 +203,210 @@ async function runPass(ctx, spec) {
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
   }
 
-  let mainFrameId = null;
-  if (attached) {
+  // ---- per-target CDP setup -------------------------------------------------
+  const scriptsMode = caps.scriptInventory || "metadata"; // "off" | "metadata" | "source"
+  const domainsFor = (type) => {
+    const isPage = type === "page" || type === "iframe";
+    const d = [["Network.enable", { maxTotalBufferSize: caps.cdpTotalBuffer || 24e6, maxResourceBufferSize: caps.cdpResourceBuffer || 4e6, maxPostDataSize: 65536 }]];
+    if (isPage) d.push(["Page.enable", {}], ["Page.setLifecycleEventsEnabled", { enabled: true }], ["DOMStorage.enable", {}], ["Audits.enable", {}]);
+    d.push(["Log.enable", {}]);
+    if (scriptsMode !== "off") d.push(["Debugger.enable", { maxScriptsCacheSize: 16e6 }], ["Debugger.setSkipAllPauses", { skip: true }]);
+    if (isPage && caps.cssInventory) d.push(["DOM.enable", {}], ["CSS.enable", {}]);
+    return d;
+  };
+  const enableAll = async (route, type) => {
+    const results = {};
+    for (const [m, p] of domainsFor(type)) results[m] = cdpStatus(await route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }));
+    await route.mux.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: caps.autoAttachWait !== false, flatten: true }, { sessionId: route.cdpSid, timeoutMs: 3000 });
+    return results;
+  };
+
+  function attachMux(mux, prefix) {
     mux.on(({ method, params, sessionId }) => {
-      // Raw-value ingest work, before redaction.
-      if (method === "Network.requestWillBeSent" && params.request) {
-        if (!rawUrl.has(params.requestId) || params.redirectResponse) rawUrl.set(params.requestId, params.request.url);
-        if (URL_SECRET_HINT.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url));
-        if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url));
-      }
-      if (!/^(Network|Page)\./.test(method)) return;
-      if (method === "Network.dataReceived") { emit(method, { requestId: params.requestId, dataLength: params.dataLength }, sessionId ? { sid: sessionId } : null); return; }
-      emit(method, redactCdpEvent(method, params), sessionId ? { sid: sessionId } : null);
-      if (method === "Network.loadingFinished") {
-        const rec = net.requests.get(params.requestId);
-        if (rec) queueBody(rec, "loadingFinished");
-      }
+      const sid = sessionId ? (prefix ? prefix + "/" + sessionId : sessionId) : (prefix || "");
+      try { handleEvent(mux, sid, sessionId || undefined, prefix, method, params); }
+      catch (e) { handlerErrors++; if (handlerErrors <= 20) emit("rs.error", { where: method, message: String(e && e.message || e).slice(0, 200) }, sidExtra(sid)); }
     });
-    step("network", cdpStatus(await mux.send("Network.enable", { maxPostDataSize: 65536 })));
-    step("page", cdpStatus(await mux.send("Page.enable", {})));
+    routes.set(prefix || "", { mux, cdpSid: undefined, type: prefix ? "popup" : "page" });
+  }
+
+  function handleEvent(mux, sid, cdpSid, prefix, method, params) {
+    // Raw-value ingest work, before redaction.
+    if (method === "Network.requestWillBeSent" && params.request) {
+      const k = keyOf(sid, params.requestId);
+      if (!rawUrl.has(k) || params.redirectResponse) rawUrl.set(k, params.request.url);
+      rawMethod.set(k, params.request.method || "GET");
+      if (URL_SECRET_HINT.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url));
+      if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url));
+      else if (params.request.hasPostData) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
+    } else if (method === "Network.responseReceived" && params.response) {
+      // Responses whose requestWillBeSent never arrived (Chromium 120 OOPIF race).
+      const k = keyOf(sid, params.requestId);
+      if (!rawUrl.has(k)) { rawUrl.set(k, params.response.url); rawMethod.set(k, null); }
+    } else if (method === "Network.webSocketFrameSent" || method === "Network.webSocketFrameReceived") {
+      const n = (wsFrameScans.get(sid + params.requestId) || 0) + 1;
+      wsFrameScans.set(sid + params.requestId, n);
+      const d = params.response && params.response.payloadData;
+      if (n <= MAX_WS_FRAMES_SCANNED && d && params.response.opcode === 1) {
+        scanForSecrets(d, "[" + label + "] WebSocket " + (method.endsWith("Sent") ? "sent" : "received") + " frame");
+        emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: method.endsWith("Sent") ? "sent" : "received", keys: jsonKeys(d) }, sidExtra(sid));
+      }
+    } else if (method === "Network.eventSourceMessageReceived") {
+      if (params.data) { scanForSecrets(params.data, "[" + label + "] EventSource message"); emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: "received", keys: jsonKeys(params.data), sse: true, eventName: String(params.eventName || "").slice(0, 60) }, sidExtra(sid)); }
+    } else if (/^DOMStorage\.domStorageItem(Added|Updated)$/.test(method) && params.newValue) {
+      scanForSecrets(params.newValue, "[" + label + "] storage write " + (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]");
+    } else if (method === "Log.entryAdded" && params.entry && params.entry.text) {
+      scanForSecrets(params.entry.text, "[" + label + "] browser log (" + params.entry.source + ")");
+    }
+    if (method === "Network.dataReceived") { emit(method, { requestId: params.requestId, dataLength: params.dataLength }, sidExtra(sid)); return; }
+    if (!/^(Network|Page|DOMStorage|Debugger|CSS|Log|Audits|ServiceWorker|Target)\./.test(method)) return;
+    if (method === "Target.targetCreated" || method === "Target.targetInfoChanged" || method === "Target.targetDestroyed") return;
+    emit(method, redactCdpEvent(method, params), sidExtra(sid));
+
+    if (method === "Network.loadingFinished") {
+      const rec = net.requests.get(keyOf(sid, params.requestId));
+      if (rec) queueBody(rec, "loadingFinished");
+    } else if (method === "Target.attachedToTarget") {
+      onAttached(mux, sid, prefix, params);
+    } else if (method === "Target.detachedFromTarget") {
+      const childSid = prefix ? prefix + "/" + params.sessionId : params.sessionId;
+      routes.delete(childSid);
+      emit("rs.target.detached", { sid: childSid });
+    } else if (method === "Page.javascriptDialogOpening") {
+      // Dialogs block the page: dismiss (never accept) and record.
+      mux.send("Page.handleJavaScriptDialog", { accept: false }, { sessionId: cdpSid, timeoutMs: 3000 });
+      emit("rs.dialog", { type: params.type, dismissed: true }, sidExtra(sid));
+    }
+  }
+
+  function fetchPostData(mux, sid, cdpSid, requestId, req) {
+    pending.push((async () => {
+      const r = await mux.send("Network.getRequestPostData", { requestId }, { sessionId: cdpSid, timeoutMs: 5000 });
+      if (!r || r.__error || r.__timeout || r.postData == null) { emit("rs.postData", { requestId: keyOf(sid, requestId), ok: false, error: (r && (r.__error || (r.__timeout && "timeout"))) || "no data" }, sidExtra(sid)); return; }
+      const ct = req.headers && (req.headers["Content-Type"] || req.headers["content-type"]);
+      const pk = extractPostKeys(r.postData, ct);
+      emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: String(r.postData).length, keys: pk.keys, bodyType: pk.bodyType }, sidExtra(sid));
+      scanForSecrets(r.postData, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url));
+    })());
+  }
+
+  function onAttached(parentMux, parentSid, prefix, params) {
+    const childSid = prefix ? prefix + "/" + params.sessionId : params.sessionId;
+    const ti = params.targetInfo || {};
+    const route = { mux: parentMux, cdpSid: params.sessionId, type: ti.type };
+    routes.set(childSid, route);
+    emit("rs.target", { sid: childSid, parentSid, type: ti.type, url: redactUrl(ti.url), waiting: !!params.waitingForDebugger });
+    pending.push((async () => {
+      let res = {};
+      try { res = await withTimeout(enableAll(route, ti.type), 6000, { __timeout: true }); }
+      finally {
+        // ALWAYS resume a child that waits for the debugger, or it hangs forever.
+        if (params.waitingForDebugger) await parentMux.send("Runtime.runIfWaitingForDebugger", {}, { sessionId: params.sessionId, timeoutMs: 3000 });
+      }
+      emit("rs.target.ready", { sid: childSid, type: ti.type, domains: res });
+    })());
+  }
+
+  let attached = false;
+  let mainFrameId = null;
+
+  // ---- popups: adopted into the same partition (bounded), fully captured ----
+  win.webContents.setWindowOpenHandler((d) => {
+    if (popupCount >= MAX_POPUPS) { emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition, adopted: false, reason: "popup cap reached" }); return { action: "deny" }; }
+    popupCount++;
+    emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition, adopted: true, index: popupCount });
+    return { action: "allow", overrideBrowserWindowOptions: { show: false, webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } } };
+  });
+  win.webContents.on("did-create-window", (child) => {
+    childWindows.push(child);
+    child.webContents.setAudioMuted(true);
+    child.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    const prefix = "popup" + childWindows.length;
+    try {
+      const pm = new CdpMux(child.webContents);
+      pm.attach();
+      attachMux(pm, prefix);
+      pending.push(withTimeout(enableAll({ mux: pm, cdpSid: undefined }, "page"), 6000, null).then((r) => emit("rs.target", { sid: prefix, parentSid: "", type: "popup", url: null, waiting: false, domains: r })));
+    } catch (e) { emit("rs.target", { sid: prefix, parentSid: "", type: "popup", error: e.message }); }
+  });
+
+  // Console messages (all worlds): raw text secret-scanned; stored guarded and truncated.
+  win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
+    if (++consoleCount > MAX_CONSOLE) return;
+    scanForSecrets(message, "[" + label + "] console message");
+    emit("rs.console", { level, text: scrubSecrets(String(message || "").slice(0, 160)), source: sourceId ? redactUrl(sourceId) : null, line });
+  });
+
+  // Mutation-timeline observer: injected as soon as the main frame commits.
+  win.webContents.on("did-navigate", (_e, url) => {
+    if (!/^https?:/i.test(url)) return;
+    win.webContents.executeJavaScriptInIsolatedWorld(OBSERVER_WORLD_ID, [{ code: OBSERVER_SOURCE }], false).catch(() => {});
+    // Chromium reports DOMStorage changes only for storage areas DevTools is
+    // tracking: start tracking both areas of the committed origin (the item
+    // values returned here are discarded, never journaled).
+    if (attached && mainFrameId) {
+      (async () => {
+        const sk = await mux.send("Storage.getStorageKeyForFrame", { frameId: mainFrameId }, { timeoutMs: 2000 });
+        if (!sk || !sk.storageKey) return;
+        for (const isLocalStorage of [true, false]) await mux.send("DOMStorage.getDOMStorageItems", { storageId: { storageKey: sk.storageKey, isLocalStorage } }, { timeoutMs: 2000 });
+      })().catch(() => {});
+    }
+  });
+
+  // Load about:blank FIRST so a renderer exists before CDP domains are enabled.
+  try { await loadWithTimeout(win, "about:blank", 8000); } catch (e) {}
+
+  const mux = new CdpMux(win.webContents);
+  try { mux.attach(); attached = true; step("debugger", "ok"); }
+  catch (e) { step("debugger", "failed: " + e.message); ctx.progress("Debugger attach failed: " + e.message, "warn"); }
+
+  if (attached) {
+    attachMux(mux, "");
+    const dres = await enableAll(routes.get(""), "page");
+    step("network", dres["Network.enable"]);
+    step("page", dres["Page.enable"]);
+    step("domains", Object.values(dres).every((v) => v === "ok") ? "ok" : "partial", dres);
+    await mux.send("Network.enableReportingApi", { enable: true }, { timeoutMs: 3000 });
+    await mux.send("ServiceWorker.enable", {}, { timeoutMs: 3000 });
     const tree = await mux.send("Page.getFrameTree", {}, { timeoutMs: 5000 });
     if (tree && tree.frameTree && tree.frameTree.frame) mainFrameId = tree.frameTree.frame.id;
     emit("rs.frameTree", { mainFrameId });
 
-    // Seed saved storage for the target origin before the page's scripts run
-    // (cookie-restore fallback only; a live partition already has it).
     if (!live && useSession && state && target) {
       const originEntry = (state.origins || []).find((o) => o.origin === target.origin);
       if (originEntry && (Object.keys(originEntry.localStorage || {}).length || Object.keys(originEntry.sessionStorage || {}).length)) {
         const seed = "(() => { try { if (location.origin !== " + JSON.stringify(target.origin) + ") return;" +
           " if (sessionStorage.getItem('__rs_seeded')) return; sessionStorage.setItem('__rs_seeded','1');" +
           " const ls = " + JSON.stringify(originEntry.localStorage || {}) + "; for (const k in ls) try { localStorage.setItem(k, ls[k]); } catch(e){}" +
-          " const ss = " + JSON.stringify(originEntry.sessionStorage || {}) + "; for (const k in ss) try { sessionStorage.setItem(k, ss[k]); } catch(e){} } catch(e){} })();";
+          " const ss = " + JSON.stringify(originEntry.sessionStorage || {}) + "; for (const k in ss) try { sessionStorage.setItem(k, ss[k]); } catch(e){} } catch(e){} })();\n//# sourceURL=__rs_scanner__/storage-seed.js";
         const r = await mux.send("Page.addScriptToEvaluateOnNewDocument", { source: seed });
         step("storageSeed", cdpStatus(r), { origin: target.origin, keys: Object.keys(originEntry.localStorage || {}).length + Object.keys(originEntry.sessionStorage || {}).length });
-      } else {
-        step("storageSeed", "not applicable", { reason: "no saved storage for " + (target && target.origin) });
-      }
+      } else step("storageSeed", "not applicable", { reason: "no saved storage for " + (target && target.origin) });
     }
   }
+
+  const shoot = async (when) => {
+    if (!attached || caps.screenshots === false) return;
+    // 25% scale JPEG: shows layout, overlays and walls; text is not legible.
+    const r = await mux.send("Page.captureScreenshot", { format: "jpeg", quality: 40, clip: { x: 0, y: 0, width: 1280, height: 900, scale: 0.25 } }, { timeoutMs: 5000 });
+    if (!r || !r.data) { emit("rs.screenshot", { when, ok: false, error: (r && (r.__error || (r.__timeout && "timeout"))) || "no data" }); return; }
+    const buf = Buffer.from(r.data, "base64");
+    const sha = crypto.createHash("sha256").update(buf).digest("hex");
+    try { const dir = path.join(ctx.storeRoot, "shots"); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, sha + ".jpg"), buf); } catch (e) {}
+    emit("rs.screenshot", { when, ok: true, sha256: sha, bytes: buf.length, width: 320, height: 225 });
+  };
 
   // ---- navigate + settle ----------------------------------------------------
   const navStarted = Date.now();
   const nav = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
   step("navigation", nav.timedOut ? "timeout" : nav.ok ? "ok" : "failed: " + nav.error);
+  await shoot("load");
   const s = await settle({
     activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity,
     maxMs: caps.settleMaxMs, idleMs: caps.settleIdleMs, minDwellMs: caps.minDwellMs, longLivedMs: caps.longLivedMs, signal: ctx.signal,
   });
   step("settle", s.status === "idle" ? "ok" : s.status === "cancelled" ? "cancelled" : "timeout", { waitedMs: s.waitedMs, pendingAtEnd: s.pendingAtEnd, longLived: s.longLived });
+  await shoot("settled");
 
   // ---- body sweep: responses whose loadingFinished never arrived ------------
   net.mergeExtraInfo();
@@ -233,13 +419,12 @@ async function runPass(ctx, spec) {
   }
   emit("rs.sweep", { unfinished });
 
-  // ---- in-page structural analysis (no user activation) ---------------------
-  let dom = null, domStatus;
+  // ---- structural DOM scan (isolated world) + page-world globals probe ------
+  let dom = null;
   try {
     if (fault("domscan")) dom = { ok: false, errors: ["injected fault"] };
     else dom = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: DOMSCAN_SOURCE }], false), caps.domscanTimeoutMs, { ok: false, errors: ["domscan timeout"], timedOut: true });
   } catch (e) { dom = { ok: false, errors: ["domscan failed: " + e.message] }; }
-  // Page-world globals probe (names/booleans only; labelled page-reported).
   if (dom && dom.ok) {
     const g = await withTimeout(win.webContents.executeJavaScript(GLOBALS_PROBE_SOURCE, false).catch(() => null), 4000, null);
     if (g && Array.isArray(g.frameworks)) {
@@ -248,7 +433,7 @@ async function runPass(ctx, spec) {
     }
     step("globalsProbe", g ? "ok" : "failed: no result");
   }
-  domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
+  const domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
   if (dom) {
     for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index);
     for (const e of dom.storageValues || []) scanForSecrets(e.value, "[" + label + "] " + e.kind + "[" + e.key + "]");
@@ -261,11 +446,123 @@ async function runPass(ctx, spec) {
   step("domscan", domStatus);
   dom = null;
 
-  // ---- drain ----------------------------------------------------------------
-  const drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => Promise.allSettled(pending.slice())).then(() => "ok"), caps.bodyDrainMs, "timeout");
+  // ---- sub-frame DOM scans (same-process and out-of-process frames) ---------
+  if (attached && !fault("domscan")) {
+    let scanned = 0, failed = 0;
+    const jobs = [];
+    for (const [sid, route] of Array.from(routes.entries())) {
+      if (!(route.type === "page" || route.type === "iframe" || route.type === "popup")) continue;
+      const tree = await route.mux.send("Page.getFrameTree", {}, { sessionId: route.cdpSid, timeoutMs: 3000 });
+      const walk = (node) => { if (!node) return; const f = node.frame; if (f && !(sid === "" && f.id === mainFrameId)) jobs.push({ sid, route, frame: f }); for (const c of node.childFrames || []) walk(c); };
+      if (tree && tree.frameTree) walk(tree.frameTree);
+    }
+    const httpJobs = jobs.filter((j) => /^https?:/i.test(j.frame.url || ""));
+    for (const job of httpJobs.slice(0, MAX_FRAME_SCANS)) {
+      const w = await job.route.mux.send("Page.createIsolatedWorld", { frameId: job.frame.id, worldName: "rs_scan" }, { sessionId: job.route.cdpSid, timeoutMs: 3000 });
+      if (!w || !w.executionContextId) { failed++; continue; }
+      const r = await job.route.mux.send("Runtime.evaluate", { contextId: w.executionContextId, expression: DOMSCAN_SOURCE, returnByValue: true }, { sessionId: job.route.cdpSid, timeoutMs: caps.domscanTimeoutMs });
+      const fd = r && r.result && r.result.value;
+      if (!fd || !fd.ok) { failed++; continue; }
+      scanned++;
+      for (const sc of fd.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] frame " + redactUrl(job.frame.url) + " inline <script> #" + sc.index);
+      for (const e of fd.storageValues || []) scanForSecrets(e.value, "[" + label + "] frame " + redactUrl(job.frame.url) + " " + e.kind + "[" + e.key + "]");
+      emit("rs.frameDom", { sid: job.sid, frameId: job.frame.id, url: redactUrl(job.frame.url), crossProcess: job.sid !== "", result: redactDomResult(fd) });
+    }
+    step("frameScans", failed ? "partial" : "ok", { frames: httpJobs.length, scanned, failed, cap: MAX_FRAME_SCANS });
+  }
+
+  // ---- mutation timeline, script sources, storage inventory, cookies --------
+  if (attached) {
+    const obs = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(OBSERVER_WORLD_ID, [{ code: OBSERVER_READ_SOURCE }], false).catch(() => null), 4000, null);
+    emit("rs.mutations", obs ? { ok: true, t0: obs.t0, events: obs.events, dropped: obs.dropped, locked: obs.locked } : { ok: false });
+    step("mutationTimeline", obs ? "ok" : "failed: observer not readable");
+
+    if (scriptsMode === "source") {
+      const sc = collectors.find((c) => c.name === "scripts");
+      const list = sc ? sc.pendingSources() : [];
+      let fetched = 0, bytes = 0;
+      for (const item of list.slice(0, caps.maxScriptSources || 200)) {
+        const route = routes.get(item.sid || "");
+        if (!route || bytes > (caps.maxScriptSourceBytes || 20e6)) break;
+        const r = await route.mux.send("Debugger.getScriptSource", { scriptId: item.scriptId }, { sessionId: route.cdpSid, timeoutMs: 5000 });
+        if (!r || r.scriptSource == null) continue;
+        bytes += r.scriptSource.length; fetched++;
+        const res = await ctx.pool.run({ op: "body", text: r.scriptSource, label: "[" + label + "] script #" + item.scriptId + " " + (item.url || "(no url: eval/inline)"), mime: "application/javascript", url: item.url || "", kind: "body", storeRoot: ctx.storeRoot });
+        if (res && !res.error) {
+          emit("rs.scriptSource", { scriptId: item.scriptId, sid: item.sid, sha256: res.sha256, size: res.size, stored: !!res.stored });
+          if (res.hits && res.hits.length) emit("rs.secrets", { source: "[" + label + "] script #" + item.scriptId + " " + (item.url || "(eval/inline)"), hits: res.hits.map((h) => Object.assign(h, { pass: label })) });
+        }
+      }
+      step("scriptSources", "ok", { fetched, bytes });
+    }
+
+    // Storage inventory (names only).
+    const inv = { indexedDB: [], cacheStorage: [], storageKey: null, errors: [] };
+    if (mainFrameId) {
+      const sk = await mux.send("Storage.getStorageKeyForFrame", { frameId: mainFrameId }, { timeoutMs: 3000 });
+      if (sk && sk.storageKey) {
+        inv.storageKey = redactUrl(String(sk.storageKey).replace(/\/$/, ""));
+        await mux.send("IndexedDB.enable", {}, { timeoutMs: 3000 });
+        const idb = await mux.send("IndexedDB.requestDatabaseNames", { storageKey: sk.storageKey }, { timeoutMs: 3000 });
+        if (idb && idb.databaseNames) inv.indexedDB = idb.databaseNames.slice(0, 50).map((n) => String(n).slice(0, 100)); else inv.errors.push("indexedDB: " + cdpStatus(idb));
+        const cs = await mux.send("CacheStorage.requestCacheNames", { storageKey: sk.storageKey }, { timeoutMs: 3000 });
+        if (cs && cs.caches) inv.cacheStorage = cs.caches.slice(0, 50).map((c) => String(c.cacheName).slice(0, 100)); else inv.errors.push("cacheStorage: " + cdpStatus(cs));
+      } else inv.errors.push("storage key: " + cdpStatus(sk));
+    }
+    emit("rs.storageInventory", inv);
+    step("storageInventory", inv.errors.length ? "partial" : "ok", { errors: inv.errors.length });
+
+    // Full cookie dump (names + attributes, never values). Electron's cookie
+    // store is authoritative for the partition (incl. hostOnly); CDP adds size,
+    // partition key and source scheme where it can.
+    let jar = null, via = "session.cookies";
+    try { jar = await ses.cookies.get({}); } catch (e) { jar = null; }
+    let cdpJar = await mux.send("Network.getAllCookies", {}, { timeoutMs: 4000 });
+    if (!cdpJar || !Array.isArray(cdpJar.cookies) || !cdpJar.cookies.length) cdpJar = await mux.send("Storage.getCookies", {}, { timeoutMs: 4000 });
+    const extra = new Map(((cdpJar && cdpJar.cookies) || []).map((c) => [c.name + "|" + c.domain + "|" + c.path, c]));
+    if (!jar && cdpJar && Array.isArray(cdpJar.cookies)) { jar = cdpJar.cookies; via = "CDP"; }
+    if (jar) {
+      emit("rs.cookies", { via: via + (extra.size ? " + CDP attributes" : ""), cookies: jar.slice(0, 500).map((c) => {
+        const x = extra.get(c.name + "|" + c.domain + "|" + c.path) || {};
+        const pk = x.partitionKey || c.partitionKey;
+        return {
+          name: String(c.name).slice(0, 128), domain: c.domain, path: c.path, secure: !!c.secure, httpOnly: !!c.httpOnly,
+          sameSite: c.sameSite || x.sameSite || null, session: !!c.session, expires: c.expirationDate || c.expires || x.expires || null,
+          size: x.size || (String(c.name).length + String(c.value || "").length), priority: x.priority || null, sourceScheme: x.sourceScheme || null,
+          partitionKey: pk ? (typeof pk === "string" ? redactUrl(pk) : redactUrl(pk.topLevelSite || "")) : null,
+          hostOnly: c.hostOnly != null ? !!c.hostOnly : !String(c.domain || "").startsWith("."), valueLength: String(c.value || "").length,
+        };
+      }) });
+      step("cookieDump", "ok", { via, count: jar.length });
+    } else step("cookieDump", "failed: no cookie source");
+  }
+
+  // ---- drain, unload hop (beacons), drain again ------------------------------
+  let drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => Promise.allSettled(pending.slice())).then(() => "ok"), caps.bodyDrainMs, "timeout");
+  if (attached && caps.unloadHop !== false) {
+    // Navigate away while still attached so pagehide/unload beacons (e.g.
+    // "article viewed" meter pings) are captured.
+    await loadWithTimeout(win, "about:blank", 3000);
+    await new Promise((r) => setTimeout(r, 400));
+    step("unloadHop", "ok");
+    drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => "ok"), 4000, "timeout");
+  }
   const bstats = net.finalize().data.bodyStats;
   step("bodies", drained === "ok" ? (bstats.failed ? "partial" : "ok") : "timeout", Object.assign({}, bstats));
 
+  // ---- backstops -------------------------------------------------------------
+  const tapRes = tap.stop();
+  const rec = backstop.reconcile(tapRes, Array.from(rawUrl.entries()).map(([k, u]) => ({ method: rawMethod.get(k), rawUrl: u })));
+  emit("rs.backstop", rec);
+  step("backstop", rec.ok ? (rec.missingFromCdp ? "partial" : "ok") : "failed: " + rec.error, rec.ok ? { cdp: rec.cdpTotal, webRequest: rec.webRequestTotal, missingFromCdp: rec.missingFromCdp } : null);
+  if (netlogHandle) {
+    const nl = await backstop.stopNetLog(ses, netlogHandle);
+    emit("rs.netlog", nl);
+    step("netLog", nl.ok ? "ok" : "failed: " + (nl.error || "unknown"), nl.ok ? { requests: nl.requests, hosts: nl.hostCount } : null);
+  }
+  try { ses.cookies.removeListener("changed", onCookie); } catch (e) {}
+
+  for (const cw of childWindows) { try { cw.destroy(); } catch (e) {} }
   if (attached) { try { await mux.send("Network.disable", {}, { timeoutMs: 4000 }); } catch (e) {} mux.detach(); }
   try { win.destroy(); } catch (e) {}
   emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null });
@@ -273,4 +570,4 @@ async function runPass(ctx, spec) {
   return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl } };
 }
 
-module.exports = { runPass, loadWithTimeout };
+module.exports = { runPass, loadWithTimeout, cleanUserAgent };

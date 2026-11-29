@@ -58,8 +58,8 @@ Verify every finding before acting on it.
   Limits in effect: body 3 MB each, 40 MB / 400 bodies per pass;
     settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
     navigation 30s; source maps 5 x 15 MB.
-  Not captured in this version: raw Cookie/Set-Cookie headers, traffic inside
-  cross-site (out-of-process) iframes and workers, WebSocket/EventSource payloads.
+  Not captured: response bodies of never-ending streams (SSE/long-poll) until they
+  complete, WebTransport payloads, anything that would require interacting with the page.
 
 3. WEBSITE ARCHITECTURE & PAGE STRUCTURE
 ------------------------------------------------------------------------------

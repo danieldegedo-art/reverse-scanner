@@ -17,6 +17,8 @@ function passEvidence(label, collectorsOut, journalSummary) {
   const sec = (collectorsOut.secrets && collectorsOut.secrets.data) || { hits: [] };
   const end = ps.end || {};
   const dom = ps.dom || null;
+  const d = (name) => (collectorsOut[name] && collectorsOut[name].data) || {};
+  const tg = d("targets"), pg = d("page"), dg = d("diagnostics"), stg = d("storage"), sc = d("scripts"), ex = d("extras");
   const reachable = !!(end.navOk && !end.navTimedOut && net.mainStatus != null);
   return {
     label,
@@ -38,6 +40,13 @@ function passEvidence(label, collectorsOut, journalSummary) {
       sessionRestore: ps.sessionRestore || null,
       secretHits: sec.hits || [],
       mainFrameId: net.mainFrameId || null,
+      channels: net.channels || [],
+      targets: tg.targets || [], targetsByType: tg.byType || {}, popups: tg.popups || [],
+      frames: pg.frames || [], spaNavigations: pg.spaNavigations || [], lifecycle: pg.lifecycle || [], dialogs: pg.dialogs || [], windowOpens: pg.windowOpens || [], frameDoms: pg.frameDoms || [],
+      diagnostics: { issues: dg.issues || [], logs: dg.logs || { counts: {}, samples: [] }, console: dg.console || { counts: {}, samples: [], total: 0 }, reports: dg.reports || [] },
+      storage: { writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
+      scripts: { list: sc.scripts || [], counts: sc.counts || {}, stylesheets: sc.stylesheets || [], stylesheetCounts: sc.stylesheetCounts || {} },
+      backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, screenshots: ex.screenshots || [], env: ex.env || null,
     },
     coverage: ps.coverage || { pass: label, steps: {} },
     collectors: Object.fromEntries(Object.entries(collectorsOut).map(([k, v]) => [k, { status: v.status, error: v.error || null }])),

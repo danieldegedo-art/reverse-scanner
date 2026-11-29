@@ -59,6 +59,8 @@ function redactQueryValue(name, value) {
 function redactUrl(raw) {
   if (raw == null) return raw;
   const s = String(raw);
+  // Scanner-injected code tags and Electron-internal scripts are not page URLs.
+  if (/^(__rs_scanner__\/|node:\/\/electron\/)[\w./-]*$/.test(s)) return s;
   if (/^(data|blob|javascript):/i.test(s)) return /^[a-z]+:\[REDACTED/i.test(s) ? s : s.split(/[,:]/)[0] + ":[REDACTED:len=" + s.length + "]";
   let u;
   try { u = new URL(s); } catch (e) {

@@ -41,9 +41,9 @@ test("capture correctness, redaction and secret dedupe (flow fixture)", { skip, 
     const settle = /settle:\s+ok \(waitedMs=(\d+)/.exec(section(r, 2));
     assert.ok(settle, "settle reached idle: " + section(r, 2));
     assert.ok(parseInt(settle[1], 10) < 9000, "settle ended early: " + settle[1] + "ms");
-    // The popup was denied and recorded, never opened.
-    assert.match(section(r, 6), /Popup windows requested by the page \(denied, not opened\): 1/);
-    assert.strictEqual(server.requestsTo("flow.rsfix.test", "/popup-target").length, 0);
+    // The page's popup is adopted hidden into the same partition and captured
+    // (page-initiated; the scanner itself never opens anything).
+    assert.match(section(r, 6), /Popup windows opened by the page \(adopted hidden into the same partition and captured\): 1/);
     // No session: never described as authenticated.
     assert.ok(!/AUTHENTICATED pass|Target reachable with session/.test(r));
     assert.match(r, /Authenticated session:\s+NO \(no saved Session State\)/);

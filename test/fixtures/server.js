@@ -58,6 +58,16 @@ function createFixtureServer({ sites, tls } = {}) {
     });
   };
 
+  // WebSocket upgrades are routed to site.upgrade(req, socket, ctx).
+  const onUpgrade = (proto) => (req, socket) => {
+    const host = String(req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+    let url; try { url = new URL(req.url, (proto === "https" ? "wss" : "ws") + "://" + req.headers.host); } catch (e) { socket.destroy(); return; }
+    log.push({ t: Date.now(), proto, method: "UPGRADE", host, path: url.pathname, search: url.search, headers: Object.assign({}, req.headers), bodyLength: 0 });
+    const site = byHost.get(host);
+    if (!site || !site.upgrade) { socket.destroy(); return; }
+    try { site.upgrade(req, socket, { host, url, proto, ports, origin, log }); } catch (e) { socket.destroy(); }
+  };
+
   function listen(server) {
     // Track sockets so stop() can end long-lived responses (SSE, long-poll).
     server.on(server instanceof https.Server ? "secureConnection" : "connection", (sock) => {
@@ -77,10 +87,12 @@ function createFixtureServer({ sites, tls } = {}) {
     url(host, path, proto) { return origin(host, proto) + (path || "/"); },
     async start() {
       const h = http.createServer(handler("http"));
+      h.on("upgrade", onUpgrade("http"));
       servers.push(h);
       ports.http = await listen(h);
       if (tls) {
         const s = https.createServer({ key: tls.key, cert: tls.cert }, handler("https"));
+        s.on("upgrade", onUpgrade("https"));
         servers.push(s);
         ports.https = await listen(s);
       }
@@ -108,4 +120,33 @@ const html = (res, body, headers) => send(res, 200, "text/html; charset=utf-8", 
 const json = (res, obj, status, headers) => send(res, status || 200, "application/json", JSON.stringify(obj), headers);
 const js = (res, body, headers) => send(res, 200, "application/javascript", body, headers);
 
-module.exports = { createFixtureServer, send, html, json, js };
+// Minimal WebSocket server side (RFC 6455): handshake, send text, read frames.
+function wsAccept(req, socket, onMessage) {
+  const key = req.headers["sec-websocket-key"];
+  const accept = require("crypto").createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
+  let buf = Buffer.alloc(0);
+  socket.on("data", (d) => {
+    buf = Buffer.concat([buf, d]);
+    while (buf.length >= 2) {
+      const op = buf[0] & 0x0f; let len = buf[1] & 0x7f; let off = 2;
+      if (len === 126) { len = buf.readUInt16BE(2); off = 4; } else if (len === 127) { len = Number(buf.readBigUInt64BE(2)); off = 10; }
+      const masked = !!(buf[1] & 0x80); const mask = masked ? buf.slice(off, off + 4) : null; if (masked) off += 4;
+      if (buf.length < off + len) return;
+      const payload = Buffer.from(buf.slice(off, off + len)); if (mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
+      buf = buf.slice(off + len);
+      if (op === 8) { try { socket.end(); } catch (e) {} return; }
+      if (op === 1 && onMessage) onMessage(payload.toString("utf-8"));
+    }
+  });
+  socket.on("error", () => {});
+  return {
+    send(text) {
+      const p = Buffer.from(text, "utf-8");
+      const head = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, p.length >> 8, p.length & 0xff]);
+      try { socket.write(Buffer.concat([head, p])); } catch (e) {}
+    },
+  };
+}
+
+module.exports = { createFixtureServer, send, html, json, js, wsAccept };
