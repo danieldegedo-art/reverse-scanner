@@ -340,6 +340,12 @@ function buildReportModel(data) {
   const rc = auth.redirectChain || [];
   if (rc.length) { push("  Main-frame redirect chain (" + primaryLabel + "):"); rc.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url))); }
   else push("  No main-frame redirects observed (" + primaryLabel + " pass).");
+  for (const pe of [auth].concat(guestOk ? [guest] : [])) {
+    const cr = pe.clientRedirects || [];
+    if (!cr.length) continue;
+    push("  Client-side main-frame redirects (" + (pe.label || "?") + "; meta refresh / JavaScript / Refresh header):");
+    cr.slice(0, 12).forEach((r) => push("    * load " + r.step + ": " + r.reason + " -> " + ru(r.url) + (r.t != null ? "  (+" + r.t + " ms)" : "")));
+  }
   if (guestOk && guest.redirectChain && guest.redirectChain.length) {
     push("  Main-frame redirect chain (guest):");
     guest.redirectChain.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url)));

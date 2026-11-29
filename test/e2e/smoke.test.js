@@ -26,6 +26,16 @@ test("basic fixture scan", { skip: avail.ok ? false : avail.reason, timeout: 180
     const g = compareGolden("e2e-basic.txt", res.report);
     assert.ok(g.ok, "report differs from golden e2e-basic.txt: " + firstDiff(g.expected, g.actual));
 
+    // Golden bundle facts (normalized): the finding list and the per-pass
+    // evidence shape, so analyzer / collector regressions show up as a diff.
+    const b = res.bundle;
+    const facts = []
+      .concat(b.findings.map((f) => "finding " + f.severity + "/" + f.confidence + " " + f.rule + " :: " + f.title))
+      .concat(b.passes.map((p) => "pass " + p.label + " status=" + p.evidence.status + " requests=" + p.evidence.requests.length + " loads=" + p.evidence.loads.length + " frames=" + p.evidence.frames.length + " text=" + p.evidence.text.map((t) => t.ok).join(",")))
+      .concat(["schema " + b.schema, "analyzers " + b.runs.analyzers.map((a) => a.id + ":" + a.status).join(",")]);
+    const gb = compareGolden("e2e-basic-bundle.txt", facts.join("\n") + "\n");
+    assert.ok(gb.ok, "bundle facts differ from golden e2e-basic-bundle.txt: " + firstDiff(gb.expected, gb.actual));
+
     // Observe-only guarantees, proven from the server's own request log.
     assert.strictEqual(server.requestsTo("news.rsfix.test", "/subscribe").length, 0, "form was never submitted");
     assert.strictEqual(server.requestsTo("news.rsfix.test", "/logout").length, 0, "logout link never followed");

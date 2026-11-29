@@ -42,7 +42,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
       mainFrameId: net.mainFrameId || null,
       channels: net.channels || [],
       targets: tg.targets || [], targetsByType: tg.byType || {}, popups: tg.popups || [],
-      frames: pg.frames || [], spaNavigations: pg.spaNavigations || [], lifecycle: pg.lifecycle || [], dialogs: pg.dialogs || [], windowOpens: pg.windowOpens || [], frameDoms: pg.frameDoms || [],
+      frames: pg.frames || [], spaNavigations: pg.spaNavigations || [], clientRedirects: pg.clientRedirects || [], lifecycle: pg.lifecycle || [], dialogs: pg.dialogs || [], windowOpens: pg.windowOpens || [], frameDoms: pg.frameDoms || [],
       diagnostics: { issues: dg.issues || [], logs: dg.logs || { counts: {}, samples: [] }, console: dg.console || { counts: {}, samples: [], total: 0 }, reports: dg.reports || [] },
       storage: { snapshots: stg.snapshots || [], writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
       scripts: { list: sc.scripts || [], counts: sc.counts || {}, stylesheets: sc.stylesheets || [], stylesheetCounts: sc.stylesheetCounts || {} },

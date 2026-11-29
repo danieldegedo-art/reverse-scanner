@@ -30,7 +30,8 @@ function createTargetsCollector() {
 }
 
 function createPageCollector() {
-  const frames = new Map(); const spa = []; const lifecycle = []; const dialogs = []; const frameDoms = []; const windowOpens = [];
+  const frames = new Map(); const spa = []; const lifecycle = []; const dialogs = []; const frameDoms = []; const windowOpens = []; const clientRedirects = [];
+  let step = 1;
   let mainFrameId = null, t0 = null;
   return {
     name: "page", version: 1,
@@ -49,13 +50,19 @@ function createPageCollector() {
         case "Page.lifecycleEvent": if (!sid && (!mainFrameId || p.frameId === mainFrameId) && /^(DOMContentLoaded|load|networkIdle|networkAlmostIdle|firstContentfulPaint|firstMeaningfulPaint)$/.test(p.name)) cap(lifecycle, 60, { name: p.name, t: t0 ? ev.t - t0 : null }); break;
         case "rs.dialog": dialogs.push({ type: p.type, dismissed: !!p.dismissed, sid }); break;
         case "Page.windowOpen": cap(windowOpens, 20, { url: p.url, userGesture: !!p.userGesture }); break;
+        case "rs.load.start": step = p.step || 1; break;
+        // Client-side redirects of the main frame: meta refresh, JavaScript
+        // (location / form), HTTP Refresh header - reported with their reason.
+        case "Page.frameRequestedNavigation":
+          if (!sid && (!mainFrameId || p.frameId === mainFrameId) && /^(metaTagRefresh|scriptInitiated|httpHeaderRefresh|formSubmissionGet|formSubmissionPost|pageBlockInterstitial|initialFrameNavigation)$/.test(p.reason || "") && !/^(about:|data:)/.test(p.url || "")) cap(clientRedirects, 30, { step, reason: p.reason, url: p.url, disposition: p.disposition || null, t: t0 ? ev.t - t0 : null });
+          break;
         case "rs.frameDom": cap(frameDoms, 20, { sid: p.sid, frameId: p.frameId, url: p.url, crossProcess: !!p.crossProcess, dom: p.result }); break;
         default: break;
       }
     },
     finalize() {
       const fl = Array.from(frames.values()).filter((f) => f.frameId !== mainFrameId).slice(0, 100);
-      return { status: "ok", data: { frames: fl, spaNavigations: spa, lifecycle, dialogs, windowOpens, frameDoms } };
+      return { status: "ok", data: { frames: fl, spaNavigations: spa, lifecycle, dialogs, windowOpens, frameDoms, clientRedirects: clientRedirects.filter((x) => x.reason !== "initialFrameNavigation") } };
     },
   };
 }

@@ -34,8 +34,10 @@ const OBSERVER_SOURCE = `(() => {
       return cover >= 30 && z >= 100 ? { cover, z } : null;
     } catch (e) { return null; }
   };
+  const hosts = [];
   const inspect = (el, kind) => {
     if (!el || el.nodeType !== 1) return;
+    if ((el.shadowRoot || el.tagName.indexOf("-") !== -1) && hosts.length < 40 && hosts.indexOf(el) === -1) hosts.push(el);
     const m = el.hasAttribute && el.hasAttribute("data-paywall") ? "data-paywall" : matchPaywallToken(sig(el));
     const ov = overlayInfo(el);
     const isDialog = el.tagName === "DIALOG" ? el.hasAttribute("open") : el.getAttribute && el.getAttribute("aria-modal") === "true";
@@ -68,7 +70,22 @@ const OBSERVER_SOURCE = `(() => {
     }
   });
   mo.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "id", "style", "open", "aria-modal", "data-paywall"] });
-  setInterval(checkLock, 500);
+  // Shadow DOM is invisible to the MutationObserver: re-check the open shadow
+  // roots of inserted custom elements for overlays and wall tokens.
+  const seenShadow = new WeakSet();
+  const scanShadow = () => {
+    for (const h of hosts) {
+      const sr = h.shadowRoot; if (!sr) continue;
+      let k = 0;
+      for (const c of sr.querySelectorAll("*")) {
+        if (k++ > 60) break;
+        if (seenShadow.has(c)) continue;
+        const m = matchPaywallToken(sig(c)); const ov = overlayInfo(c);
+        if (m || ov) { seenShadow.add(c); push({ t: now(), kind: "add", tag: h.tagName.toLowerCase() + "::shadow " + c.tagName.toLowerCase(), match: m || null, cover: ov ? ov.cover : null, z: ov ? ov.z : null, shadow: true }); }
+      }
+    }
+  };
+  setInterval(() => { checkLock(); scanShadow(); }, 500);
   return 1;
 })()
 //# sourceURL=__rs_scanner__/observer.js`;

@@ -91,9 +91,12 @@ const TEXTBLOCKS_SOURCE = `(() => {
             const x = Math.min(Math.max(r.left + r.width / 2, 1), vw - 1);
             const y = r.top + Math.min(r.height / 2, 20);
             if (y >= 0 && y <= vh) {
-              const top = document.elementFromPoint(x, y);
+              let top = document.elementFromPoint(x, y);
+              // Drill into open shadow roots (modals rendered in web components).
+              for (let k = 0; top && top.shadowRoot && k < 5; k++) { const inner = top.shadowRoot.elementFromPoint(x, y); if (!inner || inner === top) break; top = inner; }
+              const up = (e) => e.parentElement || (e.getRootNode && e.getRootNode().host) || null;
               if (top && top !== b && !b.contains(top)) {
-                for (let e = top; e && e !== document.body; e = e.parentElement) {
+                for (let e = top; e && e !== document.body; e = up(e)) {
                   const cs = getComputedStyle(e);
                   if ((cs.position === "fixed" || cs.position === "sticky") && (parseInt(cs.zIndex, 10) || 0) >= 1) { cls = "OBSCURED"; reason = "covered by overlay"; break; }
                 }
