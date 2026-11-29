@@ -24,6 +24,7 @@ const {
 const ru = (u) => redactUrl(u);
 const { buildSummary } = require("../analyzers/summary");
 const { loginVerdict: loginVerdictOf } = require("../model/evidence");
+const { renderPaywallSection } = require("./paywall-section");
 
 // Coverage helpers ----------------------------------------------------------
 function stepOf(data, pass, name) {
@@ -174,6 +175,10 @@ function buildReportModel(data) {
     const nl = pe.netlog;
     if (nl && nl.ok) push("  Chromium net log (" + (pe.label || "?") + "): " + nl.requests + " URL request(s), " + nl.hostCount + " host(s), " + nl.http2Sessions + " HTTP/2 and " + nl.quicSessions + " QUIC session(s)" + (nl.truncated ? " (log truncated)" : "") + "; raw log deleted after summarizing.");
   }
+  const tool = data.activeRequests || [];
+  push("  Requests made by the scanner itself (not by the page): " + (tool.length ? tool.length : "none"));
+  tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "")));
+  if (tool.length > 20) push("    ... and " + (tool.length - 20) + " more.");
   push("  Not captured: response bodies of never-ending streams (SSE/long-poll) until they");
   push("  complete, WebTransport payloads, anything that would require interacting with the page.");
 
@@ -257,6 +262,9 @@ function buildReportModel(data) {
       });
     }
   }
+
+  push("");
+  renderPaywallSection(push, data.paywall, { leakConfig: scan.config && scan.config.leakChannels });
 
   // ------------------------------- 5. Access states & content loading
   section("5. ACCESS STATES & CONTENT-LOADING (" + (sessionApplied ? "session vs guest" : "guest view only") + ")");
@@ -662,7 +670,9 @@ function buildReportModel(data) {
     if (rm.length) push("    " + rm.length + " removal(s) of text-bearing subtrees (" + rm.reduce((a, e) => a + (e.chars || 0), 0) + " chars total), first at +" + rm[0].t + " ms");
   } else if (mu) push("  DOM mutation timeline: NOT CAPTURED (observer not readable).");
   const shots = (auth.screenshots || []).filter((x) => x.ok);
-  if (shots.length) push("  Screenshots (320x225 JPEG, text not legible by design): " + shots.map((x) => x.when + "=" + x.sha256.slice(0, 12)).join(", ") + " (store/shots/)");
+  if (shots.length) push("  Screenshots (320 px wide JPEG of the viewport, text not legible by design): " + shots.map((x) => x.when + "=" + x.sha256.slice(0, 12)).join(", ") + " (store/shots/)");
+  const shotFails = (auth.screenshots || []).filter((x) => !x.ok);
+  if (shotFails.length) push("  Screenshots NOT CAPTURED: " + shotFails.map((x) => x.when + " (" + String(x.error || "unknown").slice(0, 80) + ")").join(", "));
   if (auth.env && auth.env.userAgent) push("  User agent presented: " + auth.env.userAgent);
   if (dom.inlineSourceMaps && dom.inlineSourceMaps.length) push("  Inline sourceMappingURL references: " + dom.inlineSourceMaps.map((m) => (m.startsWith("data:") ? "(inline data: URI)" : ru(m))).join(", "));
   if (dom.errors && dom.errors.length) push("  In-page analyzer non-fatal errors: " + dom.errors.slice(0, 8).join(" | "));

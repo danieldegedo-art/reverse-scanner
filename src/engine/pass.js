@@ -35,6 +35,9 @@ const { extractPostKeys } = require("../shared/capture-helpers");
 const { DOMSCAN_SOURCE } = require("../collectors/inpage/domscan");
 const { GLOBALS_PROBE_SOURCE } = require("../collectors/inpage/globals-probe");
 const { OBSERVER_SOURCE, OBSERVER_READ_SOURCE, OBSERVER_WORLD_ID } = require("../collectors/inpage/observer");
+const { TEXTBLOCKS_SOURCE } = require("../collectors/inpage/textblocks");
+const { vendorDomSource, vendorGlobalsSource } = require("../collectors/inpage/vendor-probe");
+const { VENDOR_SELECTORS, VENDOR_GLOBALS } = require("../analyzers/paywall-vendors");
 const { hardenPartition } = require("../app/security");
 const sessionLib = require("../sessions/apply");
 const { scrubSecrets } = require("../analyzers/secrets/patterns");
@@ -115,6 +118,9 @@ async function runPass(ctx, spec) {
   const bodyState = new Map();
   const routes = new Map(); // sid -> { mux, cdpSid, type }
   const wsFrameScans = new Map();
+  // Paywall text accounting, in memory only: keyed shingles per load (in-page
+  // blocks) and per response body (documents, JSON). Dropped with the scan.
+  const textMem = { loads: [], bodies: new Map() };
   let totalBodyBytes = 0, bodiesQueued = 0, consoleCount = 0, popupCount = 0, handlerErrors = 0;
   const childWindows = [];
 
@@ -136,9 +142,9 @@ async function runPass(ctx, spec) {
 
   emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live });
   const ses = session.fromPartition(partition);
-  const ua = cleanUserAgent();
+  const ua = spec.userAgent || cleanUserAgent();
   try { ses.setUserAgent(ua); } catch (e) {}
-  emit("rs.env", { userAgent: ua, partitionKind: live ? "live session partition" : partition.startsWith("persist:") ? "persistent" : "in-memory" });
+  emit("rs.env", { userAgent: ua, leakChannel: spec.leakChannel || null, scriptsDisabled: !!spec.scriptsDisabled, partitionKind: live ? "live session partition" : partition.startsWith("persist:") ? "persistent" : "in-memory" });
   hardenPartition(ses, {
     permission: (d) => emit("rs.permission", { kind: d.kind, permission: d.permission, origin: d.origin ? redactUrl(d.origin) : null }),
     download: (d) => emit("rs.download", { url: redactUrl(d.url), mime: d.mime, filename: String(d.filename || "").slice(0, 120) }),
@@ -165,9 +171,13 @@ async function runPass(ctx, spec) {
 
   const win = new BrowserWindow({
     show: false, width: 1280, height: caps.viewportHeight || 900,
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false },
+    // Offscreen rendering: the page renders and paints (lifecycle paint events,
+    // screenshots) without any on-screen window. 30 fps keeps requestAnimationFrame
+    // unthrottled for page logic while sparing the CPU of older machines.
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: caps.offscreen !== false },
   });
   win.webContents.setAudioMuted(true);
+  if (caps.offscreen !== false) { try { win.webContents.setFrameRate(caps.offscreenFps || 30); } catch (e) {} }
 
   // ---- body capture --------------------------------------------------------
   function bodyEvent(rec, outcome, bodyStatus, extra) {
@@ -201,9 +211,11 @@ async function runPass(ctx, spec) {
       let truncated = false;
       if (text.length > caps.maxBodyBytes) { truncated = true; text = text.slice(0, caps.maxBodyBytes); }
       totalBodyBytes += text.length;
-      const r = await ctx.pool.run({ op: "body", text, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", storeRoot: ctx.storeRoot });
+      const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
+      const r = await ctx.pool.run({ op: "body", text, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null });
       text = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
+      if (r.mem) { textMem.bodies.set(rec.requestId, Object.assign(r.mem, { step: rec.step || 1, isDocument: !!rec.isDocument, baseUrl: raw })); delete r.mem; }
       let mapRef = null;
       if (r.sourceMapRef && r.sourceMapRef !== "data:[inline]") {
         try { const abs = new URL(r.sourceMapRef, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: /css/i.test(rec.mimeType || "") ? "css comment" : "js comment", from: rec.url }); mapRef = redactUrl(abs); } catch (e) {}
@@ -212,7 +224,7 @@ async function runPass(ctx, spec) {
       if (hdr && !/^\[REDACTED/.test(hdr)) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
         via, truncated, sha256: r.sha256, sri384: r.sri384, size: r.size, stored: !!r.stored, topKeys: r.topKeys || [],
-        sourceMapRef: mapRef, inlineMap: r.inlineMap || null, hitCount: (r.hits || []).length,
+        sourceMapRef: mapRef, inlineMap: r.inlineMap || null, hitCount: (r.hits || []).length, content: r.content || null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
@@ -370,6 +382,8 @@ async function runPass(ctx, spec) {
 
   // Load about:blank FIRST so a renderer exists before CDP domains are enabled.
   try { await loadWithTimeout(win, "about:blank", 8000); } catch (e) {}
+  // Warm up the hidden window's display surface so the first screenshot works.
+  if (caps.screenshots !== false) { try { await withTimeout(win.webContents.capturePage(undefined, { stayHidden: true }), 3000, null); } catch (e) {} }
 
   const mux = new CdpMux(win.webContents);
   try { mux.attach(); attached = true; step("debugger", "ok"); }
@@ -381,6 +395,7 @@ async function runPass(ctx, spec) {
     step("network", dres["Network.enable"]);
     step("page", dres["Page.enable"]);
     step("domains", Object.values(dres).every((v) => v === "ok") ? "ok" : "partial", dres);
+    if (spec.scriptsDisabled) step("scriptsDisabled", cdpStatus(await mux.send("Emulation.setScriptExecutionDisabled", { value: true }, { timeoutMs: 3000 })));
     await mux.send("Network.enableReportingApi", { enable: true }, { timeoutMs: 3000 });
     await mux.send("ServiceWorker.enable", {}, { timeoutMs: 3000 });
     const tree = await mux.send("Page.getFrameTree", {}, { timeoutMs: 5000 });
@@ -402,13 +417,23 @@ async function runPass(ctx, spec) {
 
   const shoot = async (when) => {
     if (!attached || caps.screenshots === false) return;
-    // 25% scale JPEG: shows layout, overlays and walls; text is not legible.
-    const r = await mux.send("Page.captureScreenshot", { format: "jpeg", quality: 40, clip: { x: 0, y: 0, width: 1280, height: 900, scale: 0.25 } }, { timeoutMs: 5000 });
-    if (!r || !r.data) { emit("rs.screenshot", { when, ok: false, error: (r && (r.__error || (r.__timeout && "timeout"))) || "no data" }); return; }
-    const buf = Buffer.from(r.data, "base64");
+    // 320 px wide JPEG of the viewport: shows layout, overlays and walls; text
+    // is not legible. Electron's capturePage() is used instead of CDP
+    // Page.captureScreenshot, whose clip/scale path can abort the Electron 28
+    // main process (SIGTRAP) on some pages.
+    let img = null, err = null;
+    // A hidden window may not have a display surface yet: invalidate and retry.
+    for (let k = 0; k < 3 && (!img || img.isEmpty()); k++) {
+      if (k) { try { win.webContents.invalidate(); } catch (e) {} await new Promise((r) => setTimeout(r, 250 * k)); }
+      try { img = await withTimeout(win.webContents.capturePage(undefined, { stayHidden: true }), 5000, null); err = null; } catch (e) { err = e.message; img = null; }
+    }
+    if (!img || img.isEmpty()) { emit("rs.screenshot", { when, ok: false, error: err || (img ? "empty image" : "timeout") }); return; }
+    const small = img.resize({ width: 320, quality: "good" });
+    const buf = small.toJPEG(40);
+    const size = small.getSize();
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
     try { const dir = path.join(ctx.storeRoot, "shots"); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, sha + ".jpg"), buf); } catch (e) {}
-    emit("rs.screenshot", { when, ok: true, sha256: sha, bytes: buf.length, width: 320, height: 225 });
+    emit("rs.screenshot", { when, ok: true, sha256: sha, bytes: buf.length, width: size.width, height: size.height });
   };
 
   // ---- loads 1..N in the same partition (meters accumulate) ----------------
@@ -479,6 +504,22 @@ async function runPass(ctx, spec) {
     }
     step("domscan" + sfx, domStatus);
     dom = null;
+
+    // Article text blocks with per-block visibility: reduced at once to
+    // counts (journaled) + keyed shingles (memory only). Text is dropped.
+    if (!fault("domscan")) {
+      let tb = null;
+      try { tb = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: TEXTBLOCKS_SOURCE }], false), caps.domscanTimeoutMs, null); } catch (e) { tb = { ok: false, errors: [e.message] }; }
+      const red = await ctx.pool.run({ op: "blocks", blocks: tb || { ok: false, errors: ["text block scan timeout"] }, contentKey: ctx.contentKey });
+      tb = null;
+      if (red && red.mem) textMem.loads.push(Object.assign(red.mem, { step: i }));
+      const tc = (red && red.content) || { ok: false, errors: [(red && red.error) || "reduction failed"] };
+      emit("rs.text", Object.assign({ step: i }, tc));
+      step("textBlocks" + sfx, tc.ok ? "ok" : "failed: " + ((tc.errors && tc.errors[0]) || "unknown"));
+      const vd = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: vendorDomSource(VENDOR_SELECTORS) }], false).catch(() => null), 4000, null);
+      const vg = spec.scriptsDisabled ? null : await withTimeout(win.webContents.executeJavaScript(vendorGlobalsSource(VENDOR_GLOBALS), false).catch(() => null), 4000, null);
+      emit("rs.vendor", { step: i, dom: vd, globals: vg, domOk: !!vd, globalsOk: Array.isArray(vg) });
+    }
 
     // Mutation timeline of this load (the observer is re-injected per document).
     if (attached) {
@@ -613,13 +654,16 @@ async function runPass(ctx, spec) {
     step("netLog", nl.ok ? "ok" : "failed: " + (nl.error || "unknown"), nl.ok ? { requests: nl.requests, hosts: nl.hostCount } : null);
   }
   try { ses.cookies.removeListener("changed", onCookie); } catch (e) {}
+  // A live (persistent) session partition keeps no HTTP cache of what the
+  // scan loaded (article pages, API responses) on disk.
+  if (live) { try { await withTimeout(ses.clearCache(), 5000, null); } catch (e) {} }
 
   for (const cw of childWindows) { try { cw.destroy(); } catch (e) {} }
   if (attached) { try { await mux.send("Network.disable", {}, { timeoutMs: 4000 }); } catch (e) {} mux.detach(); }
   try { win.destroy(); } catch (e) {}
   emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null });
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

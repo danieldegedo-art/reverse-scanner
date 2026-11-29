@@ -172,4 +172,19 @@ function createExtrasCollector() {
   };
 }
 
-module.exports = { createTargetsCollector, createPageCollector, createDiagnosticsCollector, createStorageCollector, createScriptsCollector, createExtrasCollector };
+// Paywall content accounting per load (counts only; shingles never journaled)
+// and vendor probes (catalog selectors / globals present).
+function createContentCollector() {
+  const text = [], vendor = [];
+  return {
+    name: "content", version: 1,
+    onEvent(ev) {
+      const p = ev.p || {};
+      if (ev.m === "rs.text") text.push(p);
+      else if (ev.m === "rs.vendor") vendor.push(p);
+    },
+    finalize() { return { status: "ok", data: { text, vendor } }; },
+  };
+}
+
+module.exports = { createContentCollector, createTargetsCollector, createPageCollector, createDiagnosticsCollector, createStorageCollector, createScriptsCollector, createExtrasCollector };

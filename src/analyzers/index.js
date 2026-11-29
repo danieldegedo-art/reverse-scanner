@@ -15,6 +15,7 @@ const auth = require("./auth-context");
 const summary = require("./summary");
 const coverage = require("./coverage");
 const sessionVerdict = require("./session-verdict");
+const paywall = require("./paywall");
 
 // Static, ordered list. `after` documents dependencies on other analyzers' facts.
 const ANALYZERS = [
@@ -22,6 +23,7 @@ const ANALYZERS = [
   { id: "secrets", version: 2, after: [], run: secrets.run },
   { id: "summary", version: 1, after: ["auth-context", "secrets"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
   { id: "session-verdict", version: 1, after: [], run: sessionVerdict.run },
+  { id: "paywall", version: 1, after: [], run: paywall.run },
   { id: "coverage", version: 1, after: [], run: coverage.run },
 ];
 

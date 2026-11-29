@@ -10,6 +10,9 @@ const secrets = require("../analyzers/secrets/patterns");
 const { BlobStore, storable } = require("../store/blobstore");
 const { topLevelKeys, findSourceMapRef, decodeDataUri } = require("../shared/capture-helpers");
 const { redactUrl } = require("../redact/mask");
+const content = require("../analyzers/content/text");
+const { VENDORS } = require("../analyzers/paywall-vendors");
+const HTML_MARKERS = VENDORS.filter((v) => v.html).map((v) => ({ id: v.id, re: v.html.source, flags: v.html.flags }));
 
 const stores = new Map();
 function storeFor(root) {
@@ -66,6 +69,11 @@ function runTask(t) {
   if (t.op === "text") {
     return { hits: secrets.scanText(text, t.label) };
   }
+  if (t.op === "blocks") {
+    // In-page text blocks: counts + in-memory shingles (text is dropped here).
+    const r = content.analyzeBlocks(t.blocks, { key: t.contentKey });
+    return { content: r.out, mem: r.mem };
+  }
   if (t.op === "sourcemap") {
     const h = hashes(text);
     const r = analyzeMap(text, t.label);
@@ -79,6 +87,8 @@ function runTask(t) {
   const isJs = /javascript|ecmascript/i.test(t.mime || "") || /\.m?js(\?|$)/i.test(t.url || "");
   const isCss = /css/i.test(t.mime || "");
   const isJson = /json/i.test(t.mime || "");
+  const isHtml = /html/i.test(t.mime || "");
+  const isFeed = !isHtml && /(rss|atom|xml)/i.test(t.mime || "");
   const raw = secrets.scanText(text, t.label, { spans: true });
   const out = Object.assign({}, h, { hits: stripSpans(raw), stored: false, topKeys: [], sourceMapRef: null, inlineMap: null });
   if (isJson) out.topKeys = topLevelKeys(text);
@@ -95,6 +105,15 @@ function runTask(t) {
     } else if (ref) {
       out.sourceMapRef = ref; // relative or absolute; resolved and redacted by the caller
     }
+  }
+  // Paywall content accounting (counts + in-memory shingles only).
+  if (t.contentKey && (isHtml || isJson || isFeed)) {
+    try {
+      const r = isHtml ? content.analyzeHtml(text, { key: t.contentKey, htmlMarkers: HTML_MARKERS })
+        : isFeed ? Object.assign(content.analyzeHtml(content.feedToHtml(text), { key: t.contentKey }), {}) : content.analyzeJson(text, { key: t.contentKey });
+      if (isFeed) r.out.kind = "feed";
+      out.content = r.out; out.mem = r.mem;
+    } catch (e) { out.content = { error: String(e && e.message || e).slice(0, 160) }; }
   }
   const store = storeFor(t.storeRoot);
   if (store && storable(t.mime, t.kind)) {

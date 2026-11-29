@@ -31,6 +31,7 @@ Verify every finding before acting on it.
     * Profile "Standard": 1 load(s) of the target URL per state (guest-primary); no crawling, no endpoint guessing, no fuzzing.
     * No guest comparison: without a saved session the primary load already is the guest view.
     * Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.
+    * Paywall text accounting uses counts and per-run keyed hashes of 8-word shingles held in memory only; no article text is written to disk.
     * Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs/bodies and first-party source maps.
 
 2. CAPTURE COVERAGE & LIMITS
@@ -46,6 +47,7 @@ Verify every finding before acting on it.
     settle:         ok (waitedMs=<MS>, pendingAtEnd=0, longLived=0)
     globalsProbe:   ok
     domscan:        ok
+    textBlocks:     ok
     mutationTimeline:ok
     loads:          ok (requested=1, completed=1)
     frameScans:     ok (frames=0, scanned=0, failed=0, cap=12)
@@ -62,6 +64,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 5 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Chromium net log (guest-primary): <N> URL request(s), <N> host(s), <N> HTTP/2 and <N> QUIC session(s); raw log deleted after summarizing.
+  Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
 
@@ -88,6 +91,60 @@ Verify every finding before acting on it.
   Overlay/blocking elements (fixed, high z-index, >40% viewport): 0
   Blurred content elements (CSS filter: blur): 0
   Line-clamped elements (-webkit-line-clamp): 0
+
+  PAYWALL VERDICT (claims; status = CONFIRMED / INFERRED / UNKNOWN / CONTRADICTED):
+    C1 Paywall present                      [INFERRED] no paywall observed
+        note: 1 guest load(s), no wall signal, no paywall markup or vendor
+    C2 Vendor                               [INFERRED] no catalog vendor matched (custom or unknown implementation)
+    C3 Mechanic                             [INFERRED] no wall in 1 guest load(s)
+        note: one guest load only - a meter cannot be observed (use 2+ loads)
+    C4 Enforcement location                 [INFERRED] no wall observed for the guest
+        note: no subscriber reference
+    C5 Content leak to guests               [INFERRED] no leak observed for the guest
+        note: capped at INFERRED: no subscriber session as reference
+    C6 Structured-data consistency          [INFERRED] no JSON-LD access markup
+    C7 Caching risk on premium responses    [UNKNOWN] NOT DETERMINED
+        not determined: no session state - personalized/premium responses cannot be identified
+    C8 Crawler cloaking                     [UNKNOWN] NOT DETERMINED
+        not determined: crawler user-agent load not run (opt-in leak channel)
+  Subscriber reference: none (no session state) -> leak and enforcement claims are capped at INFERRED.
+
+  Paywall / identity / billing / consent vendors (catalog; CONFIRMED needs >= 2 independent signal classes):
+    No catalog vendor matched.
+
+  Text accounting per state x load (words; % columns = share of the subscriber's visible text,
+  matched by per-run keyed 8-word shingle hashes held in memory only):
+    state               load rawHTML DOM    visible hidden clip  cover | raw%  DOM%  vis%  hydr% ld%
+    guest-primary       1    184     184    184     0      0     0     | -     -     -     -     -
+    Article container: <article> (html>body>article)
+  Guest channels vs subscriber text (load 1):
+    * raw server HTML                   shingles 30     not visible 0
+    * post-JS DOM                       shingles 30     not visible 0
+    * hydration/state blobs             shingles 0      not visible 0
+    * JSON-LD articleBody               shingles 0      not visible 0
+    * <noscript>                        shingles 0      not visible 0
+
+  Hydration / state blobs in the main document:
+    none detected (raw HTML ok)
+  Structured data (schema.org / Google paywalled-content markup):
+    no JSON-LD access markup found
+  Wall timing (mutation timeline, ms after document commit):
+    guest-primary load 1:     no wall 
+
+  Content delivery (subscriber reference): NOT DETERMINED (needs a logged-in subscriber session as reference)
+  Decision / meter / entitlement APIs (observed):
+    none observed
+  Meter observation across loads (no wall in 1 guest load(s)):
+    guest-primary:        #1 open
+    note: one guest load only - a meter cannot be observed (use 2+ loads)
+  Entitlement / access flags readable by page scripts:
+    none found (hydration blobs, JSON responses, storage, non-HttpOnly cookies)
+  Wall classification: no wall type determined
+  Meta & header signals:
+    none (no 402, X-Robots-Tag, robots meta, content tier or Next.js middleware headers on main documents)
+  Caching of premium / personalized responses: NOT DETERMINED (no session state - personalized/premium responses cannot be identified)
+
+  Leak channels (opt-in; counts and keyed hashes only, never content): not enabled
 
 5. ACCESS STATES & CONTENT-LOADING (guest view only)
 ------------------------------------------------------------------------------
@@ -190,7 +247,7 @@ Verify every finding before acting on it.
 18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
 ------------------------------------------------------------------------------
   DOM mutation timeline (isolated-world observer, ms after navigation start): 0 event(s)
-  Screenshots (320x225 JPEG, text not legible by design): <SHOTS>
+  Screenshots (320 px wide JPEG of the viewport, text not legible by design): <SHOTS>
   User agent presented: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.291 Safari/537.36
 
 ==============================================================================

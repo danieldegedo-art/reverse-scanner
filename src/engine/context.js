@@ -12,6 +12,7 @@
 //   ctx.activeRequests         requests the TOOL made itself (listed in the report)
 
 const path = require("path");
+const crypto = require("crypto");
 const { createScanDir } = require("../store/scandir");
 const { Journal } = require("../store/journal");
 const { Pool } = require("../workers/pool");
@@ -46,6 +47,8 @@ function createScanContext(opts) {
       return { run: (task) => pool.run(saltHex ? Object.assign({ salt: saltHex }, task) : task), close: () => pool.close(), stats: pool.stats };
     })(),
     saltStable: !!o.saltStable,
+    // Per-run key for content shingles (paywall text accounting). Memory only.
+    contentKey: crypto.randomBytes(32).toString("hex"),
     scanJournal: new Journal(path.join(scanDir.dir, "scan.ndjson"), { maxBytes: caps.journalMaxBytes }),
     activeRequests: [],
     diagnostics: [],

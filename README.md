@@ -23,6 +23,20 @@ npm start
 2. **Scan** – enter the paywalled URL, tick "I am authorized to test <host>"
    (required), press Start, then download the report.
 
+Paywall analysis (report section 4) gives eight claims (C1-C8: paywall present,
+vendor, mechanic, enforcement location, leak, structured-data consistency,
+caching risk, crawler cloaking), each CONFIRMED / INFERRED / UNKNOWN /
+CONTRADICTED with its evidence. Text is compared across states with per-run
+keyed hashes of 8-word shingles held in memory only: no article text is ever
+written to disk. Without a logged-in subscriber session, leak claims stop at
+INFERRED.
+
+Opt-in checks (off by default, under "Opt-in checks"): leak channels - a load
+with JavaScript disabled, a load declaring a crawler user agent, and the page's
+own advertised alternates (AMP / feed / print). They need a separate per-site
+authorization tick, record counts only, and every extra request is listed in
+the report.
+
 Security: every renderer is sandboxed, the UI is served from `app://ui/`,
 scan windows deny popups, permissions and downloads (each is recorded as
 evidence), and the structural DOM scan runs in an isolated JavaScript world so

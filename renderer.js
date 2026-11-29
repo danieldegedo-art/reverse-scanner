@@ -8,9 +8,10 @@ const els = {
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
   log: $("log"), history: $("history"),
+  optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
-let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] } };
+let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] }, leakChannels: { noJs: false, crawlerUa: false, alternates: false } };
 let lastScanId = null;
 const tree = new Map(); // pass -> Map(load -> { phase, status })
 
@@ -34,6 +35,7 @@ async function persistSettings() {
   settings.profile = els.profile.value;
   settings.loads = els.loads.value ? parseInt(els.loads.value, 10) : null;
   settings.scope = { extraFirstPartyHosts: els.extraHosts.value.split(/[\s,]+/).filter(Boolean) };
+  settings.leakChannels = { noJs: els.optNoJs.checked, crawlerUa: els.optCrawlerUa.checked, alternates: els.optAlternates.checked };
   try { const r = await window.scanner.saveSettings(settings); if (r && r.settings) settings = r.settings; } catch (e) {}
 }
 
@@ -113,6 +115,7 @@ function updateStart() {
   const url = normalizeUrl(els.targetUrl.value);
   let host = null; try { host = url ? new URL(url).hostname : null; } catch (e) {}
   els.authText.textContent = host ? "I am authorized to test " + host + "." : "I am authorized to test this site.";
+  els.leakAuthText.textContent = host ? "I am authorized to run leak-channel checks on " + host + "." : "I am authorized to run leak-channel checks on this site.";
   els.btnStart.disabled = appState === "SCANNING" || !url || !els.authorized.checked;
   els.btnCancel.classList.toggle("hidden", appState !== "SCANNING");
 }
@@ -148,7 +151,7 @@ function confirmLogin() { if (appState !== "LOGIN_WAIT") return; log("Saving ses
 els.btnConfirm.addEventListener("click", confirmLogin);
 els.targetUrl.addEventListener("input", updateStart);
 els.authorized.addEventListener("change", updateStart);
-for (const x of [els.profile, els.loads, els.extraHosts]) x.addEventListener("change", persistSettings);
+for (const x of [els.profile, els.loads, els.extraHosts, els.optNoJs, els.optCrawlerUa, els.optAlternates]) x.addEventListener("change", persistSettings);
 
 els.btnStart.addEventListener("click", async () => {
   if (appState === "SCANNING") return;
@@ -162,7 +165,9 @@ els.btnStart.addEventListener("click", async () => {
   setState("SCANNING");
   log("Starting scan of " + url, "info");
   let res;
-  try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, settings }); } catch (e) { res = { success: false, error: e.message }; }
+  const leakOn = settings.leakChannels && (settings.leakChannels.noJs || settings.leakChannels.crawlerUa || settings.leakChannels.alternates);
+  if (leakOn && !els.leakAuthorized.checked) log("Leak-channel checks are selected but not authorized for this site - they will be skipped.", "warn");
+  try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, leakAuthorized: !!els.leakAuthorized.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start scan: " + res.error, "error"); setState("IDLE"); }
 });
 els.btnCancel.addEventListener("click", async () => { log("Cancelling - finishing the current step and reporting partial results...", "warn"); await window.scanner.cancelScan(); });
@@ -212,6 +217,8 @@ document.addEventListener("keydown", (e) => {
   els.profile.value = settings.profile || "standard";
   els.loads.value = settings.loads || "";
   els.extraHosts.value = ((settings.scope && settings.scope.extraFirstPartyHosts) || []).join(", ");
+  const lc = settings.leakChannels || {};
+  els.optNoJs.checked = !!lc.noJs; els.optCrawlerUa.checked = !!lc.crawlerUa; els.optAlternates.checked = !!lc.alternates;
   await refreshSessions();
   refreshHistory();
   updateStart();

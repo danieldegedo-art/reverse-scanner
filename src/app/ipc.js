@@ -25,6 +25,8 @@ function cleanSettings(a) {
     includeGuest: o.includeGuest !== false,
     selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
     scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
+    // Opt-in leak channels: off unless explicitly true.
+    leakChannels: { noJs: !!(o.leakChannels && o.leakChannels.noJs === true), crawlerUa: !!(o.leakChannels && o.leakChannels.crawlerUa === true), alternates: !!(o.leakChannels && o.leakChannels.alternates === true) },
   };
 }
 
@@ -101,6 +103,8 @@ function registerIpc(app) {
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller,
         authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
+        // Per-domain attestation for the opt-in leak channels (per scan, never persisted).
+        leakChannels: Object.assign({}, settings.leakChannels, { ack: a.leakAuthorized === true ? { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" } : null }),
       });
       if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
       else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });

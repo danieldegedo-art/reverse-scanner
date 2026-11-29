@@ -17,11 +17,28 @@ const { redactUrl } = require("../redact/mask");
 const { guardStats, resetGuardStats } = require("../redact/guard");
 const { resolveProfile } = require("./profiles");
 const { setFingerprintSalt } = require("../analyzers/secrets/patterns");
+const { computeTextOverlap, advertisedAlternates } = require("./content-overlap");
+const { registrableDomain: regDomain } = require("../shared/psl");
 
 const slug = (s) => String(s || "session").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "session";
 
 const SCAN_PARTITION = "rs-scan";   // in-memory, cleared each pass
 const GUEST_PARTITION = "rs-guest"; // in-memory, no session applied
+const LEAK_PARTITION = "rs-leak";   // in-memory, opt-in leak-channel loads
+
+// Opt-in leak channels (off by default; per-domain attestation required).
+// Counts and keyed hashes only - never content.
+const CRAWLER_UA = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
+const MAX_ALTERNATES = 3;
+
+function leakChannelPlan(o, target) {
+  const lc = o.leakChannels || {};
+  const wanted = ["noJs", "crawlerUa", "alternates"].filter((k) => lc[k]);
+  if (!wanted.length) return { wanted, authorized: false, reason: "not enabled (opt-in)" };
+  const ack = lc.ack || {};
+  if (!ack.acknowledged || String(ack.host || "").toLowerCase() !== target.hostname.toLowerCase()) return { wanted, authorized: false, reason: "no leak-channel authorization for " + target.hostname };
+  return { wanted, authorized: true, ack: { host: target.hostname, acknowledged: true, at: ack.at || new Date().toISOString(), by: ack.by || "operator" } };
+}
 
 function sessionInfoOf(state, rec, mode) {
   if (!state && !rec) return null;
@@ -86,6 +103,7 @@ async function performScan(targetUrl, emit, opts) {
   const exportState = first ? first.exportState : null;
   const mode = first ? first.mode : null;
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
+  const leakPlan = leakChannelPlan(o, target);
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
     tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox" },
@@ -93,7 +111,8 @@ async function performScan(targetUrl, emit, opts) {
     sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
     config: { profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
-      scope: o.scope || null },
+      scope: o.scope || null,
+      leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
     fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)" },
@@ -134,6 +153,41 @@ async function performScan(targetUrl, emit, opts) {
       } catch (e) { emitScan("rs.diag", { text: "Guest pass failed: " + e.message }); }
     }
     if (!passes.length) throw new Error(ctx.signal.aborted ? "scan cancelled before any pass completed" : "no pass completed");
+
+    // 2) Opt-in leak channels: a no-JS load, a load declaring a crawler user
+    //    agent, and the page's own advertised alternates (first party only).
+    if (leakPlan.wanted.length && !leakPlan.authorized) ctx.progress("Leak-channel checks requested but skipped: " + leakPlan.reason + ".", "warn");
+    if (leakPlan.authorized && !ctx.signal.aborted) {
+      const runLeak = async (label, channel, url, extra) => {
+        if (ctx.signal.aborted) return;
+        ctx.progress("Leak channel \"" + channel + "\" (opt-in): " + redactUrl(url), "info");
+        emitScan("rs.active", { url: redactUrl(url), purpose: "leak channel: " + channel + " (opt-in, authorized for " + target.hostname + ")", status: null });
+        try {
+          const pr = await runPass(ctx, Object.assign({ label, partition: LEAK_PARTITION, useSession: false, state: null, targetUrl: url, loads: 1, betweenLoadsMs: 0, leakChannel: channel }, extra || {}));
+          emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
+          const evl = passEvidence(pr.label, pr.collectors, pr.journal);
+          passes.push(evl); raws.push(pr);
+          emitScan("rs.leak", { label, channel, url: redactUrl(url), status: evl.evidence.status, ok: !!evl.evidence.reachable });
+        } catch (e) { emitScan("rs.leak", { label, channel, url: redactUrl(url), ok: false, error: e.message }); }
+      };
+      if (leakPlan.wanted.includes("noJs")) await runLeak("leak-nojs", "no-js", targetUrl, { scriptsDisabled: true });
+      if (leakPlan.wanted.includes("crawlerUa")) await runLeak("leak-crawler-ua", "crawler-ua", targetUrl, { userAgent: CRAWLER_UA });
+      if (leakPlan.wanted.includes("alternates")) {
+        const gi = passes.findIndex((x) => /^guest/.test(x.label));
+        const src = gi >= 0 ? gi : 0;
+        const alts = advertisedAlternates(passes[src], raws[src]);
+        const reg = regDomain(target.hostname);
+        const firstParty = alts.filter((a) => { try { const u = new URL(a.url); return /^https?:$/.test(u.protocol) && regDomain(u.hostname) === reg; } catch (e) { return false; } });
+        const seen = new Set();
+        const pick = firstParty.filter((a) => { if (seen.has(a.url) || a.url === targetUrl) return false; seen.add(a.url); return true; }).slice(0, MAX_ALTERNATES);
+        emitScan("rs.leak.alternates", { advertised: alts.length, firstParty: firstParty.length, loaded: pick.length, cap: MAX_ALTERNATES, kinds: alts.map((a) => a.kind) });
+        for (let k = 0; k < pick.length; k++) await runLeak("leak-alt-" + (k + 1) + "-" + pick[k].kind, "alternate:" + pick[k].kind, pick[k].url);
+      }
+    }
+
+    // Cross-state text overlap (counts only; shingles stay in memory).
+    try { emitScan("rs.textOverlap", computeTextOverlap(passes, raws)); }
+    catch (e) { emitScan("rs.textOverlap", { error: e.message, reference: null, passes: [] }); }
     const ev1 = passes[0], p1 = raws[0];
     const sessionApplied = !!(state && ev1.evidence.sessionRestore && ev1.evidence.sessionRestore.applied > 0);
     if (ev1.evidence.loadError) emitScan("rs.diag", { text: "Primary navigation error: " + ev1.evidence.loadError });
@@ -151,6 +205,7 @@ async function performScan(targetUrl, emit, opts) {
         "Profile \"" + prof.label + "\": " + prof.loads + " load(s) of the target URL per state (" + passes.map((x) => x.label).join(", ") + "); no crawling, no endpoint guessing, no fuzzing.",
         usable.length && includeGuest ? "A guest state with identical capture and timing for access comparison." : usable.length ? "No guest comparison (deselected)." : "No guest comparison: without a saved session the primary load already is the guest view.",
         "Network, DOM, storage and response bodies (any status, text types) captured via Chrome DevTools Protocol.",
+        "Paywall text accounting uses counts and per-run keyed hashes of 8-word shingles held in memory only; no article text is written to disk.",
         "Secrets scanned from captured bodies (HTML incl. inline scripts), DOM inline scripts, storage values, request URLs/bodies and first-party source maps.",
       ],
     });

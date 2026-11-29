@@ -76,7 +76,7 @@ test("capture engine completeness (multi fixture over HTTPS)", { skip, timeout: 
     const s18 = section(r, 18);
     assert.match(s18, /first wall\/overlay insertion at \+\d+ ms: <div> token 'paywall'/);
     assert.match(s18, /scroll lock \(overflow:hidden on body\)/);
-    assert.match(s18, /Screenshots \(320x225 JPEG/);
+    assert.match(s18, /Screenshots \(320 px wide JPEG/);
     assert.match(s18, /Browser-reported issues \(Audits\)/);
     assert.match(section(r, 2), /Request coverage \(guest-primary\): CDP saw \d+ of \d+ requests/);
     assert.match(section(r, 2), /Chromium net log \(guest-primary\): \d+ URL request/);

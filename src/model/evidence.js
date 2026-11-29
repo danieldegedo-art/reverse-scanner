@@ -18,7 +18,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
   const end = ps.end || {};
   const dom = ps.dom || null;
   const d = (name) => (collectorsOut[name] && collectorsOut[name].data) || {};
-  const tg = d("targets"), pg = d("page"), dg = d("diagnostics"), stg = d("storage"), sc = d("scripts"), ex = d("extras");
+  const tg = d("targets"), pg = d("page"), dg = d("diagnostics"), stg = d("storage"), sc = d("scripts"), ex = d("extras"), ct = d("content");
   const reachable = !!(end.navOk && !end.navTimedOut && net.mainStatus != null);
   return {
     label,
@@ -47,6 +47,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
       storage: { snapshots: stg.snapshots || [], writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
       scripts: { list: sc.scripts || [], counts: sc.counts || {}, stylesheets: sc.stylesheets || [], stylesheetCounts: sc.stylesheetCounts || {} },
       backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, mutationsByLoad: ex.mutationsByLoad || [], screenshots: ex.screenshots || [], env: ex.env || null,
+      text: ct.text || [], vendorProbe: ct.vendor || [],
       loads: (ps.domSteps || []).map((x) => Object.assign({}, x, { document: (net.documentsByLoad || {})[x.step] || null })),
     },
     coverage: ps.coverage || { pass: label, steps: {} },
@@ -56,7 +57,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
 }
 
 function reduceScanEvents(events) {
-  const out = { meta: null, end: null, passes: [], sourceMaps: { results: [], overCap: 0, skippedThirdParty: [], error: null, hits: [] }, diagnostics: [], activeRequests: [] };
+  const out = { meta: null, end: null, passes: [], sourceMaps: { results: [], overCap: 0, skippedThirdParty: [], error: null, hits: [] }, diagnostics: [], activeRequests: [], textOverlap: null, leakChannels: [], leakAlternates: null };
   for (const ev of events || []) {
     const p = ev.p || {};
     switch (ev.m) {
@@ -68,6 +69,9 @@ function reduceScanEvents(events) {
       case "rs.secrets": for (const h of p.hits || []) out.sourceMaps.hits.push(Object.assign({ evt: ev.seq, scanLevel: true }, h)); break;
       case "rs.diag": out.diagnostics.push(p.text); break;
       case "rs.active": out.activeRequests.push(p); break;
+      case "rs.textOverlap": out.textOverlap = p; break;
+      case "rs.leak": out.leakChannels.push(p); break;
+      case "rs.leak.alternates": out.leakAlternates = p; break;
       default: break;
     }
   }
@@ -95,6 +99,7 @@ function assembleBundle(scan, passes, extra) {
     passes,
     sourceMaps: scan.sourceMaps,
     activeRequests: scan.activeRequests,
+    content: { overlap: scan.textOverlap || null, leakChannels: scan.leakChannels || [], alternates: scan.leakAlternates || null },
     diagnostics: scan.diagnostics.concat(e.diagnostics || []),
     facts: {},
     findings: [],
@@ -161,6 +166,9 @@ function toLegacyData(bundle, facts) {
     secrets: f.secrets || [],
     coverage: bundle.passes.map((p) => p.coverage),
     diagnostics: bundle.diagnostics,
+    activeRequests: bundle.activeRequests || [],
+    content: bundle.content || { overlap: null, leakChannels: [] },
+    paywall: f.paywall || null,
   };
 }
 

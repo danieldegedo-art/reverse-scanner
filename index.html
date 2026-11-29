@@ -46,6 +46,14 @@
         <div><label for="loads">Loads per state</label><input id="loads" type="number" min="1" max="10" placeholder="profile default" /></div>
         <div><label for="extraHosts">Extra first-party hosts</label><input id="extraHosts" type="text" placeholder="cdn.example.net, …" autocomplete="off" spellcheck="false" /></div>
       </div>
+      <details id="optIns" class="optins">
+        <summary>Opt-in checks (off by default; every extra request is listed in the report)</summary>
+        <div class="muted small">Leak channels load the page again in ways a visitor could: counts and keyed hashes only, never content.</div>
+        <label class="check"><input id="optNoJs" type="checkbox" /> Leak channel: load with JavaScript disabled</label>
+        <label class="check"><input id="optCrawlerUa" type="checkbox" /> Leak channel: load declaring a crawler user agent (Googlebot)</label>
+        <label class="check"><input id="optAlternates" type="checkbox" /> Leak channel: the page's own advertised alternates (AMP / feed / print, first party, max 3)</label>
+        <label class="check"><input id="leakAuthorized" type="checkbox" /> <span id="leakAuthText">I am authorized to run leak-channel checks on this site.</span></label>
+      </details>
       <label class="check"><input id="authorized" type="checkbox" /> <span id="authText">I am authorized to test this site.</span></label>
       <div class="row">
         <button id="btnStart" class="primary" disabled>Start</button>

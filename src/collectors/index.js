@@ -69,6 +69,7 @@ const COLLECTORS = [
   { name: "storage", create: () => extras.createStorageCollector() },
   { name: "scripts", create: () => extras.createScriptsCollector() },
   { name: "extras", create: () => extras.createExtrasCollector() },
+  { name: "content", create: () => extras.createContentCollector() },
 ];
 
 function createCollectors(opts) {

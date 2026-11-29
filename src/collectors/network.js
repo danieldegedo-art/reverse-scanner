@@ -92,7 +92,7 @@ function createNetworkCollector() {
         if (resp.securityState) rec.securityState = resp.securityState;
         if (resp.securityDetails) rec.security = resp.securityDetails;
         if (rec.isDocument) {
-          st.docSteps[rec.step || 1] = { status: resp.status, url: resp.url };
+          st.docSteps[rec.step || 1] = { status: resp.status, url: resp.url, requestId: rec.requestId };
           if ((rec.step || 1) === 1) { st.mainStatus = resp.status; st.mainStatusText = resp.statusText; st.mainFinalUrl = resp.url; }
         }
         const inf = inflight.get(K(p.requestId)); if (inf) { inf.responded = true; inf.lastData = t; }
@@ -151,6 +151,7 @@ function createNetworkCollector() {
           rec.bodySha256 = p.sha256 || null; rec.bodySri384 = p.sri384 || null; rec.bodySize = p.size || null; rec.bodyStored = !!p.stored;
           if (p.sourceMapRef) rec.sourceMapRef = p.sourceMapRef;
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
+          if (p.content) rec.content = p.content;
         } else if (p.outcome === "failed") bodyStats.failed++;
         else if (p.outcome === "skippedCap") bodyStats.skippedCap++;
         else if (p.outcome === "skippedType") bodyStats.skippedType++;
