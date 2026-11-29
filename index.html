@@ -65,6 +65,20 @@
         <button id="btnOpenFolder" class="hidden">Open scan folder</button>
       </div>
       <div id="progressTree" class="tree hidden" aria-live="polite"></div>
+    </section>
+
+    <!-- Record Flow -->
+    <section class="card">
+      <div class="step">Record Flow &mdash; you click through pricing, checkout and account pages yourself</div>
+      <div class="muted small">Opens a visible window in the first selected session (or a fresh guest profile) at the URL above. Every navigation becomes a step; the tool never clicks or types. 30-minute cap.</div>
+      <label class="check"><input id="chargeGuard" type="checkbox" checked /> Charge guard: cancel payment confirmations at known payment-provider endpoints (recommended)</label>
+      <div class="row">
+        <button id="btnRecord" disabled>Record flow</button>
+        <input id="markLabel" type="text" placeholder="step label (optional)" class="hidden" autocomplete="off" spellcheck="false" />
+        <button id="btnMark" class="hidden">Mark step</button>
+        <button id="btnSnapshot" class="hidden">Snapshot now</button>
+        <button id="btnStopRecord" class="hidden primary">Stop &amp; analyze</button>
+      </div>
       <div id="results" class="results hidden"></div>
     </section>
 

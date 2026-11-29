@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("scanner", {
   saveSettings: (s) => ipcRenderer.invoke("save-settings", s),
   runScan: (opts) => ipcRenderer.invoke("run-scan", opts),
   cancelScan: () => ipcRenderer.invoke("cancel-scan"),
+  runRecord: (opts) => ipcRenderer.invoke("run-record", opts),
+  recordAction: (type, label) => ipcRenderer.invoke("record-action", { type, label }),
   listHistory: () => ipcRenderer.invoke("list-history"),
   openScanFolder: (id) => ipcRenderer.invoke("open-scan-folder", id),
   saveReport: (format) => ipcRenderer.invoke("save-report", format),

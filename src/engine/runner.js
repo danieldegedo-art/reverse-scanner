@@ -101,21 +101,23 @@ async function performScan(targetUrl, emit, opts) {
     const mode = await chooseSessionMode(sx.record, sx.exportState);
     states.push({ kind: "session", record: sx.record || null, exportState: sx.exportState || null, mode });
   }
-  const usable = states.filter((x) => x.mode);
+  const recordMode = !!o.record;
+  const usable = states.filter((x) => x.mode).slice(0, recordMode ? 1 : 10);
   usable.forEach((x, i) => { x.label = usable.length === 1 ? "session" : "session-" + (i + 1) + "-" + slug(x.record && x.record.name); });
-  const includeGuest = o.includeGuest !== false || !usable.length;
+  const includeGuest = recordMode ? !usable.length : (o.includeGuest !== false || !usable.length);
   const first = usable[0] || null;
   const rec = first ? first.record : (states[0] && states[0].record) || null;
   const exportState = first ? first.exportState : null;
   const mode = first ? first.mode : null;
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
-  const leakPlan = leakChannelPlan(o, target);
+  const leakPlan = recordMode ? { wanted: [], authorized: false, reason: "not available in Record Flow" } : leakChannelPlan(o, target);
+  const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000 } : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
     tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox" },
     target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: prof.profile,
     sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
-    config: { profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
+    config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000) } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
       optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles) },
@@ -139,7 +141,7 @@ async function performScan(targetUrl, emit, opts) {
       const live = st.mode === "partition";
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
-      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs });
+      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec });
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
       const evp = passEvidence(pr.label, pr.collectors, pr.journal);
       passes.push(evp); raws.push(pr);
@@ -152,7 +154,7 @@ async function performScan(targetUrl, emit, opts) {
       const gl = usable.length ? "guest" : "guest-primary";
       ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
       try {
-        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs });
+        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec });
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
         const evg = passEvidence(pg.label, pg.collectors, pg.journal);
         passes.push(evg); raws.push(pg);

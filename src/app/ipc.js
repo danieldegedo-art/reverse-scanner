@@ -92,6 +92,43 @@ function registerIpc(app) {
     fs.writeFileSync(path.join(app.stateDir, "settings.json"), JSON.stringify(clean, null, 2));
     return { success: true, settings: clean };
   });
+  // Record Flow: a visible window in the chosen session; the operator drives
+  // it, the main window sends Mark / Snapshot / Stop. Charge guard on by default.
+  let recorder = null;
+  handle("run-record", async (arg) => {
+    const a = arg || {};
+    const url = V.httpUrl(a.url);
+    if (!url) return { success: false, error: "invalid start URL" };
+    if (!V.bool(a.authorized)) return { success: false, error: "authorization acknowledgement required" };
+    const ids = Array.isArray(a.sessionIds) ? a.sessionIds.slice(0, 1) : [];
+    const recs = [];
+    for (const id of ids) { const sid = V.id(id); const rec = sid && app.sessions.get(sid); if (!rec) return { success: false, error: "unknown session" }; recs.push(rec); }
+    if (scanning) return { success: false, error: "a scan is already running" };
+    const settings = cleanSettings(Object.assign({}, readSettings(app.stateDir), a.settings || {}));
+    scanning = true; last = null; controller = new AbortController();
+    const { EventEmitter } = require("events");
+    recorder = new EventEmitter();
+    send("scan-start", { record: true });
+    try {
+      const res = await performScan(url, (p) => send("scan-progress", p), {
+        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, osSandbox: app.osSandbox,
+        sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
+        profile: settings.profile, scope: settings.scope, controller, optIns: settings.optIns,
+        record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000 },
+        authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
+      });
+      if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
+      else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
+    } finally { scanning = false; controller = null; recorder = null; }
+    return { success: true };
+  });
+  handle("record-action", (arg) => {
+    const a = arg || {};
+    if (!recorder) return { success: false, error: "not recording" };
+    if (!/^(mark|snapshot|stop)$/.test(a.type || "")) return { success: false, error: "invalid action" };
+    recorder.emit("action", { type: a.type, label: a.type === "mark" && typeof a.label === "string" ? a.label.slice(0, 80) : null });
+    return { success: true };
+  });
   handle("run-scan", async (arg) => {
     const a = arg || {};
     const url = V.httpUrl(a.url);

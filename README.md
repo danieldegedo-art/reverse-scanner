@@ -70,6 +70,15 @@ own advertised alternates (AMP / feed / print). They need a separate per-site
 authorization tick, record counts only, and every extra request is listed in
 the report.
 
+Record Flow (third card in the UI): a visible window opens in the first
+selected session at the start URL; you click through pricing, checkout and
+account pages yourself (the tool never clicks or types). Every navigation is
+a step; Mark step, Snapshot now and Stop & analyze are in the main window;
+popups are adopted; 30-minute cap. The charge guard (on by default, can be
+turned off per recording) cancels payment confirmations at known payment
+providers (Stripe confirm / charges, PayPal capture, Adyen payments, ...) via
+`session.webRequest`, and the report lists every blocked request.
+
 Security: every renderer is sandboxed, the UI is served from `app://ui/`,
 scan windows deny popups, permissions and downloads (each is recorded as
 evidence), and the structural DOM scan runs in an isolated JavaScript world so

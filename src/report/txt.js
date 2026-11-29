@@ -105,6 +105,7 @@ function buildReportModel(data) {
   push(kv("Scan finished", scan.finishedAt || "(unknown)"));
   push(kv("Duration", scan.durationMs != null ? (scan.durationMs / 1000).toFixed(1) + "s" : "(unknown)"));
   if (scan.cancelled) { push(""); push("*** SCAN CANCELLED - PARTIAL RESULTS: only the passes/loads that completed are reported. ***"); }
+  if (scan.config && scan.config.mode === "record") { push(""); push("Mode: RECORD FLOW - an operator-driven visible window; steps were cut on every navigation and on Mark / Snapshot. Charge guard: " + (scan.config.record && scan.config.record.chargeGuard ? "ON" : "OFF") + "."); }
   push("");
   push("SCOPE & ETHICS: This report contains only evidence observed during an");
   push("authorized scan of a target the operator is permitted to test. Findings are");
@@ -342,6 +343,16 @@ function buildReportModel(data) {
   if (guestOk && guest.redirectChain && guest.redirectChain.length) {
     push("  Main-frame redirect chain (guest):");
     guest.redirectChain.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url)));
+  }
+  for (const pe of data.passes || []) {
+    if (!(pe.recordSteps || []).length) continue;
+    push("  Recorded flow (Record Flow mode, " + pe.label + "): " + pe.recordSteps.length + " step(s) - every navigation cut a step; the operator drove the window, the tool never clicked or typed:");
+    pe.recordSteps.forEach((st) => push("    " + st.step + ". [" + st.via + (st.label ? ": " + st.label : "") + "] " + (st.url || "?")));
+    const cg = pe.chargeGuard;
+    if (cg) {
+      push("  Charge guard: " + (cg.enabled ? "ON (payment confirmations at known payment-provider endpoints are cancelled)" : cg.off ? "OFF for this recording (turned off by the operator)" : "NOT ACTIVE" + (cg.error ? " (" + cg.error + ")" : "")) + "; blocked requests: " + (cg.blocks || []).length);
+      (cg.blocks || []).slice(0, 20).forEach((b) => push("    * BLOCKED " + b.method + " " + b.url + "  (rule " + b.rule + ")"));
+    }
   }
   const subRedirects = net.filter((r) => !r.isDocument && r.redirects && r.redirects.length);
   if (subRedirects.length) {

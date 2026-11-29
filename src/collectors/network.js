@@ -61,7 +61,9 @@ function createNetworkCollector() {
           postDataMissing: !!r.postDataMissing, postDataLength: r.postDataLength != null ? r.postDataLength : null,
           reqHeaders: lowerKeys(r.headers), cookiesSent: null, blockedCookies: [], security: null,
           status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [],
-          bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: [], failed: null,
+          // A redirect event for a request whose first requestWillBeSent was not
+          // seen still carries the previous hop in redirectResponse.
+          bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: p.redirectResponse ? [{ url: p.redirectResponse.url, status: p.redirectResponse.status }] : [], failed: null,
           fromCache: false, fromServiceWorker: false, finished: false,
           isDocument: isDoc, startedAt: t, step: st.step,
         };

@@ -21,7 +21,8 @@ function summarizeDom(step, d) {
 function createPassCollector() {
   const steps = {};
   let label = null, url = null, restore = null, dom = null, end = null;
-  const popups = [], permissions = [], downloads = [], domSteps = [];
+  const popups = [], permissions = [], downloads = [], domSteps = [], recordSteps = [], guardBlocks = [];
+  let guardState = null;
   return {
     name: "pass",
     version: 1,
@@ -38,12 +39,15 @@ function createPassCollector() {
           if (!p.step || p.step === 1) dom = p.result;
           domSteps.push(summarizeDom(p.step || 1, p.result));
           break;
+        case "rs.recordStep": recordSteps.push({ step: p.step, via: p.via, label: p.label || null, url: p.url || null }); break;
+        case "rs.chargeGuard": if (guardBlocks.length < 200) guardBlocks.push({ rule: p.rule, method: p.method, url: p.url, resourceType: p.resourceType || null, evt: ev.seq }); break;
+        case "rs.chargeGuardState": guardState = p; break;
         case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs }; break;
         default: break;
       }
     },
     finalize() {
-      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end } };
+      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end, recordSteps, chargeGuard: guardState ? Object.assign({}, guardState, { blocks: guardBlocks }) : null } };
     },
   };
 }

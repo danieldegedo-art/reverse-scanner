@@ -235,19 +235,26 @@ async function runPass(ctx, spec) {
 
   // Backstops and cookie-change observation for the whole partition.
   const tap = backstop.startWebRequestTap(ses);
+  // Record Flow charge guard (on by default): cancel payment confirmations at
+  // known payment-provider endpoints; every block is journaled.
+  const guard = spec.record && spec.record.chargeGuard !== false
+    ? require("./chargeguard").install(ses, (b) => { emit("rs.chargeGuard", { rule: b.rule, method: b.method, url: redactUrl(b.url), resourceType: b.resourceType }); ctx.progress("Charge guard blocked " + b.method + " " + redactUrl(b.url) + " (" + b.rule + ")", "warn"); })
+    : null;
+  emit("rs.chargeGuardState", { enabled: !!(guard && guard.ok), requested: !!spec.record, off: !!(spec.record && spec.record.chargeGuard === false), error: guard && !guard.ok ? guard.error : null });
   const netlogHandle = caps.netLog === false ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
   const onCookie = (_e, cookie, cause, removed) => emit("rs.cookieChange", { name: String(cookie.name).slice(0, 128), domain: cookie.domain, path: cookie.path, cause, removed: !!removed, httpOnly: !!cookie.httpOnly, secure: !!cookie.secure, sameSite: cookie.sameSite, session: !!cookie.session, valueLength: String(cookie.value || "").length });
   ses.cookies.on("changed", onCookie);
 
+  const recordMode = !!spec.record;
   const win = new BrowserWindow({
-    show: false, width: 1280, height: caps.viewportHeight || 900,
+    show: recordMode, width: 1280, height: caps.viewportHeight || 900, title: recordMode ? "Recording - " + (target ? target.host : "") + " (Stop & analyze in the main window)" : undefined,
     // Offscreen rendering: the page renders and paints (lifecycle paint events,
     // screenshots) without any on-screen window. 30 fps keeps requestAnimationFrame
     // unthrottled for page logic while sparing the CPU of older machines.
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: caps.offscreen !== false },
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: !recordMode && caps.offscreen !== false },
   });
   win.webContents.setAudioMuted(true);
-  if (caps.offscreen !== false) { try { win.webContents.setFrameRate(caps.offscreenFps || 30); } catch (e) {} }
+  if (!recordMode && caps.offscreen !== false) { try { win.webContents.setFrameRate(caps.offscreenFps || 30); } catch (e) {} }
 
   // ---- body capture --------------------------------------------------------
   function bodyEvent(rec, outcome, bodyStatus, extra) {
@@ -419,7 +426,7 @@ async function runPass(ctx, spec) {
     if (popupCount >= MAX_POPUPS) { emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition, adopted: false, reason: "popup cap reached" }); return { action: "deny" }; }
     popupCount++;
     emit("rs.popup", { url: redactUrl(d.url), disposition: d.disposition, adopted: true, index: popupCount });
-    return { action: "allow", overrideBrowserWindowOptions: { show: false, webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } } };
+    return { action: "allow", overrideBrowserWindowOptions: { show: !!spec.record, webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } } };
   });
   win.webContents.on("did-create-window", (child) => {
     childWindows.push(child);
@@ -543,34 +550,10 @@ async function runPass(ctx, spec) {
     emit("rs.screenshot", { when, ok: true, sha256: sha, bytes: buf.length, width: size.width, height: size.height });
   };
 
-  // ---- loads 1..N in the same partition (meters accumulate) ----------------
-  // Every load: navigate, settle, body sweep, DOM scan, mutation timeline and a
-  // value-free storage snapshot. Step names carry "#n" from the second load.
-  const loads = Math.max(1, spec.loads || 1);
-  const passStart = Date.now();
-  const overDeadline = () => caps.passDeadlineMs && Date.now() - passStart > caps.passDeadlineMs;
-  const stop = () => (ctx.signal && ctx.signal.aborted) || overDeadline();
-  const navStarted = Date.now();
-  let nav = { ok: false, error: "not started" };
-  let loadsDone = 0;
-  for (let i = 1; i <= loads; i++) {
-    const sfx = i === 1 ? "" : "#" + i;
-    if (stop()) { step("load" + sfx, ctx.signal && ctx.signal.aborted ? "cancelled" : "skipped", { reason: ctx.signal && ctx.signal.aborted ? "scan cancelled" : "pass deadline reached" }); break; }
-    if (i > 1 && spec.betweenLoadsMs) await new Promise((r) => setTimeout(r, spec.betweenLoadsMs));
-    ctx.phase && ctx.phase(label, i, "navigate", "running");
-    emit("rs.load.start", { step: i });
-    const navI = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
-    if (i === 1) nav = navI;
-    step("navigation" + sfx, navI.timedOut ? "timeout" : navI.ok ? "ok" : "failed: " + navI.error);
-    if (i === 1) await shoot("load");
-    ctx.phase && ctx.phase(label, i, "settle", "running");
-    const s = await settle({
-      activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity,
-      maxMs: caps.settleMaxMs, idleMs: caps.settleIdleMs, minDwellMs: caps.minDwellMs, longLivedMs: caps.longLivedMs, signal: ctx.signal,
-    });
-    step("settle" + sfx, s.status === "idle" ? "ok" : s.status === "cancelled" ? "cancelled" : "timeout", { waitedMs: s.waitedMs, pendingAtEnd: s.pendingAtEnd, longLived: s.longLived });
-    if (i === 1 || i === loads) await shoot(i === 1 ? "settled" : "settled#" + i);
-
+  // Per-step analysis (each load, and each recorded step): body sweep, DOM
+  // scan, globals probe, text blocks, vendor probes, listeners (first step),
+  // mutation timeline and a value-free storage snapshot.
+  const analyzeStep = async (i, sfx) => {
     // Body sweep: responses whose loadingFinished never arrived.
     net.mergeExtraInfo();
     let unfinished = 0;
@@ -650,10 +633,100 @@ async function runPass(ctx, spec) {
       items: snap ? snap.map((x) => { addOwn(x.value, x.area + "[" + String(x.key).slice(0, 80) + "]"); return reduceValue({ area: x.area, key: String(x.key).slice(0, 200) }, x.value); }) : null,
       cookies: jar.slice(0, 300).map((c) => reduceValue({ name: String(c.name).slice(0, 128), domain: c.domain, httpOnly: !!c.httpOnly }, c.value)),
     });
+  };
+
+  // ---- loads 1..N in the same partition (meters accumulate) ----------------
+  // Every load: navigate, settle, body sweep, DOM scan, mutation timeline and a
+  // value-free storage snapshot. Step names carry "#n" from the second load.
+  const loads = Math.max(1, spec.loads || 1);
+  const passStart = Date.now();
+  const overDeadline = () => caps.passDeadlineMs && Date.now() - passStart > caps.passDeadlineMs;
+  const stop = () => (ctx.signal && ctx.signal.aborted) || overDeadline();
+  const navStarted = Date.now();
+  let nav = { ok: false, error: "not started" };
+  let loadsDone = 0;
+  const rec0 = spec.record || null;
+  for (let i = 1; i <= (rec0 ? 0 : loads); i++) {
+    const sfx = i === 1 ? "" : "#" + i;
+    if (stop()) { step("load" + sfx, ctx.signal && ctx.signal.aborted ? "cancelled" : "skipped", { reason: ctx.signal && ctx.signal.aborted ? "scan cancelled" : "pass deadline reached" }); break; }
+    if (i > 1 && spec.betweenLoadsMs) await new Promise((r) => setTimeout(r, spec.betweenLoadsMs));
+    ctx.phase && ctx.phase(label, i, "navigate", "running");
+    emit("rs.load.start", { step: i });
+    const navI = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
+    if (i === 1) nav = navI;
+    step("navigation" + sfx, navI.timedOut ? "timeout" : navI.ok ? "ok" : "failed: " + navI.error);
+    if (i === 1) await shoot("load");
+    ctx.phase && ctx.phase(label, i, "settle", "running");
+    const s = await settle({
+      activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity,
+      maxMs: caps.settleMaxMs, idleMs: caps.settleIdleMs, minDwellMs: caps.minDwellMs, longLivedMs: caps.longLivedMs, signal: ctx.signal,
+    });
+    step("settle" + sfx, s.status === "idle" ? "ok" : s.status === "cancelled" ? "cancelled" : "timeout", { waitedMs: s.waitedMs, pendingAtEnd: s.pendingAtEnd, longLived: s.longLived });
+    if (i === 1 || i === loads) await shoot(i === 1 ? "settled" : "settled#" + i);
+
+    await analyzeStep(i, sfx);
     loadsDone = i;
     ctx.phase && ctx.phase(label, i, "load", "done");
   }
-  step("loads", loadsDone === loads ? "ok" : "partial", { requested: loads, completed: loadsDone });
+  if (rec0) {
+    // ---- Record Flow: the operator drives a visible window; the tool never
+    // clicks or types. Every main-frame navigation cuts a step automatically;
+    // Mark step / Snapshot now cut a step on demand; Stop & analyze (or the
+    // window being closed, or the time cap) ends the recording.
+    const actions = [];
+    let wake = null;
+    const push = (a) => { actions.push(a); if (wake) { const w = wake; wake = null; w(); } };
+    const ctl = rec0.controller;
+    if (ctl && ctl.on) ctl.on("action", push);
+    let started = false;
+    const onNav = (_e, url, isInPlace, isMainFrame) => { if (started && isMainFrame && !isInPlace && /^https?:/i.test(url)) push({ type: "navigation", url }); };
+    win.webContents.on("did-start-navigation", onNav);
+    const onClose = (e) => { if (!stopped) { e.preventDefault(); push({ type: "stop", reason: "recording window closed" }); } };
+    let stopped = false;
+    win.on("close", onClose);
+    const maxMs = rec0.maxMs || 30 * 60 * 1000;
+    const t0 = Date.now();
+    let i = 1;
+    ctx.phase && ctx.phase(label, 1, "navigate", "running");
+    emit("rs.load.start", { step: 1 });
+    emit("rs.recordStep", { step: 1, via: "start", url: redactUrl(targetUrl) });
+    nav = await loadWithTimeout(win, targetUrl, caps.navTimeoutMs);
+    step("navigation", nav.timedOut ? "timeout" : nav.ok ? "ok" : "failed: " + nav.error);
+    // From here on every main-frame navigation is queued as a step, also
+    // while step 1 is still being analyzed.
+    started = true;
+    const shortSettle = () => settle({ activity: (now, idle, ll) => net.activity(now, idle, ll), lastActivity: () => net.state.lastActivity, maxMs: 8000, idleMs: 1200, minDwellMs: 600, longLivedMs: caps.longLivedMs, signal: ctx.signal });
+    await shortSettle();
+    await shoot("load");
+    await analyzeStep(1, "");
+    loadsDone = 1;
+    ctx.progress("Recording: navigate, log in, open pricing / checkout / account pages yourself. Use Mark step, Snapshot now, then Stop & analyze.", "info");
+    let stopReason = null;
+    while (!stopReason) {
+      if (ctx.signal && ctx.signal.aborted) { stopReason = "scan cancelled"; break; }
+      if (Date.now() - t0 > maxMs) { stopReason = "time cap (" + Math.round(maxMs / 60000) + " min) reached"; break; }
+      if (!actions.length) await new Promise((r) => { wake = r; setTimeout(r, Math.min(1000, Math.max(0, maxMs - (Date.now() - t0)))); });
+      const a = actions.shift();
+      if (!a) continue;
+      if (a.type === "stop") { stopReason = a.reason || "stopped by the operator"; break; }
+      if (a.type === "navigation") { await new Promise((r) => setTimeout(r, 300)); if (actions.some((x) => x.type === "navigation")) continue; }
+      i++;
+      const sfx = "#" + i;
+      emit("rs.load.start", { step: i });
+      emit("rs.recordStep", { step: i, via: a.type, label: a.label ? String(a.label).slice(0, 80) : null, url: redactUrl(win.webContents.getURL() || "") });
+      ctx.phase && ctx.phase(label, i, a.type, "running");
+      await shortSettle();
+      if (a.type === "snapshot" || a.type === "mark") await shoot("step" + sfx);
+      await analyzeStep(i, sfx);
+      loadsDone = i;
+      ctx.phase && ctx.phase(label, i, "step", "done");
+    }
+    stopped = true;
+    try { win.webContents.removeListener("did-start-navigation", onNav); win.removeListener("close", onClose); } catch (e) {}
+    if (ctl && ctl.removeListener) ctl.removeListener("action", push);
+    step("recording", "ok", { steps: loadsDone, stoppedBy: stopReason, minutes: Math.round((Date.now() - t0) / 6000) / 10 });
+    ctx.progress("Recording stopped (" + stopReason + "): " + loadsDone + " step(s). Analyzing...", "info");
+  } else step("loads", loadsDone === loads ? "ok" : "partial", { requested: loads, completed: loadsDone });
 
   // ---- sub-frame DOM scans (same-process and out-of-process frames) ---------
   if (attached && !fault("domscan")) {
@@ -774,6 +847,7 @@ async function runPass(ctx, spec) {
     step("netLog", nl.ok ? "ok" : "failed: " + (nl.error || "unknown"), nl.ok ? { requests: nl.requests, hosts: nl.hostCount } : null);
   }
   try { ses.cookies.removeListener("changed", onCookie); } catch (e) {}
+  if (guard) guard.uninstall();
   // A live (persistent) session partition keeps no HTTP cache of what the
   // scan loaded (article pages, API responses) on disk.
   if (live) { try { await withTimeout(ses.clearCache(), 5000, null); } catch (e) {} }

@@ -105,6 +105,19 @@ async function runSmokeTest() {
       }
     } else if (process.env.RS_SMOKE_SESSION) recs.push(ctx.sessions.get(process.env.RS_SMOKE_SESSION));
     const controller = new AbortController();
+    // Record Flow in test mode: RS_SMOKE_RECORD=1 and RS_RECORD_TEST_PLAN
+    // ("mark:pricing@2500,snapshot@4000,stop@7000") stand in for the operator's
+    // buttons. The tool itself still never clicks or types.
+    let record;
+    if (TEST_MODE && process.env.RS_SMOKE_RECORD === "1") {
+      const { EventEmitter } = require("events");
+      const ee = new EventEmitter();
+      for (const part of String(process.env.RS_RECORD_TEST_PLAN || "stop@5000").split(",")) {
+        const m = /^(\w+)(?::([^@]+))?@(\d+)$/.exec(part.trim()); if (!m) continue;
+        setTimeout(() => { console.log("[smoke] record action " + m[1]); ee.emit("action", { type: m[1], label: m[2] || null }); }, parseInt(m[3], 10));
+      }
+      record = { controller: ee, chargeGuard: process.env.RS_RECORD_CHARGE_GUARD !== "0", maxMs: parseInt(process.env.RS_RECORD_MAX_MS || "1800000", 10) };
+    }
     if (TEST_MODE && process.env.RS_SMOKE_CANCEL_AFTER_MS) setTimeout(() => { console.log("[smoke] cancelling"); controller.abort(); }, parseInt(process.env.RS_SMOKE_CANCEL_AFTER_MS, 10));
     let host = null; try { host = new URL(url).hostname; } catch (e) {}
     const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), {
@@ -116,6 +129,7 @@ async function runSmokeTest() {
       authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
       optIns: { lazyChunks: process.env.RS_SMOKE_LAZY_CHUNKS === "1", metadataFiles: process.env.RS_SMOKE_METADATA === "1" },
       retainPerTarget: TEST_MODE && process.env.RS_RETAIN_PER_TARGET ? parseInt(process.env.RS_RETAIN_PER_TARGET, 10) : undefined,
+      record,
       scope: process.env.RS_SMOKE_EXTRA_HOSTS ? { extraFirstPartyHosts: process.env.RS_SMOKE_EXTRA_HOSTS.split(",") } : undefined,
       // Opt-in leak channels: RS_SMOKE_LEAK_CHANNELS=noJs,crawlerUa,alternates
       // and RS_SMOKE_LEAK_ACK=1 for the per-domain attestation.

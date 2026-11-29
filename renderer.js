@@ -8,11 +8,13 @@ const els = {
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
   log: $("log"), history: $("history"), exportFormat: $("exportFormat"),
+  btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"),
   optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
 let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] }, leakChannels: { noJs: false, crawlerUa: false, alternates: false } };
 let lastScanId = null;
+let recording = false;
 const tree = new Map(); // pass -> Map(load -> { phase, status })
 
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
@@ -123,6 +125,9 @@ function updateStart() {
   els.authText.textContent = host ? "I am authorized to test " + host + "." : "I am authorized to test this site.";
   els.leakAuthText.textContent = host ? "I am authorized to run leak-channel checks on " + host + "." : "I am authorized to run leak-channel checks on this site.";
   els.btnStart.disabled = appState === "SCANNING" || !url || !els.authorized.checked;
+  els.btnRecord.disabled = appState === "SCANNING" || !url || !els.authorized.checked;
+  const rec = appState === "SCANNING" && recording;
+  for (const b of [els.btnMark, els.btnSnapshot, els.btnStopRecord, els.markLabel]) b.classList.toggle("hidden", !rec);
   els.btnCancel.classList.toggle("hidden", appState !== "SCANNING");
 }
 
@@ -176,6 +181,21 @@ els.btnStart.addEventListener("click", async () => {
   try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, leakAuthorized: !!els.leakAuthorized.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start scan: " + res.error, "error"); setState("IDLE"); }
 });
+els.btnRecord.addEventListener("click", async () => {
+  if (appState === "SCANNING") return;
+  const url = normalizeUrl(els.targetUrl.value);
+  if (!url || !els.authorized.checked) { log("Enter the start URL and confirm authorization first.", "error"); return; }
+  await persistSettings();
+  recording = true; setState("SCANNING");
+  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
+  log("Recording " + url + (els.chargeGuard.checked ? " (charge guard ON)" : " (charge guard OFF - real payments can be confirmed!)"), els.chargeGuard.checked ? "info" : "warn");
+  let res;
+  try { res = await window.scanner.runRecord({ url, sessionIds: settings.selectedSessions.slice(0, 1), authorized: true, chargeGuard: els.chargeGuard.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
+  if (res && res.success === false) { log("Could not start recording: " + res.error, "error"); recording = false; setState("IDLE"); }
+});
+els.btnMark.addEventListener("click", () => { window.scanner.recordAction("mark", els.markLabel.value.trim()); log("Step marked" + (els.markLabel.value.trim() ? ": " + els.markLabel.value.trim() : "") + ".", "muted"); els.markLabel.value = ""; });
+els.btnSnapshot.addEventListener("click", () => { window.scanner.recordAction("snapshot"); log("Snapshot requested.", "muted"); });
+els.btnStopRecord.addEventListener("click", () => { window.scanner.recordAction("stop"); log("Stopping the recording and analyzing...", "info"); });
 els.btnCancel.addEventListener("click", async () => { log("Cancelling - finishing the current step and reporting partial results...", "warn"); await window.scanner.cancelScan(); });
 els.btnDownload.addEventListener("click", async () => {
   let res;
@@ -196,6 +216,7 @@ window.scanner.onScanProgress((d) => {
   log(d.text, d.kind);
 });
 window.scanner.onScanDone((d) => {
+  recording = false;
   setState("IDLE");
   if (d && d.ok) {
     const s = d.summary || {};
