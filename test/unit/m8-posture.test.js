@@ -10,7 +10,7 @@ const assert = require("node:assert");
 const H = require("../../src/analyzers/posture/headers");
 const C = require("../../src/analyzers/posture/checks");
 const posture = require("../../src/analyzers/posture");
-const { parse: parseMeta } = require("../../src/engine/metadata");
+const { parse: parseMeta } = require("../../src/engine/metadata-parse");
 const PII = require("../../src/analyzers/content/pii");
 const { makeFirstParty } = require("../../src/analyzers/derive");
 

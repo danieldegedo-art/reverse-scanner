@@ -180,7 +180,7 @@ function buildReportModel(data) {
   }
   const tool = data.activeRequests || [];
   push("  Requests made by the scanner itself (not by the page): " + (tool.length ? tool.length : "none"));
-  tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "")));
+  tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "") + (a.error ? " (sent; failed: " + a.error + ")" : "") + (a.credentials ? " [credentials: " + (a.credentials === "session" ? "session cookies" : "none") + "]" : "") + ((a.redirects || []).length ? " [" + a.redirects.length + " redirect(s)]" : "")));
   if (tool.length > 20) push("    ... and " + (tool.length - 20) + " more.");
   push("  Not captured: response bodies of never-ending streams (SSE/long-poll) until they");
   push("  complete, WebTransport payloads, anything that would require interacting with the page.");

@@ -30,6 +30,11 @@ function goldenPath(name) { return path.join(GOLDEN_DIR, name); }
 function compareGolden(name, actual) {
   const p = goldenPath(name);
   const norm = normalizeReport(actual);
+  // In CI a missing golden is a failure (a deleted golden or a new artifact
+  // whose golden was never committed must not pass). Locally it is written.
+  if (!fs.existsSync(p) && process.env.CI && process.env.RS_UPDATE !== "1") {
+    return { ok: false, updated: false, expected: "(missing golden " + name + "; run RS_UPDATE=1 locally and commit it)", actual: norm };
+  }
   if (process.env.RS_UPDATE === "1" || !fs.existsSync(p)) {
     fs.mkdirSync(GOLDEN_DIR, { recursive: true });
     fs.writeFileSync(p, norm);

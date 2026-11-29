@@ -1,0 +1,21 @@
+{
+  "comment": "Unit-test coverage gate (RS_COVERAGE=1 node test/run.js unit, Node >= 22.8). Ratchet up by +2 points per milestone; never lower.",
+  "include": [
+    "src/**",
+    "lib/**",
+    "tools/**"
+  ],
+  "exclude": [
+    "src/collectors/inpage/**",
+    "src/app/**",
+    "src/engine/pass.js",
+    "src/engine/runner.js",
+    "src/engine/cdp.js",
+    "src/engine/backstop.js",
+    "src/workers/body-worker.js",
+    "src/workers/pool.js"
+  ],
+  "lines": 86,
+  "branches": 54,
+  "functions": 67
+}

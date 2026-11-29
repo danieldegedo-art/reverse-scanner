@@ -6,24 +6,15 @@
 // as tool-made requests, analyzed in the worker, results journaled at scan
 // level. Third-party maps are listed but never fetched.
 
-const { net } = require("electron");
 const { registrableDomain } = require("../shared/psl");
 const { redactUrl } = require("../redact/mask");
+const { toolFetch } = require("./toolfetch");
 
-function fetchText(url, ses, timeoutMs, maxBytes) {
-  return new Promise((resolve, reject) => {
-    let request;
-    try { request = net.request({ url, session: ses, useSessionCookies: true }); } catch (e) { return reject(e); }
-    const to = setTimeout(() => { try { request.abort(); } catch (e) {} reject(new Error("timeout")); }, timeoutMs || 10000);
-    request.on("response", (response) => {
-      const chunks = []; let size = 0, truncated = false;
-      response.on("data", (c) => { size += c.length; if (size <= maxBytes) chunks.push(c); else truncated = true; });
-      response.on("end", () => { clearTimeout(to); resolve({ status: response.statusCode, body: Buffer.concat(chunks).toString("utf-8"), bytes: size, truncated }); });
-      response.on("error", (e) => { clearTimeout(to); reject(e); });
-    });
-    request.on("error", (e) => { clearTimeout(to); reject(e); });
-    request.end();
-  });
+// Kept for callers that only need a bounded GET (cookie-less, same-site
+// redirects only). New code calls toolFetch() directly.
+function fetchText(url, ses, timeoutMs, maxBytes, extra) {
+  const reg = (() => { try { return registrableDomain(new URL(url).hostname); } catch (e) { return null; } })();
+  return toolFetch(Object.assign({ url, ses, timeoutMs, maxBytes, credentials: "omit", allowHost: (h) => registrableDomain(h) === reg }, extra || {}));
 }
 
 // emitScan(m, p) writes to the scan journal.
@@ -61,9 +52,11 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
     try {
       if (ctx.signal && ctx.signal.aborted) throw new Error("scan cancelled");
       if (totalBytes >= (caps.maxSourceMapTotalBytes || 75 * 1024 * 1024)) { overBudget++; throw new Error("total source-map budget reached (not fetched)"); }
-      const res = await fetchText(ref.ref, ses, 15000, caps.maxSourceMapBytes);
+      // Cookie-less by default; "fetch source maps with session" is an explicit opt-in.
+      const credentials = ctx.optIns && ctx.optIns.sourceMapsWithSession ? "session" : "omit";
+      const res = await toolFetch({ url: ref.ref, ses, timeoutMs: 15000, maxBytes: caps.maxSourceMapBytes, credentials, allowHost: (h) => registrableDomain(h) === registrableDomain(targetHost), purpose: "source map referenced by " + ref.from + (credentials === "session" ? " (with session cookies, opt-in)" : " (cookie-less)"), emitScan });
       totalBytes += res.bytes;
-      emitScan("rs.active", { url: entry.url, purpose: "source map referenced by " + ref.from, status: res.status });
+      entry.credentials = credentials;
       entry.fetched = true; entry.status = res.status; entry.bytes = res.bytes;
       if (res.status >= 400) throw new Error("HTTP " + res.status);
       const label = "sourcemap:" + entry.url.split("/").slice(-1)[0];

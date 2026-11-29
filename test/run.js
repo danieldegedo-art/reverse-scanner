@@ -2,8 +2,9 @@
 
 // Zero-dependency test runner (node:test).
 //
-//   node test/run.js          unit + e2e (e2e is skipped automatically when
-//                             Electron or a display/xvfb is unavailable)
+//   node test/run.js          unit + e2e (e2e is skipped when Electron or a
+//                             display/xvfb is unavailable, unless
+//                             RS_REQUIRE_E2E=1, which turns a skip into a failure)
 //   node test/run.js unit     pure-logic tests only
 //   node test/run.js e2e      end-to-end tests only (real Electron)
 //
@@ -28,9 +29,22 @@ function listTests(dir) {
   return out.sort();
 }
 
-function run(files) {
+// Unit runs load test/lib/no-electron.js first: any require("electron")
+// throws. RS_COVERAGE=1 adds Node's built-in coverage with the thresholds in
+// test/coverage.json (Node >= 22.8).
+function run(files, opts) {
   if (!files.length) return 0;
-  const r = spawnSync(process.execPath, ["--test"].concat(files), { stdio: "inherit" });
+  const o = opts || {};
+  const args = [];
+  if (o.unit) args.push("--require", path.join(TEST_DIR, "lib", "no-electron.js"));
+  if (o.unit && process.env.RS_COVERAGE === "1") {
+    const cov = JSON.parse(fs.readFileSync(path.join(TEST_DIR, "coverage.json"), "utf-8"));
+    args.push("--experimental-test-coverage");
+    for (const g of cov.include) args.push("--test-coverage-include=" + g);
+    for (const g of cov.exclude || []) args.push("--test-coverage-exclude=" + g);
+    args.push("--test-coverage-lines=" + cov.lines, "--test-coverage-branches=" + cov.branches, "--test-coverage-functions=" + cov.functions);
+  }
+  const r = spawnSync(process.execPath, args.concat(["--test"], files), { stdio: "inherit" });
   return r.status == null ? 1 : r.status;
 }
 
@@ -39,6 +53,6 @@ const unit = [path.join(TEST_DIR, "logic.test.js")].concat(listTests(path.join(T
 const e2e = listTests(path.join(TEST_DIR, "e2e"));
 
 let status = 0;
-if (which === "all" || which === "unit") status = run(unit) || status;
+if (which === "all" || which === "unit") status = run(unit, { unit: true }) || status;
 if (which === "all" || which === "e2e") for (const f of e2e) status = run([f]) || status;
 process.exit(status);

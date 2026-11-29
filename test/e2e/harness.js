@@ -24,11 +24,18 @@ function haveXvfb() {
   return spawnSync("sh", ["-c", "command -v xvfb-run"], { stdio: "ignore" }).status === 0;
 }
 
-function e2eAvailable() {
+function e2eAvailability() {
   const bin = electronBinary();
   if (!bin || !fs.existsSync(bin)) return { ok: false, reason: "electron binary not installed (run npm install)" };
   if (process.platform === "linux" && !process.env.DISPLAY && !haveXvfb()) return { ok: false, reason: "no DISPLAY and no xvfb-run" };
   return { ok: true };
+}
+// With RS_REQUIRE_E2E=1 (CI) an unavailable e2e environment is a failure,
+// never a silent skip.
+function e2eAvailable() {
+  const a = e2eAvailability();
+  if (!a.ok && process.env.RS_REQUIRE_E2E === "1") throw new Error("e2e required (RS_REQUIRE_E2E=1) but unavailable: " + a.reason);
+  return a;
 }
 
 function tmpDir(prefix) { return fs.mkdtempSync(path.join(os.tmpdir(), prefix || "rs-e2e-")); }

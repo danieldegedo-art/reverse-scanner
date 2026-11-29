@@ -55,6 +55,7 @@ function createScanContext(opts) {
     activeRequests: [],
     diagnostics: [],
     testMode: !!o.testMode,
+    optIns: Object.assign({}, o.optIns || {}),
     progress(text, kind) { try { emit({ text, kind: kind || "info" }); } catch (e) {} },
     trace(label, m) { if (process.env.RS_DEBUG) this.progress("[trace " + label + "] " + m, "muted"); },
   };

@@ -70,7 +70,13 @@ function reduceScanEvents(events) {
       case "rs.sourcemap.info": Object.assign(out.sourceMaps, { overCap: p.overCap || 0, skippedThirdParty: p.skippedThirdParty || [], error: p.error || null }); break;
       case "rs.secrets": for (const h of p.hits || []) out.sourceMaps.hits.push(Object.assign({ evt: ev.seq, scanLevel: true }, h)); break;
       case "rs.diag": out.diagnostics.push(p.text); break;
-      case "rs.active": out.activeRequests.push(p); break;
+      case "rs.active": out.activeRequests.push(Object.assign({}, p)); break;
+      case "rs.activeDone": {
+        // Tool requests are listed before they are sent; the outcome is merged in.
+        const a = out.activeRequests.find((x) => x.id && x.id === p.id);
+        if (a) Object.assign(a, { status: p.status != null ? p.status : null, bytes: p.bytes, error: p.error || null, truncated: !!p.truncated, redirects: (p.redirects || []).slice(0, 5), retryAfterMs: p.retryAfterMs != null ? p.retryAfterMs : null });
+        break;
+      }
       case "rs.textOverlap": out.textOverlap = p; break;
       case "rs.chunk": out.chunks.push(p); break;
       case "rs.metadata": out.metadata.push(p); break;

@@ -10,42 +10,12 @@
 //  - the most interesting pages are re-scanned in the other session states
 // Each crawled page is a full capture pass (quick limits) in the primary state.
 
-const { session } = require("electron");
-const { fetchText } = require("./sourcemaps");
+const { toolFetch } = require("./toolfetch");
 const { redactUrl } = require("../redact/mask");
 const { template } = require("../model/diff");
+const { parseRobots, robotsAllows, robotsPolicy, denyReason, DENY } = require("./robots");
 
-const DENY = /(log-?out|sign-?out|logoff|delete|remove|destroy|cancel|unsubscribe|deactivate|disable|revoke|terminate|close-?account|purge|reset|wipe|\/drop\b|\/kill\b)/i;
 const ASSET = /\.(png|jpe?g|gif|webp|svg|ico|css|js|mjs|map|json|xml|txt|pdf|zip|gz|mp4|mp3|woff2?|ttf|eot|avi|mov|dmg|exe|apk)(\?|$)/i;
-const CRAWL_UA_TOKENS = ["*"];
-
-// robots.txt (RFC 9309): groups by user-agent, longest-match allow/disallow,
-// "*" wildcards and "$" anchors.
-function parseRobots(text) {
-  const groups = []; let cur = null, lastWasAgent = false;
-  for (const raw of String(text || "").split(/\r?\n/)) {
-    const line = raw.replace(/#.*$/, "").trim(); if (!line) continue;
-    const m = /^([A-Za-z-]+)\s*:\s*(.*)$/.exec(line); if (!m) continue;
-    const k = m[1].toLowerCase(), v = m[2].trim();
-    if (k === "user-agent") { if (!cur || !lastWasAgent) { cur = { agents: [], rules: [] }; groups.push(cur); } cur.agents.push(v.toLowerCase()); lastWasAgent = true; continue; }
-    lastWasAgent = false;
-    if (!cur) continue;
-    if (k === "allow" || k === "disallow") cur.rules.push({ allow: k === "allow", path: v });
-    if (k === "crawl-delay") cur.crawlDelay = parseFloat(v) || null;
-  }
-  return groups;
-}
-function robotsAllows(groups, path) {
-  const g = groups.find((x) => x.agents.some((a) => a !== "*" && CRAWL_UA_TOKENS.includes(a))) || groups.find((x) => x.agents.includes("*"));
-  if (!g) return { allowed: true, rule: null };
-  let best = null;
-  for (const r of g.rules) {
-    if (!r.path) { if (!r.allow) continue; }
-    const re = new RegExp("^" + r.path.split("*").map((x) => x.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*").replace(/\\\$$/, "$"));
-    if (r.path && re.test(path) && (!best || r.path.length > best.path.length || (r.path.length === best.path.length && r.allow))) best = r;
-  }
-  return { allowed: !best || best.allow, rule: best ? (best.allow ? "Allow: " : "Disallow: ") + best.path : null, crawlDelay: g.crawlDelay || null };
-}
 
 const LINKS_SOURCE = `(() => { const out = []; for (const a of document.querySelectorAll("a[href]")) { if (out.length >= 500) break; if (a.hasAttribute("download")) continue; const h = a.href; if (!/^https?:/i.test(h)) continue; out.push(h); } return out; })()
 //# sourceURL=__rs_scanner__/links.js`;
@@ -56,16 +26,25 @@ async function crawl(ctx, opts, emitScan) {
   const o = Object.assign({ maxPages: 25, maxDepth: 2, delayMs: 2000 }, opts || {});
   const target = new URL(o.targetUrl);
   const hosts = new Set([target.host.toLowerCase()].concat((o.extraHosts || []).map((h) => String(h).toLowerCase())));
+  const hostNames = new Set(Array.from(hosts).map((h) => h.replace(/:\d+$/, "")));
   const info = { pages: [], skipped: { robots: 0, denylist: 0, offsite: 0, duplicateTemplate: 0, asset: 0, cap: 0, depth: 0 }, robots: null, limits: { maxPages: o.maxPages, maxDepth: o.maxDepth, delayMs: Math.max(2000, o.delayMs) } };
   // robots.txt (cookie-less, listed).
-  let groups = [];
+  // RFC 9309: 2xx parse, 4xx allow everything, 5xx / unreachable crawl NOTHING.
+  let groups = [], policy = null;
   try {
+    const { session } = require("electron");
     const ses = session.fromPartition("rs-metadata");
-    const r = await fetchText(target.origin + "/robots.txt", ses, 10000, 512 * 1024);
-    emitScan("rs.active", { url: redactUrl(target.origin + "/robots.txt"), purpose: "opt-in crawl: robots.txt", status: r.status });
-    groups = r.status >= 200 && r.status < 300 && !/^\s*</.test(r.body) ? parseRobots(r.body) : [];
-    info.robots = { status: r.status, groups: groups.length, rules: groups.reduce((a, g) => a + g.rules.length, 0) };
-  } catch (e) { info.robots = { error: e.message }; }
+    const r = await toolFetch({ url: target.origin + "/robots.txt", ses, timeoutMs: 10000, maxBytes: 512 * 1024, credentials: "omit", allowHost: (h) => hostNames.has(h), purpose: "opt-in crawl: robots.txt", emitScan });
+    policy = robotsPolicy(r.status, r.body, null);
+    groups = policy.mode === "parsed" ? parseRobots(r.body) : [];
+    info.robots = { status: r.status, groups: groups.length, rules: groups.reduce((a, g) => a + g.rules.length, 0), mode: policy.mode, reason: policy.reason };
+  } catch (e) { policy = robotsPolicy(null, null, e.message); info.robots = { error: e.message, mode: policy.mode, reason: policy.reason }; }
+  if (policy.mode === "disallow-all") {
+    info.skipped.robots = (o.startLinks || []).length;
+    info.aborted = policy.reason;
+    ctx.progress("Crawl skipped: " + policy.reason + ".", "warn");
+    return info;
+  }
   const delay = Math.max(2000, o.delayMs, ((robotsAllows(groups, "/").crawlDelay || 0) * 1000));
   info.limits.delayMs = delay;
   const seenTemplates = new Set([template(target.href)]);
@@ -75,7 +54,7 @@ async function crawl(ctx, opts, emitScan) {
     u.hash = "";
     if (!/^https?:$/.test(u.protocol) || !hosts.has(u.host.toLowerCase())) { info.skipped.offsite++; return; }
     if (ASSET.test(u.pathname)) { info.skipped.asset++; return; }
-    if (DENY.test(u.pathname + u.search)) { info.skipped.denylist++; return; }
+    if (denyReason(u)) { info.skipped.denylist++; return; }
     const t = template(u.href);
     if (seenTemplates.has(t)) { info.skipped.duplicateTemplate++; return; }
     const rb = robotsAllows(groups, u.pathname + u.search);
@@ -117,4 +96,4 @@ function interestOf(ev) {
     (ev.requests || []).filter((r) => /^(xhr|fetch)$/.test(r.resourceType || "")).length + ((d.jsonld || []).some((j) => j.isAccessibleForFree === false || j.isAccessibleForFree === "False") ? 10 : 0);
 }
 
-module.exports = { crawl, parseRobots, robotsAllows, LINKS_SOURCE, DENY, interestOf };
+module.exports = { crawl, parseRobots, robotsAllows, robotsPolicy, denyReason, LINKS_SOURCE, DENY, interestOf };

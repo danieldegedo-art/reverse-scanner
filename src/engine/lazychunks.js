@@ -12,8 +12,7 @@
 //    depth 2; abort after 3 consecutive 429/5xx responses
 //  - every fetched URL is listed in the report as a tool-made request
 
-const { session } = require("electron");
-const { fetchText } = require("./sourcemaps");
+const { toolFetch } = require("./toolfetch");
 const { registrableDomain } = require("../shared/psl");
 const { redactUrl } = require("../redact/mask");
 
@@ -37,6 +36,7 @@ async function fetchLazyChunks(ctx, opts, emitScan) {
   const reg = registrableDomain(target.hostname);
   const extra = new Set((opts.extraHosts || []).map((h) => String(h).toLowerCase()));
   const loaded = new Set(opts.loadedUrls || []);
+  const { session } = require("electron");
   const ses = session.fromPartition(CHUNK_PARTITION);
   try { await ses.clearStorageData(); } catch (e) {}
   const info = { candidates: 0, fetched: 0, failed: 0, skipped: { thirdParty: 0, alreadyLoaded: 0, badExtension: 0, overCap: 0 }, bytes: 0, aborted: null, depthReached: 0 };
@@ -65,10 +65,15 @@ async function fetchLazyChunks(ctx, opts, emitScan) {
       if (wait > 0) await new Promise((r) => setTimeout(r, wait));
       const rec = { url: redactUrl(job.url), kind: job.kind, depth: job.depth, status: null, bytes: 0, error: null };
       try {
-        const res = await fetchText(job.url, ses, 15000, caps.lazyChunkMaxBytes || 2 * 1024 * 1024);
-        emitScan("rs.active", { url: rec.url, purpose: "opt-in lazy " + job.kind + " referenced by " + redactUrl(job.from), status: res.status });
+        const res = await toolFetch({ url: job.url, ses, timeoutMs: 15000, maxBytes: caps.lazyChunkMaxBytes || 2 * 1024 * 1024, credentials: "omit", allowHost: (h) => registrableDomain(h) === reg || extra.has(h), purpose: "opt-in lazy " + job.kind + " referenced by " + redactUrl(job.from), emitScan });
         rec.status = res.status; rec.bytes = res.bytes; info.bytes += Math.min(res.bytes, caps.lazyChunkMaxBytes || 2 * 1024 * 1024);
-        if (res.status === 429 || res.status >= 500) { consecutiveBad++; if (consecutiveBad >= 3) info.aborted = "3 consecutive 429/5xx responses"; throw new Error("HTTP " + res.status); }
+        if (res.status === 429 || res.status >= 500) {
+          consecutiveBad++;
+          if (consecutiveBad >= 3) info.aborted = "3 consecutive 429/5xx responses";
+          // Honour Retry-After (capped at 60 s); every later request waits too.
+          if (res.retryAfterMs != null && !info.aborted) { const w = Math.min(res.retryAfterMs, 60000); info.backoffMs = (info.backoffMs || 0) + w; lastStart = Math.max(lastStart, Date.now() + w); if (w > 30000) info.aborted = "server asked to retry after " + Math.round(w / 1000) + " s"; }
+          throw new Error("HTTP " + res.status);
+        }
         consecutiveBad = 0;
         if (res.status >= 400) throw new Error("HTTP " + res.status + (res.status === 401 || res.status === 403 ? " (not retried with credentials)" : ""));
         if (res.truncated) rec.truncated = true;

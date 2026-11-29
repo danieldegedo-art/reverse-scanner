@@ -91,7 +91,7 @@ async function performScan(targetUrl, emit, opts) {
   resetGuardStats();
   if (o.salt) setFingerprintSalt(o.salt);
   const prof = resolveProfile({ profile: o.profile, loads: o.loads, caps: o.caps });
-  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller });
+  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller, optIns: o.optIns });
   ctx.phase = (pass, stepNo, phase, status) => { try { emit && emit({ kind: "phase", pass, step: stepNo, phase, status, text: pass + " load " + stepNo + ": " + phase + " (" + status + ")" }); } catch (e) {} };
   const emitScan = (m, p) => ctx.scanJournal.append({ t: Date.now(), m, p });
 
@@ -122,7 +122,7 @@ async function performScan(targetUrl, emit, opts) {
     config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000) } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
-      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode },
+      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode, sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession) },
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
