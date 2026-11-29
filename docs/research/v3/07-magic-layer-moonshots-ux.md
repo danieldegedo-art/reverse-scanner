@@ -1,8 +1,23 @@
 # v3 research 07 - The magic layer: Backend Knowledge Graph, moonshots, Backend Atlas UX, exports
 
-Status: DRAFT (being filled in).
+Scope: the synthesis layer that every other v3 decoder writes into, the product
+surface (report "Part 0", offline Backend Atlas, live progress), exports, and the
+moonshots. Prototypes (BKG builder, schema-gated path templating, exporters,
+zero-dep layouts, CSP-strict Atlas page) were written and run in the scratch
+dir `scratchpad/moonshot-ux/proto/` against bundles produced by the REAL repo
+pipeline (`reduceEvents -> passEvidence -> finishBundle`); numbers below come
+from those runs unless marked (unverified).
 
 ## 1. TL;DR
+
+1. **One Backend Knowledge Graph (`rs.bkg/1`)** that every decoder writes *claims* into (node/edge + signal + evidence ref + polarity) instead of free-form `facts.*`; statuses are computed, never asserted. Prototype: 27 KB (5 KB gz) for a small scan, 785 KB (75 KB gz) for ~600 endpoints built from 10k requests in ~0.3 s.
+2. **Subjective-logic evidence fusion** (Beta mapping `b=r/(r+s+2)`, `u=2/(r+s+2)`) gives CONFIRMED / INFERRED / UNKNOWN / **CONTRADICTED** consistently across decoders, makes "a second load upgrades the claim" automatic, and is calibratable per signal on the benchmark corpus (print each label's measured precision in the report).
+3. **One canonical endpoint identity** with *schema-gated* path templating (collapse a path position only if its values are id-shaped or their responses share one shape) - fixes three disagreeing normalizers and the "every user id is a new endpoint" report bug.
+4. **"Decoded Backend" Part 0** at the top of every report: a deterministic, footnoted narrative + C4-style summary generated from BKG queries ("proof-carrying prose"); the 18 legacy sections follow.
+5. **Backend Atlas**: one self-contained offline HTML (same hash-CSP model as `report.html`), layouts precomputed in a worker (hand-written force + Sugiyama, ~4 KB, no vendored lib needed); service map, endpoint explorer with role x status access matrix, schema/ER, flows, timeline, diff, evidence drill-down. Verified in headless Chrome under the strict CSP.
+6. **Standards exports from the BKG**: OpenAPI 3.1 (3.2 opt-in for SSE `itemSchema`), AsyncAPI 3.0 for WebSockets, CycloneDX 1.7 SBOM + SaaSBOM with per-technique evidence confidence; Postman/Bruno/Insomnia via OpenAPI import. All three validated against official schemas, values-free.
+7. **Moonshots**: offline **backend digital twin** (synthesized-value mock server from the BKG), **observation planner** (value-of-information ranked "visit these pages to decode more" - active learning with zero tool-sent requests), **backend genome** (archetype matching), **Ask the backend** (deterministic query engine first; LLM only as an opt-in with a whitelist serializer and citation verifier).
+8. Repo bugs found: endpoint map ignores all non-primary passes; section 7 `backstopOnly` note can never print; diff silently caps at 100; "none observed" printed without a coverage check; history list parses 50 full bundles on the main thread.
 
 ## 2. What exists today
 
