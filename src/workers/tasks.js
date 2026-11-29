@@ -11,6 +11,7 @@ const { BlobStore, storable } = require("../store/blobstore");
 const { topLevelKeys, findSourceMapRef, decodeDataUri } = require("../shared/capture-helpers");
 const { redactUrl } = require("../redact/mask");
 const content = require("../analyzers/content/text");
+const PII = require("../analyzers/content/pii");
 const { VENDORS } = require("../analyzers/paywall-vendors");
 const { tokenize } = require("../analyzers/js/tokenizer");
 const { extract } = require("../analyzers/js/extractors");
@@ -148,6 +149,13 @@ function runTask(t) {
       out.sourceMapRef = ref; // relative or absolute; resolved and redacted by the caller
     }
   }
+  // PII counts, error disclosure, JSONP (counts / kinds only).
+  try {
+    const pk = isJson ? "json" : isJs ? "js" : isHtml ? "html" : "text";
+    const pii = PII.countPii(text, pk); if (Object.keys(pii).length) out.pii = pii;
+    if (!isJs && !isCss) { const errs = PII.errorDisclosure(text); if (errs.length) out.errors = errs; }
+    if (isJs && PII.isJsonp(text, t.url)) out.jsonp = true;
+  } catch (e) {}
   // Paywall content accounting (counts + in-memory shingles only).
   if (t.contentKey && (isHtml || isJson || isFeed)) {
     try {

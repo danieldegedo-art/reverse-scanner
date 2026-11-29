@@ -84,6 +84,8 @@ function run(view) {
     }
     if (st.manifest) add(S.manifests, Object.assign({ from: it.url }, st.manifest), 40, (x) => x.from + (x.kinds || []).join());
     if (st.obfuscator) add(S.obfuscated, it.url, 40);
+    const pv = st.privacy || {};
+    for (const k of Object.keys(pv)) if (pv[k]) { S.privacy = S.privacy || {}; S.privacy[k] = (S.privacy[k] || []); if (S.privacy[k].length < 10) S.privacy[k].push({ url: it.url, firstParty: it.firstParty }); }
   }
   // Page-world library version probes (retire.js func paths, dotted reads only).
   for (const p of bundle.passes) for (const lp of p.evidence.libProbe || []) {

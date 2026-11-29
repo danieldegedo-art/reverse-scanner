@@ -23,6 +23,11 @@ function extractPostKeys(postData, contentType) {
       const obj = JSON.parse(body);
       const first = Array.isArray(obj) ? obj[0] : obj;
       if (first && typeof first === "object") out.keys = Object.keys(first).slice(0, 30).map(safeKey);
+      // Nested key paths (depth <= 3), names only: amount / price / card fields.
+      const paths = [];
+      const walk = (o, pre, d) => { if (!o || typeof o !== "object" || d > 3 || paths.length >= 60) return; for (const k of Object.keys(o).slice(0, 40)) { const pth = pre ? pre + "." + k : k; paths.push(safeKey(pth)); walk(Array.isArray(o[k]) ? o[k][0] : o[k], pth, d + 1); } };
+      walk(first, "", 1);
+      out.paths = paths.slice(0, 60);
     } catch (e) { out.bodyType = "json-unparseable"; }
     return out;
   }

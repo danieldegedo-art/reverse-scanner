@@ -120,7 +120,7 @@ function redactRequest(r) {
   if (r.postData != null || r.hasPostData) {
     const ct = r.headers && (r.headers["Content-Type"] || r.headers["content-type"]);
     const pk = extractPostKeys(r.postData, ct);
-    out.postKeys = pk.keys; out.postBodyType = pk.bodyType;
+    out.postKeys = pk.keys; out.postBodyType = pk.bodyType; if (pk.paths) out.postKeyPaths = pk.paths;
     out.postDataLength = r.postData != null ? String(r.postData).length : null;
     out.postDataMissing = r.postData == null;
   }
@@ -287,6 +287,8 @@ function redactDomResult(dom) {
   if (Array.isArray(d.stylesheets)) d.stylesheets = d.stylesheets.map(redactUrl);
   if (Array.isArray(d.iframes)) d.iframes = d.iframes.map((f) => Object.assign({}, f, { src: f.src ? redactUrl(f.src) : f.src }));
   if (Array.isArray(d.forms)) d.forms = d.forms.map((f) => Object.assign({}, f, { action: f.action ? redactUrl(f.action) : f.action }));
+  if (Array.isArray(d.sensitiveInputs)) d.sensitiveInputs = d.sensitiveInputs.map((x) => Object.assign({}, x, { formAction: x.formAction ? redactUrl(x.formAction) : x.formAction, name: x.name ? guardValue(x.name) : x.name }));
+  if (d.metaSecurity && d.metaSecurity.csp) d.metaSecurity.csp = guardValue(d.metaSecurity.csp);
   if (d.paywall && Array.isArray(d.paywall.providerScripts)) d.paywall.providerScripts = d.paywall.providerScripts.map(redactUrl);
   if (Array.isArray(d.inlineSourceMaps)) d.inlineSourceMaps = d.inlineSourceMaps.map((m) => (String(m).startsWith("data:") ? "data:[inline]" : redactUrl(m)));
   if (Array.isArray(d.inlineScripts)) d.inlineScripts = d.inlineScripts.map((s) => ({ index: s.index, length: s.length }));

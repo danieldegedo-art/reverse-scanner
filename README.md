@@ -45,7 +45,24 @@ against a pinned retire.js database (`vendor/retire/`, date shown in the
 report). Source maps (up to 30 / 75 MB) yield a first-party tree, package
 versions and developer paths (masked).
 
-Opt-in checks (off by default, under "Opt-in checks"): fetching the lazy JS
+Security posture, payment and privacy (report Part II, sections 19-32): TLS
+facts, a header matrix with a csp-evaluator-style CSP breakdown, HSTS /
+framing / nosniff / referrer / isolation headers, disclosure headers, caching
+of authenticated responses, a cookie table with ASVS rules, tokens in storage
+and URLs, CSRF signals, OAuth/OIDC shape, CORS, the script inventory with SRI
+and served-byte hashes (PCI DSS 6.4.3 / 11.6.1 support tables and a baseline),
+tag managers / session replay / third-party listeners on sensitive inputs,
+payment provider detection with SAQ inference (always labelled as inference),
+client-supplied amounts and off-site redirect parameters (candidates, never
+tested), guest-vs-session access differences, PII counts, error disclosure,
+consent / trackers / Consent Mode / PII in pixels. Two scores are never
+merged: a header grade compatible with the legacy Mozilla Observatory table,
+and a risk rating over all findings. A "NOT TESTED" list states every active
+check that is deliberately out of scope.
+
+Opt-in checks (off by default, under "Opt-in checks"): public metadata files
+of the target origin (robots.txt, security.txt, OpenID configuration and other
+well-known files; GET only, cookie-less), fetching the lazy JS
 chunks / build manifests the page's own bundles reference (same site,
 cookie-less, max 150 files), and leak channels - a load
 with JavaScript disabled, a load declaring a crawler user agent, and the page's

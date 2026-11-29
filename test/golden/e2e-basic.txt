@@ -260,6 +260,112 @@ Verify every finding before acting on it.
   Screenshots (320 px wide JPEG of the viewport, text not legible by design): <SHOTS>
   User agent presented: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.291 Safari/537.36
 
+
+19. SECURITY POSTURE SUMMARY (two separate scores)
+------------------------------------------------------------------------------
+  (a) Header grade (legacy Mozilla Observatory table): C  (50/100)
+        -25  CSP not implemented
+        -20  X-Frame-Options / frame-ancestors missing
+        -5  X-Content-Type-Options missing
+      legacy Mozilla Observatory scoring table (current MDN Observatory v2 values unverified); redirection test NOT performed
+  (b) Risk rating over all findings: LOW  (19 points; highest severity: medium; info=9, medium=2, low=1)
+      points: critical 40, high 20, medium 8, low 3; x confidence (confirmed 1, inferred 0.5, candidate 0.25); capped at 80 per category
+  Page class: not a payment page; not an account page - header and cookie findings are raised one level on payment / account pages.
+  Top findings:
+    none at high / critical
+  NOT TESTED (observe-only by design):
+    - forced browsing / sensitive-path probes (/.git, /.env, backups, admin wordlists)
+    - CORS origin reflection with a foreign or null Origin
+    - HTTP method tampering, request replay or modification
+    - price / plan / coupon / ID / cookie / storage / JWT tampering
+    - IDOR enumeration, open-redirect probes, cache deception / poisoning, host-header injection
+    - TLS version / cipher enumeration (only the negotiated parameters are reported)
+    - clicking buy / subscribe / cancel, creating payment intents, logout automation
+    - anything inside PSP iframes or PSP infrastructure
+    - clickjacking or CSRF proof-of-concept submissions, brute force
+    - logout / session rotation (observable only in a manual Record Flow)
+    - HTTP -> HTTPS redirection (needs an http:// start URL)
+
+20. TLS & TRANSPORT
+------------------------------------------------------------------------------
+  guest-primary: 0 HTTPS host(s)
+  Negotiated parameters only; the server's full supported protocol / cipher set is NOT enumerated (active test).
+
+21. SECURITY HEADERS & CSP
+------------------------------------------------------------------------------
+  guest-primary main document (HTTP 200):
+    CSP: NONE
+    HSTS: n/a (not an HTTPS response)   X-Frame-Options: fail (no X-Frame-Options and no frame-ancestors: clickjacking)
+    X-Content-Type-Options: warn   Referrer-Policy: info   COOP: -   CORP: -   COEP: -
+    Permissions-Policy: absent
+    [MEDIUM/confirmed] No enforced Content-Security-Policy on the main document
+    [MEDIUM/confirmed] Framing not restricted: no X-Frame-Options and no frame-ancestors: clickjacking
+    [LOW/confirmed] X-Content-Type-Options: nosniff missing
+
+22. CACHING OF AUTHENTICATED / PERSONALIZED RESPONSES
+------------------------------------------------------------------------------
+  No authenticated + personalized first-party response identified (no session state).
+  How the CDN keys its cache is not observable.
+
+23. COOKIE TABLE (names and attributes only)
+------------------------------------------------------------------------------
+  guest-primary: 0 cookie(s)
+  Classes are INFERRED from names. JS 'read' = name observed in document.cookie.
+
+24. BROWSER STORAGE & TOKENS
+------------------------------------------------------------------------------
+
+25. AUTH FLOW (OAuth / OIDC, CSRF, logout)
+------------------------------------------------------------------------------
+  No OAuth / OIDC authorize request observed.
+  State-changing cookie-authenticated first-party calls: 0
+  Logout / session rotation: NOT OBSERVED (only a manual Record Flow can show it).
+
+26. CORS & ISOLATION
+------------------------------------------------------------------------------
+  No first-party response carried Access-Control-Allow-Origin.
+  Only our own Origin was ever sent: reflection of arbitrary origins is NOT TESTED.
+
+27. SCRIPT INVENTORY & PCI DSS 6.4.3 / 11.6.1 SUPPORT
+------------------------------------------------------------------------------
+  Scripts loaded: 1 (0 third-party, 0 with SRI)
+  Support tables only: the tool supports PCI DSS 6.4.3 / 11.6.1 evidence collection; it does not satisfy the requirements (one user agent, one location; skimmers can cloak).
+  6.4.3 inventory (authorization / justification columns are for the merchant to fill in):
+    script                                                    party  SRI  sha384 (served bytes)
+    http://news.rsfix.test:<PORT>/static/app.js                first  no   sha384-rnVH+xG4dQsd3dE/xRL1En3...
+  11.6.1 baseline: 0 security header(s) + 1 script hash(es) stored in bundle.json (facts.posture.baseline) for scan-to-scan diffing.
+  Event listeners on card / password / e-mail inputs, forms, document and window: 0 listener(s); third-party: 0
+
+28. PAYMENT INTEGRATION
+------------------------------------------------------------------------------
+  Payment providers observed: none
+  Card-field location: top document 0, PSP iframes 0, card keys POSTed to first party 0
+  SAQ inference (NOT a compliance determination): NOT DETERMINED (no payment integration observed)
+  Idempotency-Key headers: 0   3-D Secure hosts: none
+  Entitlement differential (paywall C5): INFERRED: no leak observed for the guest
+
+29. GUEST VS SESSION ACCESS DIFFERENCES
+------------------------------------------------------------------------------
+  User-type endpoints identical for guest and session: 0
+  PII in first-party responses (counts by type, values never stored): none
+
+30. DISCLOSURE, ERRORS & DEBUG
+------------------------------------------------------------------------------
+  No stack traces / debug error pages in captured 4xx/5xx bodies.
+
+31. PRIVACY & CONSENT
+------------------------------------------------------------------------------
+  Consent management: none detected   consent cookie in the fresh guest state: NO
+  Trackers in the guest state: none
+  Fingerprinting / fraud scripts: none
+  Browser-reported issues: none
+
+32. PUBLIC METADATA FILES (opt-in)
+------------------------------------------------------------------------------
+  Not requested (opt-in, off by default).
+  Sensitive paths (/.git, /.env, backups, admin, actuator) are never requested.
+
+
 ==============================================================================
 END OF REPORT - 3 requests | 1 hosts | 1 API endpoints | 0 confirmed + 0 suspected secret findings
 All findings are evidence-based observations from this scan. Nothing is fabricated.

@@ -20,6 +20,7 @@ function finishBundle(scanReduced, passEvidences, extra) {
 function reportData(bundle) {
   const data = toLegacyData(bundle, bundle.facts);
   data.summary = bundle.facts && bundle.facts.summary;
+  data.findings = bundle.findings || [];
   return data;
 }
 

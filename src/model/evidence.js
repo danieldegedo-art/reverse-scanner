@@ -49,6 +49,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
       backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, mutationsByLoad: ex.mutationsByLoad || [], screenshots: ex.screenshots || [], env: ex.env || null,
       text: ct.text || [], vendorProbe: ct.vendor || [],
       inlineStatic: stc.inline || [], ownCreds: stc.ownCreds || [], libProbe: stc.libProbe || [], secretStats: sec.stats || null,
+      urlSignals: stc.urlSignals || [], listeners: stc.listeners || null,
       loads: (ps.domSteps || []).map((x) => Object.assign({}, x, { document: (net.documentsByLoad || {})[x.step] || null })),
     },
     coverage: ps.coverage || { pass: label, steps: {} },
@@ -58,7 +59,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
 }
 
 function reduceScanEvents(events) {
-  const out = { meta: null, end: null, passes: [], sourceMaps: { results: [], overCap: 0, skippedThirdParty: [], error: null, hits: [] }, diagnostics: [], activeRequests: [], textOverlap: null, leakChannels: [], leakAlternates: null, chunks: [], chunkInfo: null };
+  const out = { meta: null, end: null, passes: [], sourceMaps: { results: [], overCap: 0, skippedThirdParty: [], error: null, hits: [] }, diagnostics: [], activeRequests: [], textOverlap: null, leakChannels: [], leakAlternates: null, chunks: [], chunkInfo: null, metadata: [] };
   for (const ev of events || []) {
     const p = ev.p || {};
     switch (ev.m) {
@@ -72,6 +73,7 @@ function reduceScanEvents(events) {
       case "rs.active": out.activeRequests.push(p); break;
       case "rs.textOverlap": out.textOverlap = p; break;
       case "rs.chunk": out.chunks.push(p); break;
+      case "rs.metadata": out.metadata.push(p); break;
       case "rs.chunk.info": out.chunkInfo = p; break;
       case "rs.leak": out.leakChannels.push(p); break;
       case "rs.leak.alternates": out.leakAlternates = p; break;
@@ -104,6 +106,7 @@ function assembleBundle(scan, passes, extra) {
     activeRequests: scan.activeRequests,
     content: { overlap: scan.textOverlap || null, leakChannels: scan.leakChannels || [], alternates: scan.leakAlternates || null },
     chunks: { fetched: scan.chunks || [], info: scan.chunkInfo || null },
+    metadata: scan.metadata || [],
     diagnostics: scan.diagnostics.concat(e.diagnostics || []),
     facts: {},
     findings: [],
@@ -176,6 +179,7 @@ function toLegacyData(bundle, facts) {
     static: f.static || null,
     secretStats: f.secretStats || null,
     chunks: bundle.chunks || null,
+    posture: f.posture || null,
   };
 }
 

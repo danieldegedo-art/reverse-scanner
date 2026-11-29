@@ -17,6 +17,7 @@ const coverage = require("./coverage");
 const sessionVerdict = require("./session-verdict");
 const paywall = require("./paywall");
 const staticJs = require("./static");
+const posture = require("./posture");
 
 // Static, ordered list. `after` documents dependencies on other analyzers' facts.
 const ANALYZERS = [
@@ -26,6 +27,7 @@ const ANALYZERS = [
   { id: "summary", version: 1, after: ["auth-context", "secrets"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
   { id: "session-verdict", version: 1, after: [], run: sessionVerdict.run },
   { id: "paywall", version: 1, after: [], run: paywall.run },
+  { id: "posture", version: 1, after: ["secrets", "static", "paywall"], run: posture.run },
   { id: "coverage", version: 1, after: [], run: coverage.run },
 ];
 
@@ -36,7 +38,7 @@ function runAnalyzers(bundle) {
   for (const a of ANALYZERS) {
     const t0 = Date.now();
     try {
-      const view = { bundle, data: Object.assign(toLegacyData(bundle, facts), { summary: facts.summary }) };
+      const view = { bundle, facts, findingsSoFar: findings.slice(), data: Object.assign(toLegacyData(bundle, facts), { summary: facts.summary }) };
       const r = a.run(view, facts) || {};
       Object.assign(facts, r.facts || {});
       findings.push(...(r.findings || []));

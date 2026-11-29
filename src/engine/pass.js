@@ -94,6 +94,52 @@ function reduceValue(base, value) {
   return out;
 }
 
+// Security / privacy signals that need RAW request URLs (computed before
+// redaction; only enums, booleans, hosts and counts are kept):
+//   consent   Google Consent Mode gcs / gcd values
+//   oauth     authorize-request shape (response_type, PKCE method, state, nonce, redirect host)
+//   redirects off-site absolute values of return / redirect parameters
+//   pixelPii  e-mail / sha256-hex values sent to third-party hosts (counts)
+//   referer   a token-bearing Referer sent to a third-party host
+const REDIRECT_PARAM = /^(success_url|cancel_url|return_url|returnurl|return_to|returnto|redirect|redirect_uri|redirect_url|redirecturl|next|continue|callback|goto|dest|destination|target|back_url)$/i;
+function urlSignals(raw, headers, target) {
+  let u; try { u = new URL(raw); } catch (e) { return null; }
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const { registrableDomain } = require("../shared/psl");
+  const treg = target ? registrableDomain(target.hostname) : null;
+  const thirdParty = treg && registrableDomain(u.hostname) !== treg;
+  const out = {};
+  const q = u.searchParams;
+  if (/(google-analytics\.com|analytics\.google\.com|googletagmanager\.com|doubleclick\.net|google\.[a-z.]+\/(pagead|ccm))/.test(u.hostname + u.pathname) && (q.has("gcs") || q.has("gcd"))) {
+    out.consent = { host: u.hostname, gcs: /^G[0-9]{3}$/.test(q.get("gcs") || "") ? q.get("gcs") : null, gcd: /^[0-9a-z]{1,24}$/i.test(q.get("gcd") || "") ? q.get("gcd") : null };
+  }
+  if (/(\/authorize|\/oauth2?\/(v\d+\/)?auth|\/connect\/authorize|\/protocol\/openid-connect\/auth|\/o\/oauth2)/i.test(u.pathname) && (q.has("response_type") || q.has("client_id"))) {
+    const rt = String(q.get("response_type") || "");
+    let rh = null; try { rh = q.get("redirect_uri") ? new URL(q.get("redirect_uri")).host : null; } catch (e) {}
+    out.oauth = { host: u.hostname, path: u.pathname.slice(0, 80), responseType: /^[a-z_ ]{1,40}$/.test(rt) ? rt : rt ? "(other)" : null, pkce: q.has("code_challenge"), pkceMethod: /^(S256|plain)$/i.test(q.get("code_challenge_method") || "") ? q.get("code_challenge_method") : q.has("code_challenge") ? "plain (default)" : null, state: q.has("state"), nonce: q.has("nonce"), redirectHost: rh, scopeOpenid: /\bopenid\b/.test(q.get("scope") || "") };
+  }
+  const redirects = [];
+  for (const [k, v] of q) {
+    if (!REDIRECT_PARAM.test(k) || !/^(https?:)?\/\//i.test(v)) continue;
+    let h = null; try { h = new URL(v, "https://x.invalid").hostname; } catch (e) {}
+    if (h && treg && registrableDomain(h) !== treg && registrableDomain(h) !== registrableDomain(u.hostname)) redirects.push({ param: k.slice(0, 40), host: h });
+  }
+  if (redirects.length) out.redirects = redirects.slice(0, 5);
+  if (thirdParty) {
+    let email = 0, hex = 0;
+    for (const [, v] of q) { let d = v; try { d = decodeURIComponent(v); } catch (e) {} if (/^[^@\s]{1,64}@[^@\s]{1,253}\.[a-z]{2,24}$/i.test(d)) email++; else if (/^[0-9a-f]{64}$/i.test(d)) hex++; }
+    if (email || hex) out.pixelPii = { host: u.hostname, email, sha256Hex: hex };
+    const ref = headers.Referer || headers.referer;
+    if (ref && /[?&#](token|code|session|sid|key|sig|auth|access_token|id_token)=/i.test(ref)) out.refererToken = { host: u.hostname };
+  }
+  if (q.has("callback") || q.has("jsonp")) out.jsonpParam = true;
+  const az = headers.Authorization || headers.authorization;
+  if (az) { const sch = /^\s*([A-Za-z-]{2,20})\s/.exec(String(az)); out.authScheme = sch && /^(Bearer|Basic|Token|Digest|Negotiate|NTLM|ApiKey|DPoP|AWS4-HMAC-SHA256|HMAC|MAC)$/i.test(sch[1]) ? sch[1] : "(other)"; }
+  let urlEmail = 0; for (const [, v] of q) { let dd = v; try { dd = decodeURIComponent(v); } catch (e) {} if (/^[^@\s]{1,64}@[^@\s]{1,253}\.[a-z]{2,24}$/i.test(dd)) urlEmail++; }
+  if (urlEmail) out.urlEmail = urlEmail;
+  return Object.keys(out).length ? out : null;
+}
+
 // Static-analysis results are journaled with chunk paths redacted (endpoints
 // are redacted in the worker already).
 function redactStatic(st) {
@@ -250,7 +296,7 @@ async function runPass(ctx, spec) {
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
         via, truncated, sha256: r.sha256, sri384: r.sri384, size: r.size, stored: !!r.stored, topKeys: r.topKeys || [],
         sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
-        static: r.static && !r.static.error ? redactStatic(r.static) : null, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
+        static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
@@ -291,6 +337,8 @@ async function runPass(ctx, spec) {
       rawMethod.set(k, params.request.method || "GET");
       if (URL_SECRET_HINT.test(params.request.url || "") || /%[0-9A-Fa-f]{2}/.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
       if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
+      const sig = urlSignals(params.request.url, params.request.headers || {}, target);
+      if (sig) emit("rs.urlSignals", Object.assign({ requestId: k }, sig), sidExtra(sid));
       const hdrs = params.request.headers || {};
       for (const hk of Object.keys(hdrs)) if (/^(authorization|x-auth-token|x-api-key|x-access-token)$/i.test(hk)) { const hv = String(hdrs[hk]); addOwn(hv.replace(/^(Bearer|Basic|Token)\s+/i, ""), hk.toLowerCase() + " header"); addOwn(hv, hk.toLowerCase() + " header"); }
       else if (params.request.hasPostData) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
@@ -444,6 +492,36 @@ async function runPass(ctx, spec) {
     }
   }
 
+  // DOMDebugger.getEventListeners on sensitive inputs, forms, document and
+  // window. Elements are found with CDP DOM queries (no page JavaScript is
+  // involved, so the page cannot hide or fake them) and resolved into the
+  // main world, the only world whose listeners DevTools reports. Handlers are
+  // mapped to script URLs.
+  const sensitiveListeners = async () => {
+    const doc = await mux.send("DOM.getDocument", { depth: 0 }, { timeoutMs: 3000 });
+    if (!doc || !doc.root) return { ok: false, error: "DOM.getDocument failed" };
+    const sel = 'input[autocomplete^="cc-"], input[type=password], input[type=email], input[name*=card i], input[name*=cvc i], input[name*=cvv i], form';
+    const q = await mux.send("DOM.querySelectorAll", { nodeId: doc.root.nodeId, selector: sel }, { timeoutMs: 3000 });
+    const objs = [];
+    const rd = await mux.send("DOM.resolveNode", { nodeId: doc.root.nodeId, objectGroup: "rs-listeners" }, { timeoutMs: 3000 });
+    if (rd && rd.object) objs.push({ label: "document", objectId: rd.object.objectId });
+    const wv = await mux.send("Runtime.evaluate", { expression: "window", objectGroup: "rs-listeners", returnByValue: false }, { timeoutMs: 3000 });
+    if (wv && wv.result && wv.result.objectId) objs.push({ label: "window", objectId: wv.result.objectId });
+    for (const nodeId of ((q && q.nodeIds) || []).slice(0, 24)) {
+      const r = await mux.send("DOM.resolveNode", { nodeId, objectGroup: "rs-listeners" }, { timeoutMs: 3000 });
+      if (r && r.object) objs.push({ label: String(r.object.description || r.object.className || "element").replace(/#[^.\s]*/, "").slice(0, 60), objectId: r.object.objectId });
+    }
+    const sc = collectors.find((c) => c.name === "scripts");
+    const targets = [];
+    for (const o of objs) {
+      const ls = await mux.send("DOMDebugger.getEventListeners", { objectId: o.objectId, depth: 1, pierce: false }, { timeoutMs: 3000 });
+      const list = ((ls && ls.listeners) || []).slice(0, 60).map((l) => { const url = sc ? sc.urlOf("", l.scriptId) : null; return { type: l.type, capture: !!l.useCapture, script: url ? redactUrl(url) : url === "" ? "(inline / eval)" : "(unknown script)" }; });
+      targets.push({ target: o.label, listeners: list });
+    }
+    await mux.send("Runtime.releaseObjectGroup", { objectGroup: "rs-listeners" }, { timeoutMs: 2000 });
+    return { ok: true, targets };
+  };
+
   const shoot = async (when) => {
     if (!attached || caps.screenshots === false) return;
     // 320 px wide JPEG of the viewport: shows layout, overlays and walls; text
@@ -548,6 +626,11 @@ async function runPass(ctx, spec) {
       const vd = await withTimeout(win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: vendorDomSource(VENDOR_SELECTORS) }], false).catch(() => null), 4000, null);
       const vg = spec.scriptsDisabled ? null : await withTimeout(win.webContents.executeJavaScript(vendorGlobalsSource(VENDOR_GLOBALS), false).catch(() => null), 4000, null);
       emit("rs.vendor", { step: i, dom: vd, globals: vg, domOk: !!vd, globalsOk: Array.isArray(vg) });
+    }
+
+    // Event listeners on sensitive inputs, forms, document and window (load 1).
+    if (i === 1 && attached && mainFrameId && !fault("domscan")) {
+      try { emit("rs.listeners", await sensitiveListeners()); } catch (e) { emit("rs.listeners", { ok: false, error: e.message }); }
     }
 
     // Mutation timeline of this load (the observer is re-injected per document).

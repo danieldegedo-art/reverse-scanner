@@ -56,7 +56,8 @@ function createNetworkCollector() {
           frameId: p.frameId || null,
           initiator: init ? { type: init.type, url: (init.stack && init.stack.callFrames && init.stack.callFrames[0] && init.stack.callFrames[0].url) || init.url || null } : null,
           reqHeaderNames: r.headers ? Object.keys(r.headers) : [],
-          postKeys: r.postKeys || [], postBodyType: r.postBodyType || null,
+          postKeys: r.postKeys || [], postBodyType: r.postBodyType || null, postKeyPaths: r.postKeyPaths || null,
+          mixedContentType: r.mixedContentType || null, referrerPolicy: r.referrerPolicy || null, hasUrlFragment: !!r.urlFragment,
           postDataMissing: !!r.postDataMissing, postDataLength: r.postDataLength != null ? r.postDataLength : null,
           reqHeaders: lowerKeys(r.headers), cookiesSent: null, blockedCookies: [], security: null,
           status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [],
@@ -153,6 +154,9 @@ function createNetworkCollector() {
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
           if (p.content) rec.content = p.content;
           if (p.static) rec.static = p.static;
+          if (p.pii) rec.pii = p.pii;
+          if (p.errors) rec.errorDisclosure = p.errors;
+          if (p.jsonp) rec.jsonp = true;
         } else if (p.outcome === "failed") bodyStats.failed++;
         else if (p.outcome === "skippedCap") bodyStats.skippedCap++;
         else if (p.outcome === "skippedType") bodyStats.skippedType++;

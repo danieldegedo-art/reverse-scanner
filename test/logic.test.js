@@ -142,7 +142,7 @@ console.log("\n[report] full build with synthetic evidence");
   // Each numbered section heading must start its own line (v1's check matched
   // "1. " inside "11. " and passed trivially).
   const headings = report.split("\n").filter((l) => /^\d+\. [A-Z]/.test(l)).map((l) => parseInt(l, 10));
-  ok("has all 18 numbered sections, in order", headings.length === 18 && headings.every((n, i) => n === i + 1));
+  ok("has all 32 numbered sections (Part I 1-18, Part II 19-32), in order", headings.length === 32 && headings.every((n, i) => n === i + 1));
   ok("includes target URL", report.includes("news.example.com/premium/story"));
   ok("reports the observed API endpoint", report.includes("/api/v2/entitlements"));
   ok("marks Stripe as third party", report.includes("Stripe (payments)"));

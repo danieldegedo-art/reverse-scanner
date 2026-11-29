@@ -77,7 +77,7 @@ const DOMSCAN_SOURCE = `(() => {
       if (s.src) {
         external.push({ src: s.src.slice(0, 300), type: s.type || "text/javascript",
           module: s.type === "module", async: s.async, defer: s.defer,
-          crossorigin: s.getAttribute("crossorigin") || null, integrity: !!s.integrity });
+          crossorigin: s.getAttribute("crossorigin") || null, integrity: !!s.integrity, nonce: !!s.nonce });
       } else if ((s.textContent || "").trim()) {
         inline.push({ index: i, length: (s.textContent || "").length, type: s.type || "text/javascript" });
       }
@@ -94,6 +94,36 @@ const DOMSCAN_SOURCE = `(() => {
     action: (f.action || "").slice(0, 300), method: (f.method || "get").toUpperCase(),
     inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase(), autocomplete: (e.getAttribute && e.getAttribute("autocomplete")) || null })).filter((e) => e.name), 30)
   })), 20), []);
+
+  // --- Sensitive inputs anywhere in the document (not only inside forms):
+  //     card / cvc / expiry / password / e-mail, with their form's action
+  //     (security posture + payment integration). Names only, never values.
+  out.sensitiveInputs = safe(() => {
+    const kindOf = (e) => {
+      const ac = String(e.getAttribute("autocomplete") || "").toLowerCase();
+      const nm = String((e.name || "") + " " + (e.id || "") + " " + (e.getAttribute("data-stripe") || "") + " " + (e.getAttribute("data-encrypted-name") || "")).toLowerCase();
+      if (/^cc-(number|csc|exp)/.test(ac)) return ac === "cc-number" ? "card" : ac === "cc-csc" ? "cvc" : "expiry";
+      if (/\b(cvc|cvv|csc|cvn|security.?code)\b/.test(nm)) return "cvc";
+      if (/(card.?num|cardnumber|\bcc.?(num|number)\b|\bpan\b|card\[number\]|encrypted.?card)/.test(nm)) return "card";
+      if (/(exp.?(month|year|date)|expiry|expiration)/.test(nm) && /card|cc|exp/.test(nm)) return "expiry";
+      if (e.type === "password") return "password";
+      if (e.type === "email" || /^(email|username)$/.test(ac)) return "email";
+      return null;
+    };
+    const out2 = [];
+    for (const e of document.querySelectorAll("input, select")) {
+      const k = kindOf(e); if (!k) continue;
+      const f = e.form;
+      out2.push({ kind: k, type: (e.type || "").toLowerCase(), autocomplete: e.getAttribute("autocomplete") || null, name: (e.name || "").slice(0, 60) || null, inForm: !!f, formAction: f ? (f.action || "").slice(0, 300) : null, formMethod: f ? (f.method || "get").toUpperCase() : null });
+      if (out2.length >= 40) break;
+    }
+    return out2;
+  }, []);
+  out.metaSecurity = safe(() => {
+    const csp = document.querySelector('meta[http-equiv="Content-Security-Policy" i]');
+    const ref = document.querySelector('meta[name="referrer" i]');
+    return { csp: csp ? String(csp.getAttribute("content") || "").slice(0, 4000) : null, referrer: ref ? String(ref.getAttribute("content") || "").slice(0, 60) : null };
+  }, {});
 
   // --- Framework fingerprints visible in the DOM. (Page JS globals are not
   //     visible from this isolated world; see globals-probe.js.)

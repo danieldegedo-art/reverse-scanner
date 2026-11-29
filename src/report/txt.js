@@ -687,6 +687,12 @@ function buildReportModel(data) {
   if (data.diagnostics && data.diagnostics.length) data.diagnostics.forEach((d) => push("  * " + d));
   if (auth.loadError) push("  Primary load error: " + auth.loadError);
   push("");
+
+  // ---------------------------- Part II: security posture (19-32)
+  require("./posture-section").renderPosture(section, push, data.posture, data.findings || []);
+  push("");
+
+  push("");
   footer();
   push(line("="));
   push("END OF REPORT - " + (net.length) + " requests | " + hosts.size + " hosts | " +

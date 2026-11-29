@@ -10,6 +10,7 @@ const { createScanContext } = require("./context");
 const { runPass } = require("./pass");
 const { processSourceMaps } = require("./sourcemaps");
 const { fetchLazyChunks } = require("./lazychunks");
+const { fetchMetadata } = require("./metadata");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
 const { finishBundle, renderReport } = require("../model/pipeline");
 const { renderBundleJson } = require("../report/json");
@@ -199,6 +200,13 @@ async function performScan(targetUrl, emit, opts) {
     ctx.progress("Checking for source maps...", "info");
     try { if (!ctx.signal.aborted) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
     catch (e) { emitScan("rs.sourcemap.info", { overCap: 0, skippedThirdParty: [], error: e.message }); }
+
+    // Opt-in: public metadata files of the target origin.
+    if (o.optIns && o.optIns.metadataFiles && !ctx.signal.aborted) {
+      ctx.progress("Fetching public metadata files (opt-in, cookie-less)...", "info");
+      try { const md = await fetchMetadata(ctx, targetUrl, emitScan); ctx.progress("Metadata files: " + md.filter((m) => m.present).length + " of " + md.length + " present.", "ok"); }
+      catch (e) { emitScan("rs.metadata", { kind: "error", error: e.message }); }
+    }
 
     // Opt-in: lazy chunks / build manifests referenced by the page's bundles.
     if (o.optIns && o.optIns.lazyChunks && !ctx.signal.aborted) {

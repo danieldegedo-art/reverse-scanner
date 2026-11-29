@@ -143,6 +143,7 @@ function createScriptsCollector() {
       } else if (ev.m === "CSS.styleSheetAdded") cap(sheets, 500, p.header);
       else if (ev.m === "rs.scriptSource") sources.set((p.sid || "") + "|" + p.scriptId, p);
     },
+    urlOf(sid, scriptId) { const x = scripts.get((sid || "") + "|" + scriptId); return x ? x.url || "" : null; },
     // Scripts the network layer cannot see: eval/new Function/inline code
     // without a URL, or with a //# sourceURL.
     pendingSources() { return Array.from(scripts.values()).filter((s) => (!s.url || s.hasSourceURL) && !s.failed && (s.length || 0) > 0); },
@@ -190,8 +191,8 @@ function createContentCollector() {
 // JS static analysis of inline scripts, own-credential fingerprints and
 // library version probes.
 function createStaticCollector() {
-  const inline = [], libProbe = [];
-  let own = [];
+  const inline = [], libProbe = [], urlSignals = [];
+  let own = [], listeners = null;
   return {
     name: "static", version: 1,
     onEvent(ev) {
@@ -199,8 +200,10 @@ function createStaticCollector() {
       if (ev.m === "rs.static") { if (inline.length < 200) inline.push({ source: p.source, static: p.static, evt: ev.seq }); }
       else if (ev.m === "rs.ownCreds") own = p.fps || [];
       else if (ev.m === "rs.libProbe") libProbe.push(...(p.libs || []));
+      else if (ev.m === "rs.urlSignals") { if (urlSignals.length < 400) urlSignals.push(Object.assign({ sid: ev.sid || "" }, p)); }
+      else if (ev.m === "rs.listeners") listeners = p;
     },
-    finalize() { return { status: "ok", data: { inline, ownCreds: own, libProbe } }; },
+    finalize() { return { status: "ok", data: { inline, ownCreds: own, libProbe, urlSignals, listeners } }; },
   };
 }
 

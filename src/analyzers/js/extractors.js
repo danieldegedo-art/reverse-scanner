@@ -204,6 +204,9 @@ function extract(src, tok, opts) {
   while ((gm = banRe.exec(text)) && n++ < 300) { const name = gm[1].trim().replace(/\s+(JavaScript Library|library|framework)$/i, ""); if (name.length >= 2 && !/^(version|v|copyright|license)$/i.test(name)) push(out.libs, { name: name.toLowerCase(), version: gm[2], via: "banner comment" }, CAP.libs); }
   out.libs = uniqBy(out.libs, (l) => l.name + "@" + l.version);
 
+  // ---- privacy-relevant APIs (counts only) ----
+  out.privacy = { gpcRead: /navigator\.globalPrivacyControl/.test(text), canvasFingerprint: /\.toDataURL\(|getImageData\(/.test(text) && /measureText|fillText/.test(text), webglUnmasked: /UNMASKED_(RENDERER|VENDOR)_WEBGL/.test(text), audioFingerprint: /OfflineAudioContext|createDynamicsCompressor/.test(text), paymentRequest: /new PaymentRequest\(|ApplePaySession/.test(text) };
+
   // ---- bundle / build manifests ----
   out.manifest = bundleManifest(text, o);
   return out;

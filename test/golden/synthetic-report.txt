@@ -284,6 +284,64 @@ Verify every finding before acting on it.
 ------------------------------------------------------------------------------
   * Authenticated navigation completed.
 
+
+19. SECURITY POSTURE SUMMARY (two separate scores)
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+20. TLS & TRANSPORT
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+21. SECURITY HEADERS & CSP
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+22. CACHING OF AUTHENTICATED / PERSONALIZED RESPONSES
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+23. COOKIE TABLE (names and attributes only)
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+24. BROWSER STORAGE & TOKENS
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+25. AUTH FLOW (OAuth / OIDC, CSRF, logout)
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+26. CORS & ISOLATION
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+27. SCRIPT INVENTORY & PCI DSS 6.4.3 / 11.6.1 SUPPORT
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+28. PAYMENT INTEGRATION
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+29. GUEST VS SESSION ACCESS DIFFERENCES
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+30. DISCLOSURE, ERRORS & DEBUG
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+31. PRIVACY & CONSENT
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+32. PUBLIC METADATA FILES (opt-in)
+------------------------------------------------------------------------------
+  NOT DETERMINED (the security posture analyzer did not run).
+
+
 ==============================================================================
 END OF REPORT - 3 requests | 2 hosts | 2 API endpoints | 1 confirmed + 1 suspected secret findings
 All findings are evidence-based observations from this scan. Nothing is fabricated.
