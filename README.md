@@ -31,7 +31,23 @@ keyed hashes of 8-word shingles held in memory only: no article text is ever
 written to disk. Without a logged-in subscriber session, leak claims stop at
 INFERRED.
 
-Opt-in checks (off by default, under "Opt-in checks"): leak channels - a load
+Secrets and JavaScript static analysis: ~140 provider rules behind one keyword
+prefilter, scored (offline checksums such as GitHub's CRC32, entropy and
+placeholder gates, known public examples, test/live mode, public-by-design
+keys), bounded decoding of obfuscated values (escapes, gated base64, string
+joins, fromCharCode), an offline JWT analyzer, AWS account-ID derivation with
+honeytoken labelling, and provenance (the operator's own session credential vs.
+embedded vs. third-party). One tokenizer pass per script feeds the extractors:
+endpoints, GraphQL operations, client routes, public env keys, feature flags,
+internal hosts, cloud buckets, masked e-mails, developer comments, debug
+builds, admin routes, client-side access checks and library versions, matched
+against a pinned retire.js database (`vendor/retire/`, date shown in the
+report). Source maps (up to 30 / 75 MB) yield a first-party tree, package
+versions and developer paths (masked).
+
+Opt-in checks (off by default, under "Opt-in checks"): fetching the lazy JS
+chunks / build manifests the page's own bundles reference (same site,
+cookie-less, max 150 files), and leak channels - a load
 with JavaScript disabled, a load declaring a crawler user agent, and the page's
 own advertised alternates (AMP / feed / print). They need a separate per-site
 authorization tick, record counts only, and every extra request is listed in

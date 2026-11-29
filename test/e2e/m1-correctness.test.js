@@ -48,7 +48,7 @@ test("capture correctness, redaction and secret dedupe (flow fixture)", { skip, 
     assert.ok(!/AUTHENTICATED pass|Target reachable with session/.test(r));
     assert.match(r, /Authenticated session:\s+NO \(no saved Session State\)/);
     // Two different fake keys sharing one mask stay two findings.
-    const stripeFindings = (section(r, 16).match(/Stripe SECRET key/g) || []).length;
+    const stripeFindings = (section(r, 16).match(/Stripe live secret/g) || []).length;
     assert.strictEqual(stripeFindings, 2, section(r, 16));
     // Secrets inside the inline data: source map and the SourceMap-header map are found.
     assert.match(section(r, 12), /inline data: URI/);

@@ -8,8 +8,7 @@
 
 const { PATTERNS, maskValue } = require("../analyzers/secrets/patterns");
 
-const GUARD_PATTERNS = PATTERNS.filter((p) => !p.publicByDesign && !p.wholeLineOnly && (p.confidence === "confirmed" || p.id === "jwt"))
-  .map((p) => ({ id: p.id, regex: new RegExp(p.regex.source, p.regex.flags.includes("g") ? p.regex.flags : p.regex.flags + "g"), group: p.group }));
+const GUARD_PATTERNS = PATTERNS.map((p) => ({ id: p.id, regex: new RegExp(p.regex.source, p.regex.flags.includes("g") ? p.regex.flags : p.regex.flags + "g"), group: p.group, kw: p.kw || [] }));
 const PEM_RE = /-----BEGIN[ A-Z0-9_-]{0,40}PRIVATE KEY(?: BLOCK)?-----[\s\S]{0,16384}?-----END[ A-Z0-9_-]{0,40}PRIVATE KEY(?: BLOCK)?-----/g;
 
 const stats = { hits: 0, byPattern: {} };
@@ -24,6 +23,7 @@ function guardValue(text) {
     s = s.replace(PEM_RE, () => { stats.hits++; stats.byPattern.private_key_block = (stats.byPattern.private_key_block || 0) + 1; return "[RS-GUARD:private_key_block]"; });
   }
   for (const p of GUARD_PATTERNS) {
+    if (p.kw.length && !p.kw.some((k) => s.indexOf(k) !== -1)) continue;
     p.regex.lastIndex = 0;
     if (!p.regex.test(s)) continue;
     p.regex.lastIndex = 0;

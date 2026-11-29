@@ -25,6 +25,8 @@ function cleanSettings(a) {
     includeGuest: o.includeGuest !== false,
     selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
     scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
+    // Opt-in extra requests (lazy chunks, public metadata files): off unless true.
+    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true) },
     // Opt-in leak channels: off unless explicitly true.
     leakChannels: { noJs: !!(o.leakChannels && o.leakChannels.noJs === true), crawlerUa: !!(o.leakChannels && o.leakChannels.crawlerUa === true), alternates: !!(o.leakChannels && o.leakChannels.alternates === true) },
   };
@@ -101,7 +103,7 @@ function registerIpc(app) {
       const res = await performScan(url, (p) => send("scan-progress", p), {
         rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
-        includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller,
+        includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller, optIns: settings.optIns,
         authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
         // Per-domain attestation for the opt-in leak channels (per scan, never persisted).
         leakChannels: Object.assign({}, settings.leakChannels, { ack: a.leakAuthorized === true ? { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" } : null }),

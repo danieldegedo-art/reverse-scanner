@@ -35,7 +35,7 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
   // 1) inline maps, analyzed at ingest
   for (const r of reqs) {
     if (!r.inlineMap) continue;
-    emitScan("rs.sourcemap", { entry: { url: "(inline data: URI in " + r.url + ")", via: "js comment", inline: true, fetched: !r.inlineMap.error, status: null, bytes: r.inlineMap.bytes || 0, sourceCount: r.inlineMap.sourceCount, sampleSources: r.inlineMap.sampleSources || [], secretsFound: r.inlineMap.secretsFound || 0, error: r.inlineMap.error || null } });
+    emitScan("rs.sourcemap", { entry: { url: "(inline data: URI in " + r.url + ")", via: "js comment", inline: true, fetched: !r.inlineMap.error, status: null, bytes: r.inlineMap.bytes || 0, sourceCount: r.inlineMap.sourceCount, sampleSources: r.inlineMap.sampleSources || [], secretsFound: r.inlineMap.secretsFound || 0, error: r.inlineMap.error || null, inventory: r.inlineMap.inventory || null, static: r.inlineMap.static || null } });
   }
 
   // 2) external references: headers override comments for the same resource
@@ -54,25 +54,34 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
     firstParty.push(ref);
   }
   const todo = firstParty.slice(0, caps.maxSourceMaps);
-  for (const ref of todo) {
+  // Concurrency 2, 15 s per map, and a total byte budget across all maps.
+  let totalBytes = 0, overBudget = 0;
+  const one = async (ref) => {
     const entry = { url: redactUrl(ref.ref), via: ref.via, inline: false, fetched: false, status: null, bytes: 0, sourceCount: null, sampleSources: [], secretsFound: 0, error: null };
     try {
+      if (ctx.signal && ctx.signal.aborted) throw new Error("scan cancelled");
+      if (totalBytes >= (caps.maxSourceMapTotalBytes || 75 * 1024 * 1024)) { overBudget++; throw new Error("total source-map budget reached (not fetched)"); }
       const res = await fetchText(ref.ref, ses, 15000, caps.maxSourceMapBytes);
+      totalBytes += res.bytes;
       emitScan("rs.active", { url: entry.url, purpose: "source map referenced by " + ref.from, status: res.status });
       entry.fetched = true; entry.status = res.status; entry.bytes = res.bytes;
-      if (res.truncated) throw new Error("map exceeds " + caps.maxSourceMapBytes + " bytes (not parsed)");
       if (res.status >= 400) throw new Error("HTTP " + res.status);
       const label = "sourcemap:" + entry.url.split("/").slice(-1)[0];
       const r = await ctx.pool.run({ op: "sourcemap", text: res.body, label, storeRoot: ctx.storeRoot });
       if (!r) throw new Error("analysis failed");
-      if (r.error) throw new Error(r.error);
-      entry.sourceCount = r.sourceCount; entry.sampleSources = r.sampleSources; entry.secretsFound = (r.hits || []).length;
-      entry.sha256 = r.sha256; entry.stored = !!r.stored;
+      if (res.truncated) entry.partial = "map exceeds " + caps.maxSourceMapBytes + " bytes: sources recovered from the first 1 MB only";
+      entry.sourceCount = r.sourceCount; entry.sampleSources = r.sampleSources || []; entry.secretsFound = (r.hits || []).length;
+      entry.sha256 = r.sha256; entry.stored = !!r.stored; entry.withContent = r.withContent || 0;
+      entry.inventory = r.inventory || null; entry.static = r.static && !r.static.error ? r.static : null;
+      if (r.partial) entry.partial = r.partial;
+      if (r.error && !r.inventory) throw new Error(r.error);
       if (r.hits && r.hits.length) emitScan("rs.secrets", { source: label, hits: r.hits });
     } catch (e) { entry.error = e.message; }
     emitScan("rs.sourcemap", { entry });
-  }
-  emitScan("rs.sourcemap.info", { overCap: Math.max(0, firstParty.length - todo.length), skippedThirdParty: skipped, error: null });
+  };
+  const queue = todo.slice();
+  await Promise.all([0, 1].map(async () => { while (queue.length) await one(queue.shift()); }));
+  emitScan("rs.sourcemap.info", { overCap: Math.max(0, firstParty.length - todo.length) + overBudget, skippedThirdParty: skipped, error: null, totalBytes, budget: caps.maxSourceMapTotalBytes || 75 * 1024 * 1024 });
 }
 
 module.exports = { processSourceMaps, fetchText };

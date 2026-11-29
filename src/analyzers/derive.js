@@ -125,10 +125,14 @@ function payClassify(r) {
 
 
 // First-party test against a target host (registrable domain, port ignored).
-function makeFirstParty(targetHost) {
-  const th = String(targetHost || "").replace(/:\d+$/, "");
+// Accepts a host or a URL, plus operator-declared extra first-party hosts.
+function makeFirstParty(targetHost, extraHosts) {
+  let th = String(targetHost || "");
+  if (/^[a-z]+:\/\//i.test(th)) { try { th = new URL(th).hostname; } catch (e) {} }
+  th = th.replace(/:\d+$/, "");
   const reg = regDomain(th);
-  return (host) => { const h = String(host || "").replace(/:\d+$/, ""); return !!h && (h === th || regDomain(h) === reg); };
+  const extra = new Set((extraHosts || []).map((h) => String(h).toLowerCase()));
+  return (host) => { const h = String(host || "").replace(/:\d+$/, "").toLowerCase(); return !!h && (h === th || regDomain(h) === reg || extra.has(h)); };
 }
 
 // API/data endpoints grouped by method + host + redacted path.

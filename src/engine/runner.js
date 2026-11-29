@@ -9,6 +9,7 @@ const { session } = require("electron");
 const { createScanContext } = require("./context");
 const { runPass } = require("./pass");
 const { processSourceMaps } = require("./sourcemaps");
+const { fetchLazyChunks } = require("./lazychunks");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
 const { finishBundle, renderReport } = require("../model/pipeline");
 const { renderBundleJson } = require("../report/json");
@@ -112,6 +113,7 @@ async function performScan(targetUrl, emit, opts) {
     config: { profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
+      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles) },
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
@@ -197,6 +199,17 @@ async function performScan(targetUrl, emit, opts) {
     ctx.progress("Checking for source maps...", "info");
     try { if (!ctx.signal.aborted) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
     catch (e) { emitScan("rs.sourcemap.info", { overCap: 0, skippedThirdParty: [], error: e.message }); }
+
+    // Opt-in: lazy chunks / build manifests referenced by the page's bundles.
+    if (o.optIns && o.optIns.lazyChunks && !ctx.signal.aborted) {
+      ctx.progress("Fetching referenced lazy chunks (opt-in, cookie-less, bounded)...", "info");
+      try {
+        const entries = raws.filter((r) => !/^leak-/.test(r.label)).flatMap((r) => (r.raw && r.raw.chunks) || []);
+        const loadedUrls = raws.flatMap((r) => Array.from(((r.raw && r.raw.rawUrl) || new Map()).values()));
+        const ci = await fetchLazyChunks(ctx, { targetUrl, entries, extraHosts: (o.scope && o.scope.extraFirstPartyHosts) || [], loadedUrls }, emitScan);
+        ctx.progress("Lazy chunks: " + ci.fetched + " fetched, " + ci.failed + " failed, " + ci.candidates + " referenced" + (ci.aborted ? " (stopped: " + ci.aborted + ")" : "") + ".", ci.failed ? "warn" : "ok");
+      } catch (e) { emitScan("rs.chunk.info", { error: e.message }); }
+    }
 
     const finishedAt = new Date();
     emitScan("rs.scan.end", {

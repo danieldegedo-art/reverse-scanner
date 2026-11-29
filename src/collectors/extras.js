@@ -187,4 +187,21 @@ function createContentCollector() {
   };
 }
 
-module.exports = { createContentCollector, createTargetsCollector, createPageCollector, createDiagnosticsCollector, createStorageCollector, createScriptsCollector, createExtrasCollector };
+// JS static analysis of inline scripts, own-credential fingerprints and
+// library version probes.
+function createStaticCollector() {
+  const inline = [], libProbe = [];
+  let own = [];
+  return {
+    name: "static", version: 1,
+    onEvent(ev) {
+      const p = ev.p || {};
+      if (ev.m === "rs.static") { if (inline.length < 200) inline.push({ source: p.source, static: p.static, evt: ev.seq }); }
+      else if (ev.m === "rs.ownCreds") own = p.fps || [];
+      else if (ev.m === "rs.libProbe") libProbe.push(...(p.libs || []));
+    },
+    finalize() { return { status: "ok", data: { inline, ownCreds: own, libProbe } }; },
+  };
+}
+
+module.exports = { createStaticCollector, createContentCollector, createTargetsCollector, createPageCollector, createDiagnosticsCollector, createStorageCollector, createScriptsCollector, createExtrasCollector };

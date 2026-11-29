@@ -16,11 +16,13 @@ const summary = require("./summary");
 const coverage = require("./coverage");
 const sessionVerdict = require("./session-verdict");
 const paywall = require("./paywall");
+const staticJs = require("./static");
 
 // Static, ordered list. `after` documents dependencies on other analyzers' facts.
 const ANALYZERS = [
   { id: "auth-context", version: 1, after: [], run: auth.run },
-  { id: "secrets", version: 2, after: [], run: secrets.run },
+  { id: "secrets", version: 3, after: [], run: secrets.run },
+  { id: "static", version: 1, after: [], run: staticJs.run },
   { id: "summary", version: 1, after: ["auth-context", "secrets"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
   { id: "session-verdict", version: 1, after: [], run: sessionVerdict.run },
   { id: "paywall", version: 1, after: [], run: paywall.run },

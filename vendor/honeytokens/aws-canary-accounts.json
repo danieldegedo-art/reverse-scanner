@@ -1,0 +1,35 @@
+{
+  "description": "AWS account IDs used by canary (honeytoken) AWS keys. Facts only, no code.",
+  "source": "trufflesecurity/trufflehog pkg/detectors/aws/access_keys/canary.go @ 23255461ddf3958c4d949d89925b03eaf263d838 (2026-11-24); account IDs are factual data from canarytokens.org (Thinkst) and look-alike services",
+  "retrieved": "2026-11-29",
+  "thinkst": [
+    "052310077262",
+    "171436882533",
+    "266735846894",
+    "534261010715",
+    "595918472158",
+    "717712589309",
+    "730335385048",
+    "819147034852",
+    "893192397702",
+    "992382622183"
+  ],
+  "lookalike": [
+    "044858866125",
+    "251535659677",
+    "344043088457",
+    "351906852752",
+    "390477818340",
+    "426127672474",
+    "427150556519",
+    "439872796651",
+    "445142720921",
+    "465867158099",
+    "637958123769",
+    "693412236332",
+    "732624840810",
+    "735421457923",
+    "959235150393",
+    "982842642351"
+  ]
+}

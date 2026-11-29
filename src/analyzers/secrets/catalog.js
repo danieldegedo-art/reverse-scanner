@@ -27,15 +27,28 @@ function ci(src) {
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === "\\") { out += src.slice(i, i + 2); i++; continue; }
-    if (c === "[") { const j = src.indexOf("]", i + 1); out += src.slice(i, j + 1); i = j; continue; }
-    if (c === "{") { const j = src.indexOf("}", i + 1); out += src.slice(i, j + 1); i = j; continue; }
+    if (c === "[" || c === "{") { const j = src.indexOf(c === "[" ? "]" : "}", i + 1); if (j === -1) throw new Error("unbalanced " + c + " in " + src); out += src.slice(i, j + 1); i = j; continue; }
     if (c === "(" && src[i + 1] === "?") { const m = /^\(\?(?:[:=!]|<[=!])/.exec(src.slice(i)); if (m) { out += m[0]; i += m[0].length - 1; continue; } }
     out += /[a-z]/i.test(c) ? "[" + c.toLowerCase() + c.toUpperCase() + "]" : c;
   }
   return out;
 }
 const C = (x) => "(?:" + ci(x) + ")[\\w.-]{0,20}[\"'`]?\\s{0,3}(?:=|:|=>|,)\\s{0,5}[\"'`]?";
-function expand(re) { return re.replace(/\{B\}/g, B).replace(/\{UUID\}/g, UUID).replace(/\{C:([^}]+)\}/g, (m, x) => C(x)); }
+// Macros; {C:...} may itself contain {m,n} quantifiers (brace depth counted).
+function expand(re) {
+  let out = "", i = 0;
+  while (i < re.length) {
+    if (re.startsWith("{C:", i)) {
+      let d = 1, j = i + 3;
+      for (; j < re.length && d; j++) { if (re[j] === "\\") { j++; continue; } if (re[j] === "{") d++; else if (re[j] === "}") d--; }
+      out += C(re.slice(i + 3, j - 1)); i = j; continue;
+    }
+    if (re.startsWith("{B}", i)) { out += B; i += 3; continue; }
+    if (re.startsWith("{UUID}", i)) { out += UUID; i += 6; continue; }
+    out += re[i++];
+  }
+  return out;
+}
 
 const R = (id, sev, pub, re, o) => Object.assign({ id, sev, pub, re: expand(re), g: 0, kind: "prefix" }, o || {});
 const X = (id, sev, pub, re, kwi, o) => R(id, sev, pub, re, Object.assign({ kind: "ctx", g: 1, kwi }, o || {}));
@@ -104,7 +117,7 @@ const RULES = [
   R("azure_ad_secret", "C", "-", "(?<![\\w~.-])[A-Za-z0-9_~.]{3}\\dQ~[A-Za-z0-9_~.-]{31,34}(?![\\w~.-])", { kw: ["Q~"], label: "Azure AD client secret" }),
   R("azure_appconfig", "C", "-", "https://[a-z0-9-]{1,63}\\.azconfig\\.io;Id=[^;]{8,30};Secret=[A-Za-z0-9+/]{36,50}=", { kw: [".azconfig.io"], label: "Azure App Configuration connection string" }),
   R("azure_devops_pat", "C", "-", "\\b[A-Za-z0-9]{76}AZDO[A-Za-z0-9]{4}\\b", { kw: ["AZDO"], label: "Azure DevOps PAT" }),
-  R("azure_redis", "C", "-", "[\\w.-]{1,100}\\.redis\\.cache\\.windows\\.net:6380,password=[^,]{44}", { kw: [".redis.cache.windows.net"], label: "Azure Redis connection string" }),
+  R("azure_redis", "C", "-", "\\.redis\\.cache\\.windows\\.net:6380,password=([^,]{44})", { kw: [".redis.cache.windows.net"], g: 1, label: "Azure Redis connection string (password)" }),
   R("digitalocean", "C", "-", "\\bdo[opr]_v1_[a-f0-9]{64}\\b", { kw: ["doo_v1_", "dop_v1_", "dor_v1_"], label: "DigitalOcean token" }),
   R("heroku", "C", "-", "\\bHRKU-AA[A-Za-z0-9_-]{58}{B}", { kw: ["HRKU-AA"], label: "Heroku API key" }),
   X("heroku_legacy", "C", "-", "{C:heroku[\\w.-]{0,12}(?:api[_-]?)?key}(" + UUID + ")\\b", ["heroku"], { label: "Heroku API key (legacy UUID)" }),
@@ -122,7 +135,7 @@ const RULES = [
   R("sendgrid_key", "C", "-", "\\bSG\\.[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{43}\\b", { kw: ["SG."], label: "SendGrid API key" }),
   R("mailchimp", "C", "-", "\\b[0-9a-f]{32}-us\\d{1,2}\\b", { kw: ["-us"], label: "Mailchimp API key" }),
   X("mandrill", "H", "-", "{C:mandrill}([A-Za-z0-9_-]{22}){B}", ["mandrill"], { label: "Mandrill API key" }),
-  X("postmark", "C", "-", "{C:postmark[\\w.-]{0,20}|x-postmark-server-token}(" + UUID + ")\\b", ["postmark"], { label: "Postmark server token" }),
+  X("postmark", "C", "-", "{C:postmark|x-postmark-server-token}(" + UUID + ")\\b", ["postmark"], { label: "Postmark server token" }),
   R("mailgun_key", "H", "-", "\\bkey-[0-9a-f]{32}\\b", { kw: ["key-"], label: "Mailgun API key" }),
   R("brevo", "C", "-", "\\bxkeysib-[a-f0-9]{64}-[A-Za-z0-9]{16}\\b", { kw: ["xkeysib-"], label: "Brevo (Sendinblue) API key" }),
   R("resend", "C", "-", "\\bre_[1-9A-HJ-NP-Za-km-z]{8}_[1-9A-HJ-NP-Za-km-z]{24}\\b", { kw: ["re_"], label: "Resend API key" }),
@@ -177,7 +190,7 @@ const RULES = [
   R("pinecone", "H", "-", "\\bpcsk_[A-Za-z0-9]{5,6}_[A-Za-z0-9]{63}\\b", { kw: ["pcsk_"], label: "Pinecone API key" }),
   // ---- DB URIs, keys, code secrets ---------------------------------------
   R("basic_auth_url", "C", "-", "\\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\\+srv)?|rediss?|amqps?|mssql|ldaps?|smtps?|ftps?|https?)://[^:/@\\s'\"`]{1,128}:[^/@\\s'\"`]{1,256}@[A-Za-z0-9.-]{2,253}", { kw: ["://"], label: "Credentials embedded in a URI (user:password@host)" }),
-  R("jdbc_password", "C", "-", "jdbc:[a-z0-9]{1,20}:[^\\s'\"]{0,200}[?;&](?:password|pwd)=[^&;\\s'\"]{3,128}", { kw: ["jdbc:"], label: "JDBC URL with password" }),
+  R("jdbc_password", "C", "-", "[?;&](?:password|pwd)=(?<=jdbc:[a-z0-9]{1,20}:[^\\s'\"]{0,300}[?;&](?:password|pwd)=)([^&;\\s'\"]{3,128})", { kw: ["password=", "pwd="], g: 1, before: 340, label: "JDBC URL with password" }),
   R("ado_odbc", "C", "-", "(?:Server|Data Source|Host)=[^;]{1,128};[^\"'\\n]{0,200}?(?:Password|Pwd)=[^;\"'\\n]{4,128}", { kw: ["Password=", "Pwd="], label: "ADO/ODBC connection string with password" }),
   R("private_key_block", "C", "-", "-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----", { kw: ["-----BEGIN"], pem: true, label: "Private key block (PEM)" }),
   R("private_key_b64", "C", "-", "\\bLS0tLS1CRUdJTi[A-Za-z0-9+/=]{50,20000}", { kw: ["LS0tLS1CRUdJTi"], b64pem: true, label: "Base64-encoded PEM block" }),

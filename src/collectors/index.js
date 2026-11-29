@@ -51,11 +51,23 @@ function createPassCollector() {
 // Secret hits recorded at ingest (already masked, contexts scrubbed).
 function createSecretsCollector() {
   const hits = [];
+  const stats = { suppressed: 0, suppressedBy: {}, partialSources: 0, obfuscatorSources: 0, decodeOps: 0 };
   return {
     name: "secrets",
     version: 1,
-    onEvent(ev) { if (ev.m === "rs.secrets" && Array.isArray(ev.p && ev.p.hits)) for (const h of ev.p.hits) hits.push(Object.assign({ evt: ev.seq }, h)); },
-    finalize() { return { status: "ok", data: { hits } }; },
+    onEvent(ev) {
+      const p = ev.p || {};
+      if (ev.m === "rs.secrets" && Array.isArray(p.hits)) for (const h of p.hits) hits.push(Object.assign({ evt: ev.seq }, h));
+      const st = ev.m === "rs.secrets" || ev.m === "rs.secretStats" ? p.stats : ev.m === "rs.body" ? p.secretStats : null;
+      if (st) {
+        stats.suppressed += st.suppressed || 0;
+        for (const [k, v] of Object.entries(st.suppressedBy || {})) stats.suppressedBy[k] = (stats.suppressedBy[k] || 0) + v;
+        if (st.partial) stats.partialSources++;
+        if (st.obfuscator) stats.obfuscatorSources++;
+        stats.decodeOps += st.decodeOps || 0;
+      }
+    },
+    finalize() { return { status: "ok", data: { hits, stats } }; },
   };
 }
 
@@ -70,6 +82,7 @@ const COLLECTORS = [
   { name: "scripts", create: () => extras.createScriptsCollector() },
   { name: "extras", create: () => extras.createExtrasCollector() },
   { name: "content", create: () => extras.createContentCollector() },
+  { name: "static", create: () => extras.createStaticCollector() },
 ];
 
 function createCollectors(opts) {

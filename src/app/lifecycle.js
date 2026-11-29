@@ -114,6 +114,8 @@ async function runSmokeTest() {
       profile: process.env.RS_SMOKE_PROFILE || "standard", loads: process.env.RS_SMOKE_LOADS || (TEST_MODE ? 1 : null),
       includeGuest: process.env.RS_SMOKE_NO_GUEST !== "1", controller,
       authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
+      optIns: { lazyChunks: process.env.RS_SMOKE_LAZY_CHUNKS === "1", metadataFiles: process.env.RS_SMOKE_METADATA === "1" },
+      scope: process.env.RS_SMOKE_EXTRA_HOSTS ? { extraFirstPartyHosts: process.env.RS_SMOKE_EXTRA_HOSTS.split(",") } : undefined,
       // Opt-in leak channels: RS_SMOKE_LEAK_CHANNELS=noJs,crawlerUa,alternates
       // and RS_SMOKE_LEAK_ACK=1 for the per-domain attestation.
       leakChannels: process.env.RS_SMOKE_LEAK_CHANNELS ? Object.assign(Object.fromEntries(process.env.RS_SMOKE_LEAK_CHANNELS.split(",").map((k) => [k.trim(), true])),

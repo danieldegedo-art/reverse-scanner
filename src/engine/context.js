@@ -21,7 +21,9 @@ const DEFAULT_CAPS = {
   navTimeoutMs: 30000, settleMaxMs: 12000, settleIdleMs: 1500, minDwellMs: 2000, longLivedMs: 5000,
   domscanTimeoutMs: 12000, bodyDrainMs: 10000, maxBodyBytes: 3 * 1024 * 1024,
   maxTotalBodyBytesPerPass: 40 * 1024 * 1024, maxBodiesPerPass: 400,
-  maxSourceMaps: 5, maxSourceMapBytes: 15 * 1024 * 1024, loginStorageTimeoutMs: 5000,
+  maxSourceMaps: 30, maxSourceMapBytes: 15 * 1024 * 1024, maxSourceMapTotalBytes: 75 * 1024 * 1024, loginStorageTimeoutMs: 5000,
+  // Opt-in lazy-chunk fetching bounds (docs/research/04 section 5).
+  lazyChunkMax: 150, lazyChunkTotalBytes: 30 * 1024 * 1024, lazyChunkMaxBytes: 2 * 1024 * 1024, lazyChunkRps: 4, lazyChunkDepth: 2,
   journalMaxBytes: 64 * 1024 * 1024,
 };
 

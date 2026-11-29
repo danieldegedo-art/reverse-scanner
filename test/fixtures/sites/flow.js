@@ -24,7 +24,7 @@ const { html, json, send } = require("../server");
 const J = (...p) => p.join("");
 const SECRETS = {
   stripeA: J("sk", "_live_", "FIXa1111bbbb2222cccc3333zz"),
-  stripeB: J("sk", "_live_", "FIXa9999yyyy8888xxxx7777zz"),
+  stripeB: J("sk", "_live_", "FIXa9999yyyy8888wwww7777zz"), // no "xxxx": M7 treats it as placeholder text
   ghInMap: J("gh", "p_", "FIXT0KEN00000000000000000000000000ab"),
   ghInHeaderMap: J("gh", "p_", "FIXH3ADER0000000000000000000000000cd"),
   oauthCode: J("4/0FIX", "oauthCode1234567890abcdef"),

@@ -152,6 +152,7 @@ function createNetworkCollector() {
           if (p.sourceMapRef) rec.sourceMapRef = p.sourceMapRef;
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
           if (p.content) rec.content = p.content;
+          if (p.static) rec.static = p.static;
         } else if (p.outcome === "failed") bodyStats.failed++;
         else if (p.outcome === "skippedCap") bodyStats.skippedCap++;
         else if (p.outcome === "skippedType") bodyStats.skippedType++;

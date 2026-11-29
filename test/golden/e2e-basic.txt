@@ -61,7 +61,7 @@ Verify every finding before acting on it.
   Inline scripts captured for secret scan: 1 of 1
   Limits in effect: body 3 MB each, 40 MB / 400 bodies per pass;
     settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
-    navigation 30s; source maps 5 x 15 MB.
+    navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Chromium net log (guest-primary): <N> URL request(s), <N> host(s), <N> HTTP/2 and <N> QUIC session(s); raw log deleted after summarizing.
   Requests made by the scanner itself (not by the page): none
@@ -168,6 +168,10 @@ Verify every finding before acting on it.
     [1P] GET   news.rsfix.test:<PORT>/api/config
           status=200  type=application/json
 
+  Endpoints referenced in JavaScript (static analysis of 2 script source(s); NOT requested by the scanner):
+    1 distinct, 0 never observed on the network in this scan
+    * GET?  /api/config  (observed)
+
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   No payment/billing-relevant endpoints were observed on this page load.
@@ -194,6 +198,11 @@ Verify every finding before acting on it.
   External scripts (host-grouped):
     [1P] news.rsfix.test:<PORT>  (1)
         /static/app.js
+
+  Third-party libraries and known vulnerabilities (retire.js DB fetched 2026-11-29, 77 libraries):
+    no library versions identified
+  JS static analysis (one tokenizer pass per script; values redacted):
+    nothing notable (no public env keys, flags, routes, internal hosts, buckets, comments, debug or access checks found)
 
 12. SOURCE MAPS
 ------------------------------------------------------------------------------
@@ -223,6 +232,7 @@ Verify every finding before acting on it.
 ------------------------------------------------------------------------------
   No credential/secret patterns matched in observed resources.
   (Absence of a match is NOT proof of absence - see 'Not observed' below.)
+  Suppressed candidates (score < 0.50: placeholders, examples, low entropy, shapes; counted, never shown): 0
 
 17. FINDINGS BY CONFIDENCE
 ------------------------------------------------------------------------------

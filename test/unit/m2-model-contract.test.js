@@ -103,7 +103,7 @@ test("a throwing analyzer is recorded and surfaces as an unknown finding", () =>
 const PURE_DIRS = ["analyzers", "model", "report", "collectors", "redact", "shared"];
 const FORBIDDEN = /require\(\s*["'](electron|net|http|https|child_process|worker_threads|dgram|tls)["']\s*\)/;
 const FS_REQ = /require\(\s*["'](fs|fs\/promises)["']\s*\)/;
-const FS_ALLOWED = new Set(["src/shared/psl.js"]);
+const FS_ALLOWED = new Set(["src/shared/psl.js", "src/shared/vendor-data.js"]);
 
 function walk(dir) {
   const out = [];

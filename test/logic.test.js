@@ -23,11 +23,16 @@ console.log("\n[secrets] detection + redaction");
   // string, so detection is exercised exactly as in the real world. All values
   // below are fabricated, not real credentials.
   const J = (...p) => p.join("");
-  const SK_LIVE = J("sk", "_live_", "FAK0exampleexampleexample00");   // fake Stripe secret
-  const PK_LIVE = J("pk", "_live_", "FAKE1234567890abcdefgh");        // fake Stripe publishable
-  const AWS_SECRET = J("fakeAWSsecretAccessKEY000000", "1234567890ab"); // 40 chars
-  const AKIA = J("AKIA", "FAKEEXAMPLE00KEY");                          // AKIA + exactly 16
-  const GHP = J("ghp", "_", "FAKE000000000000000000000000000000ab");  // ghp_ + 36
+  // Pseudo-random bodies derived from hashes at runtime: M7 suppresses
+  // documentation / "EXAMPLE" / low-entropy values (asserted further below).
+  const H = (seed, n, alpha) => { const b = require("crypto").createHash("sha512").update(seed).digest(); let o = ""; for (let i = 0; o.length < n; i++) o += alpha[b[i % b.length] % alpha.length]; return o; };
+  const ALNUM = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const SK_LIVE = J("sk", "_live_", H("sk", 26, ALNUM));               // fabricated Stripe secret
+  const PK_LIVE = J("pk", "_live_", H("pk", 24, ALNUM));               // fabricated Stripe publishable
+  const AWS_SECRET = H("aws-secret", 40, ALNUM + "/+");                  // 40 chars
+  const AKIA = J("AKIA", H("akia", 16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")); // AKIA + 16 base32
+  const GHP = J("ghp", "_", "FAKE000000000000000000000000000000ab");  // ghp_ + 36 (bad checksum)
+  const DOC_KEY = J("AKIA", "IOSFODNN7", "EXAMPLE");                     // AWS documentation key
   const sample = [
     'const stripe = "' + SK_LIVE + '";',
     'var pub = "' + PK_LIVE + '";',
@@ -38,6 +43,7 @@ console.log("\n[secrets] detection + redaction");
     '-----BEGIN RSA PRIVATE KEY-----',
     'let colour = "#ffffff";',                                       // must NOT match
     'let v = "1.2.3";',                                              // must NOT match
+    'docs = "' + DOC_KEY + '";',                                     // must be suppressed
   ].join("\n");
 
   const f = secrets.scanText(sample, "bundle.js");
@@ -47,6 +53,8 @@ console.log("\n[secrets] detection + redaction");
   ok("finds AWS key id", ids.includes("aws_access_key_id"));
   ok("finds AWS secret (contextual)", ids.includes("aws_secret_access_key_ctx"));
   ok("finds GitHub token", ids.includes("github_token"));
+  ok("GitHub token with a failed CRC32 is informational", f.some((x) => x.patternId === "github_token" && x.confidence === "informational" && (x.tags || []).includes("checksum-failed")));
+  ok("AWS documentation example key is suppressed", f.filter((x) => x.patternId === "aws_access_key_id").length === 1);
   ok("finds private key block", ids.includes("private_key_block"));
   ok("finds generic password assignment", f.some((x) => x.keyName === "password"));
   ok("does NOT flag hex color", !f.some((x) => x.masked.includes("ffffff")));

@@ -40,7 +40,7 @@ const { vendorDomSource, vendorGlobalsSource } = require("../collectors/inpage/v
 const { VENDOR_SELECTORS, VENDOR_GLOBALS } = require("../analyzers/paywall-vendors");
 const { hardenPartition } = require("../app/security");
 const sessionLib = require("../sessions/apply");
-const { scrubSecrets } = require("../analyzers/secrets/patterns");
+const { scrubSecrets, fingerprint } = require("../analyzers/secrets/patterns");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
 const URL_SECRET_HINT = /[?&#].*(key|token|secret|password|sig|signature|access|code)=/i;
@@ -94,6 +94,20 @@ function reduceValue(base, value) {
   return out;
 }
 
+// Static-analysis results are journaled with chunk paths redacted (endpoints
+// are redacted in the worker already).
+function redactStatic(st) {
+  if (!st || !st.manifest) return st;
+  const { redactRef } = require("../analyzers/js/extractors");
+  const m = Object.assign({}, st.manifest, { chunks: (st.manifest.chunks || []).slice(0, 200).map((c) => redactRef(c)), chunkCount: (st.manifest.chunks || []).length, manifests: (st.manifest.manifests || []).map((c) => redactRef(c)) });
+  return Object.assign({}, st, { manifest: m });
+}
+
+function libraryProbeSource() {
+  const probes = require("../analyzers/js/retire").funcProbes();
+  return "(() => { const out = []; for (const p of " + JSON.stringify(probes) + ") { try { let v = window; for (const k of p.path.split('.')) { if (v == null) break; v = v[k]; } if (typeof v === 'string' && /^[0-9][0-9a-z._-]{0,30}$/i.test(v)) out.push({ lib: p.lib, path: p.path, version: v }); } catch (e) {} } return out; })()\n//# sourceURL=__rs_scanner__/lib-probe.js";
+}
+
 function jsonKeys(s) {
   try { const o = JSON.parse(s); if (o && typeof o === "object") return Object.keys(Array.isArray(o) ? (o[0] || {}) : o).slice(0, 20).map((k) => String(k).slice(0, 60)); } catch (e) {}
   return [];
@@ -133,12 +147,22 @@ async function runPass(ctx, spec) {
   };
   const sidExtra = (sid) => (sid ? { sid } : null);
   const step = (name, status, detail) => emit("rs.step", { name, status, detail: detail || null });
-  const scanForSecrets = (text, sourceLabel) => {
+  // kind: js (inline script: + static analysis) | url | storage | json | text
+  const scanForSecrets = (text, sourceLabel, kind) => {
     if (!text) return;
-    pending.push(ctx.pool.run({ op: "text", text: String(text), label: sourceLabel }).then((r) => {
-      if (r && r.hits && r.hits.length) emit("rs.secrets", { source: sourceLabel, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
+    pending.push(ctx.pool.run({ op: "text", text: String(text), label: sourceLabel, kind: kind || "text" }).then((r) => {
+      if (!r) return;
+      if (r.hits && r.hits.length) emit("rs.secrets", { source: sourceLabel, hits: r.hits.map((h) => Object.assign(h, { pass: label })), stats: r.stats || null });
+      else if (r.stats && (r.stats.suppressed || r.stats.partial)) emit("rs.secretStats", { source: sourceLabel, stats: r.stats });
+      if (r.static && !r.static.error) emit("rs.static", { source: sourceLabel, static: redactStatic(r.static) });
     }));
   };
+  // Own credentials (fingerprints only): cookies, storage values and
+  // Authorization headers this pass's browser holds or sends. A secret finding
+  // with the same fingerprint is the operator's own session credential.
+  const ownCreds = new Map();
+  const addOwn = (value, where) => { const v = String(value || ""); if (v.length >= 8 && ownCreds.size < 2000) { const fp = fingerprint(v); if (!ownCreds.has(fp)) ownCreds.set(fp, where); } };
+  const rawChunks = [];
 
   emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live });
   const ses = session.fromPartition(partition);
@@ -215,6 +239,7 @@ async function runPass(ctx, spec) {
       const r = await ctx.pool.run({ op: "body", text, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null });
       text = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
+      if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }
       if (r.mem) { textMem.bodies.set(rec.requestId, Object.assign(r.mem, { step: rec.step || 1, isDocument: !!rec.isDocument, baseUrl: raw })); delete r.mem; }
       let mapRef = null;
       if (r.sourceMapRef && r.sourceMapRef !== "data:[inline]") {
@@ -224,7 +249,8 @@ async function runPass(ctx, spec) {
       if (hdr && !/^\[REDACTED/.test(hdr)) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
         via, truncated, sha256: r.sha256, sri384: r.sri384, size: r.size, stored: !!r.stored, topKeys: r.topKeys || [],
-        sourceMapRef: mapRef, inlineMap: r.inlineMap || null, hitCount: (r.hits || []).length, content: r.content || null,
+        sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
+        static: r.static && !r.static.error ? redactStatic(r.static) : null, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
@@ -263,8 +289,10 @@ async function runPass(ctx, spec) {
       const k = keyOf(sid, params.requestId);
       if (!rawUrl.has(k) || params.redirectResponse) rawUrl.set(k, params.request.url);
       rawMethod.set(k, params.request.method || "GET");
-      if (URL_SECRET_HINT.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url));
-      if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url));
+      if (URL_SECRET_HINT.test(params.request.url || "") || /%[0-9A-Fa-f]{2}/.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
+      if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
+      const hdrs = params.request.headers || {};
+      for (const hk of Object.keys(hdrs)) if (/^(authorization|x-auth-token|x-api-key|x-access-token)$/i.test(hk)) { const hv = String(hdrs[hk]); addOwn(hv.replace(/^(Bearer|Basic|Token)\s+/i, ""), hk.toLowerCase() + " header"); addOwn(hv, hk.toLowerCase() + " header"); }
       else if (params.request.hasPostData) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
     } else if (method === "Network.responseReceived" && params.response) {
       // Responses whose requestWillBeSent never arrived (Chromium 120 OOPIF race).
@@ -281,7 +309,8 @@ async function runPass(ctx, spec) {
     } else if (method === "Network.eventSourceMessageReceived") {
       if (params.data) { scanForSecrets(params.data, "[" + label + "] EventSource message"); emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: "received", keys: jsonKeys(params.data), sse: true, eventName: String(params.eventName || "").slice(0, 60) }, sidExtra(sid)); }
     } else if (/^DOMStorage\.domStorageItem(Added|Updated)$/.test(method) && params.newValue) {
-      scanForSecrets(params.newValue, "[" + label + "] storage write " + (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]");
+      scanForSecrets(params.newValue, "[" + label + "] storage write " + (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]", "storage");
+      addOwn(params.newValue, (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]");
     } else if (method === "Log.entryAdded" && params.entry && params.entry.text) {
       scanForSecrets(params.entry.text, "[" + label + "] browser log (" + params.entry.source + ")");
     }
@@ -313,7 +342,7 @@ async function runPass(ctx, spec) {
       const ct = req.headers && (req.headers["Content-Type"] || req.headers["content-type"]);
       const pk = extractPostKeys(r.postData, ct);
       emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: String(r.postData).length, keys: pk.keys, bodyType: pk.bodyType }, sidExtra(sid));
-      scanForSecrets(r.postData, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url));
+      scanForSecrets(r.postData, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url), /json/i.test(String(ct || "")) ? "json" : "url");
     })());
   }
 
@@ -493,8 +522,8 @@ async function runPass(ctx, spec) {
     const domStatus = dom && dom.ok ? "ok" : (dom && dom.timedOut ? "timeout" : "failed: " + ((dom && dom.errors && dom.errors[0]) || "unknown"));
     if (dom) {
       if (i === 1) {
-        for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index);
-        for (const e of dom.storageValues || []) scanForSecrets(e.value, "[" + label + "] " + e.kind + "[" + e.key + "]");
+        for (const sc of dom.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] inline <script> #" + sc.index, /json/i.test(sc.type || "") ? "json" : "js");
+        for (const e of dom.storageValues || []) { scanForSecrets(e.value, "[" + label + "] " + e.kind + "[" + e.key + "]", "storage"); addOwn(e.value, e.kind + "[" + String(e.key).slice(0, 80) + "]"); }
         for (const ref of dom.inlineSourceMaps || []) {
           if (/^data:/i.test(ref)) continue;
           try { mapRefs.push({ requestId: null, ref: new URL(ref, (dom.location && dom.location.href) || targetUrl).href, via: "inline script", from: redactUrl((dom.location && dom.location.href) || targetUrl) }); } catch (e) {}
@@ -535,7 +564,7 @@ async function runPass(ctx, spec) {
     let jar = []; try { jar = await ses.cookies.get({}); } catch (e) {}
     emit("rs.storageSnapshot", {
       step: i,
-      items: snap ? snap.map((x) => reduceValue({ area: x.area, key: String(x.key).slice(0, 200) }, x.value)) : null,
+      items: snap ? snap.map((x) => { addOwn(x.value, x.area + "[" + String(x.key).slice(0, 80) + "]"); return reduceValue({ area: x.area, key: String(x.key).slice(0, 200) }, x.value); }) : null,
       cookies: jar.slice(0, 300).map((c) => reduceValue({ name: String(c.name).slice(0, 128), domain: c.domain, httpOnly: !!c.httpOnly }, c.value)),
     });
     loadsDone = i;
@@ -561,8 +590,8 @@ async function runPass(ctx, spec) {
       const fd = r && r.result && r.result.value;
       if (!fd || !fd.ok) { failed++; continue; }
       scanned++;
-      for (const sc of fd.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] frame " + redactUrl(job.frame.url) + " inline <script> #" + sc.index);
-      for (const e of fd.storageValues || []) scanForSecrets(e.value, "[" + label + "] frame " + redactUrl(job.frame.url) + " " + e.kind + "[" + e.key + "]");
+      for (const sc of fd.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] frame " + redactUrl(job.frame.url) + " inline <script> #" + sc.index, /json/i.test(sc.type || "") ? "json" : "js");
+      for (const e of fd.storageValues || []) scanForSecrets(e.value, "[" + label + "] frame " + redactUrl(job.frame.url) + " " + e.kind + "[" + e.key + "]", "storage");
       emit("rs.frameDom", { sid: job.sid, frameId: job.frame.id, url: redactUrl(job.frame.url), crossProcess: job.sid !== "", result: redactDomResult(fd) });
     }
     step("frameScans", failed ? "partial" : "ok", { frames: httpJobs.length, scanned, failed, cap: MAX_FRAME_SCANS });
@@ -614,6 +643,7 @@ async function runPass(ctx, spec) {
     if (!cdpJar || !Array.isArray(cdpJar.cookies) || !cdpJar.cookies.length) cdpJar = await mux.send("Storage.getCookies", {}, { timeoutMs: 4000 });
     const extra = new Map(((cdpJar && cdpJar.cookies) || []).map((c) => [c.name + "|" + c.domain + "|" + c.path, c]));
     if (!jar && cdpJar && Array.isArray(cdpJar.cookies)) { jar = cdpJar.cookies; via = "CDP"; }
+    for (const c of jar || []) { addOwn(c.value, "cookie " + String(c.name).slice(0, 80) + (c.httpOnly ? " (HttpOnly)" : " (readable by page scripts)")); try { if (/%[0-9A-F]{2}/i.test(c.value)) addOwn(decodeURIComponent(c.value), "cookie " + String(c.name).slice(0, 80)); } catch (e) {} }
     if (jar) {
       emit("rs.cookies", { via: via + (extra.size ? " + CDP attributes" : ""), cookies: jar.slice(0, 500).map((c) => {
         const x = extra.get(c.name + "|" + c.domain + "|" + c.path) || {};
@@ -630,6 +660,12 @@ async function runPass(ctx, spec) {
     } else step("cookieDump", "failed: no cookie source");
   }
 
+  // Known-library "func" probes (retire.js): dotted property reads only.
+  if (attached && !spec.scriptsDisabled) {
+    const lp = await withTimeout(win.webContents.executeJavaScript(libraryProbeSource(), false).catch(() => null), 4000, null);
+    if (Array.isArray(lp)) emit("rs.libProbe", { libs: lp.slice(0, 60) });
+  }
+
   // ---- drain, unload hop (beacons), drain again ------------------------------
   let drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => Promise.allSettled(pending.slice())).then(() => "ok"), caps.bodyDrainMs, "timeout");
   if (attached && caps.unloadHop !== false) {
@@ -640,6 +676,7 @@ async function runPass(ctx, spec) {
     step("unloadHop", "ok");
     drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => "ok"), 4000, "timeout");
   }
+  emit("rs.ownCreds", { fps: Array.from(ownCreds.entries()).map(([fp, where]) => ({ fp, where })) });
   const bstats = net.finalize().data.bodyStats;
   step("bodies", drained === "ok" ? (bstats.failed ? "partial" : "ok") : "timeout", Object.assign({}, bstats));
 
@@ -663,7 +700,7 @@ async function runPass(ctx, spec) {
   try { win.destroy(); } catch (e) {}
   emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null });
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

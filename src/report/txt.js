@@ -25,6 +25,7 @@ const ru = (u) => redactUrl(u);
 const { buildSummary } = require("../analyzers/summary");
 const { loginVerdict: loginVerdictOf } = require("../model/evidence");
 const { renderPaywallSection } = require("./paywall-section");
+const SS = require("./static-section");
 
 // Coverage helpers ----------------------------------------------------------
 function stepOf(data, pass, name) {
@@ -46,6 +47,7 @@ function buildReportModel(data) {
   const model = { title: "REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT", header: [], sections: [], footer: [] };
   let L = model.header;
   const push = (s) => L.push(s == null ? "" : s);
+  push.count = () => L.length;
   const section = (title) => {
     const m = /^(\d+)\.\s+(.*)$/.exec(title);
     const sec = { n: m ? parseInt(m[1], 10) : model.sections.length + 1, title, lines: [] };
@@ -402,6 +404,7 @@ function buildReportModel(data) {
     push("  Failed requests (" + failedReqs.length + "):");
     failedReqs.slice(0, 15).forEach((r) => push("    * " + (r.method || "GET") + " " + hostPath(parseUrl(r.url) || r.url) + "  " + [r.failed.errorText, r.failed.blockedReason && "blocked=" + r.failed.blockedReason, r.failed.corsError && "cors=" + r.failed.corsError].filter(Boolean).join("  ")));
   }
+  SS.renderStaticEndpoints(push, data.static);
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");
@@ -519,6 +522,8 @@ function buildReportModel(data) {
     }
   }
 
+  SS.renderStaticScripts(push, data.static, data.chunks);
+
   // ---------------------------- 12. Source maps
   section("12. SOURCE MAPS");
   const sm = data.sourceMaps || [];
@@ -533,6 +538,7 @@ function buildReportModel(data) {
     });
     push("  NOTE: Exposed source maps let anyone reconstruct original (pre-minified) source.");
   } else push("  No first-party source maps were referenced" + (smi.skippedThirdParty && smi.skippedThirdParty.length ? " (third-party references not fetched: " + smi.skippedThirdParty.length + ")" : "") + ".");
+  SS.renderSourceMapInventory(push, data.static);
 
   // ---------------------------- 13. Network activity & data flows
   section("13. NETWORK ACTIVITY & DATA FLOWS");
@@ -630,6 +636,7 @@ function buildReportModel(data) {
         if (f.context) push("        context  : " + f.context);
         if (f.publicByDesign) push("        note     : public-by-design value; not a leak by itself, but verify restrictions.");
         if (f.note) push("        note     : " + f.note);
+        SS.secretExtraLines(f).forEach((l) => push(l));
         push("");
       });
     };
@@ -637,6 +644,7 @@ function buildReportModel(data) {
     render("SUSPECTED (verify manually)", groups.suspected);
     render("INFORMATIONAL / public-by-design", groups.informational.concat(groups.confirmed.filter((f) => f.publicByDesign)));
   }
+  SS.renderSecretTotals(push, data.secretStats);
 
   // ---------------------------- 17. Confidence-categorized findings
   section("17. FINDINGS BY CONFIDENCE");

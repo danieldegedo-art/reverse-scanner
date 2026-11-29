@@ -58,7 +58,8 @@ test("OpenAI pattern does not match Anthropic keys or CSS class names", () => {
   assert.ok(!f.some((x) => x.patternId === "openai_key"), "not reported as OpenAI");
   const css = s.scanText(".sk-fading-circle .sk-circle-bounce-delay-element-number-twelve{}", "a.css");
   assert.ok(!css.some((x) => x.patternId === "openai_key"));
-  const proj = J("sk-", "proj-", "Ab1".repeat(20));
+  // Pseudo-random body (a low-entropy fabricated value is suppressed by M7).
+  const proj = J("sk-", "proj-", require("crypto").createHash("sha512").update("fixture").digest("base64url").slice(0, 60));
   assert.ok(s.scanText('k="' + proj + '"', "o.js").some((x) => x.patternId === "openai_key"), "project key detected");
 });
 

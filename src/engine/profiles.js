@@ -20,11 +20,11 @@ const PROFILES = {
   },
   standard: {
     label: "Standard", etaMinutes: 4, loads: 2, betweenLoadsMs: 3000,
-    caps: { settleMaxMs: 12000, minDwellMs: 2000, maxSourceMaps: 5, scriptInventory: "metadata", screenshots: true, cssInventory: false, viewportHeight: 900, passDeadlineMs: 150000 },
+    caps: { settleMaxMs: 12000, minDwellMs: 2000, maxSourceMaps: 30, scriptInventory: "metadata", screenshots: true, cssInventory: false, viewportHeight: 900, passDeadlineMs: 150000 },
   },
   deep: {
     label: "Deep", etaMinutes: 15, loads: 5, betweenLoadsMs: 3000,
-    caps: { settleMaxMs: 20000, minDwellMs: 15000, maxTotalBodyBytesPerPass: 80 * 1024 * 1024, maxBodiesPerPass: 800, maxSourceMaps: 20,
+    caps: { settleMaxMs: 20000, minDwellMs: 15000, maxTotalBodyBytesPerPass: 80 * 1024 * 1024, maxBodiesPerPass: 800, maxSourceMaps: 30,
       scriptInventory: "source", screenshots: true, cssInventory: true, viewportHeight: 2400, passDeadlineMs: 360000 },
   },
 };

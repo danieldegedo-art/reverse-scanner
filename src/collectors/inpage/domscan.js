@@ -238,7 +238,7 @@ const DOMSCAN_SOURCE = `(() => {
       let content = c;
       if (content.length > MAX_EACH) { content = content.slice(0, MAX_EACH); truncated++; }
       total += content.length;
-      list.push({ index: i, length: c.length, content });
+      list.push({ index: i, length: c.length, content, type: String(s.type || "").slice(0, 60) });
     });
     out.caps.inlineScripts = { inline: inlineCount, captured: list.length, truncated, dropped };
     return list;
