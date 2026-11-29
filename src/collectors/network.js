@@ -113,7 +113,7 @@ function createNetworkCollector() {
       }
       case "Network.loadingFinished": {
         const rec = requests.get(K(p.requestId));
-        if (rec) { rec.sizeBytes = p.encodedDataLength; rec.finished = true; }
+        if (rec) { rec.sizeBytes = p.encodedDataLength; rec.finished = true; rec.tEnd = t; }
         inflight.delete(K(p.requestId)); st.lastActivity = t;
         break;
       }
@@ -236,7 +236,7 @@ function createNetworkCollector() {
   function finalize() {
     mergeExtraInfo();
     const stats = Object.assign({}, bodyStats);
-    const reqs = order.map((id) => requests.get(id)).filter(Boolean).map((r) => { const c = Object.assign({}, r); delete c.startedAt; delete c._exMerged; return c; });
+    const reqs = order.map((id) => requests.get(id)).filter(Boolean).map((r) => { const c = Object.assign({}, r); c.tStart = r.startedAt || null; delete c.startedAt; delete c._exMerged; return c; });
     const channels = Array.from(sockets.values()).map((c) => Object.assign({}, c, { keys: Array.from(c.keys) }));
     return {
       status: "ok",

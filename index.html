@@ -60,7 +60,8 @@
       <div class="row">
         <button id="btnStart" class="primary" disabled>Start</button>
         <button id="btnCancel" class="hidden">Cancel</button>
-        <button id="btnDownload" class="hidden">Download .txt</button>
+        <select id="exportFormat" class="hidden" aria-label="Export format"><option value="txt">.txt report</option><option value="html">.html report</option><option value="md">.md summary</option><option value="sarif">SARIF</option><option value="har">HAR (primary state)</option><option value="json">bundle.json</option></select>
+        <button id="btnDownload" class="hidden">Download</button>
         <button id="btnOpenFolder" class="hidden">Open scan folder</button>
       </div>
       <div id="progressTree" class="tree hidden" aria-live="polite"></div>

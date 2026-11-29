@@ -98,6 +98,18 @@ redacted, gzipped event journals (`scan.ndjson.gz`, `passes/<pass>/events.ndjson
 `node tools/replay.js <scanDir>` rebuilds the bundle and report offline from the
 journals alone. Smoke runs print `[smoke] scanDir=...`.
 
+Each scan directory also holds `report.html` (offline, every value escaped,
+locked down by its own hash-based CSP, collapsible sections and a filterable
+findings table), `report.md` (summary), `findings.sarif` (SARIF 2.1.0),
+`har/<state>.har` (HAR 1.2, values redacted, no bodies) and, from the second
+scan of a target on, `diff.json`: findings new / resolved / persisting,
+endpoint templates, scripts and their hashes, security headers / CSP and
+cookies compared with the pinned baseline (History -> "Pin as baseline") or
+else the previous scan; payment-page changes are tagged for PCI DSS 11.6.1.
+Every finding cites numbered evidence (E1...En, appendix of each report).
+Retention keeps the last 10 scans per target and at most 2 GB (pinned
+baselines are never removed).
+
 ## Design documents
 
 - `docs/IMPLEMENTATION_PLAN.md` – the v2 plan (milestones M0–M11)

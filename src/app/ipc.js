@@ -33,7 +33,10 @@ function cleanSettings(a) {
 }
 
 // Scan history: newest first, summaries only (from bundle.json).
+const history = require("../store/history");
+
 function listHistory(stateDir) {
+  const pinned = new Set(Object.values(history.baselines(stateDir)));
   const dir = path.join(stateDir, "scans");
   let names = [];
   try { names = fs.readdirSync(dir).sort().reverse().slice(0, 50); } catch (e) { return []; }
@@ -41,7 +44,9 @@ function listHistory(stateDir) {
     try {
       const b = JSON.parse(fs.readFileSync(path.join(dir, id, "bundle.json"), "utf-8"));
       const sev = {}; for (const f of b.findings || []) if (f.confidence !== "unknown") sev[f.severity] = (sev[f.severity] || 0) + 1;
-      return { id, target: b.scan.target, startedAt: b.scan.startedAt, profile: b.scan.profile, cancelled: !!b.scan.cancelled, passes: (b.passes || []).map((p) => p.label), severities: sev, unknown: (b.findings || []).filter((f) => f.confidence === "unknown").length };
+      let diff = null; try { const d = JSON.parse(fs.readFileSync(path.join(dir, id, "diff.json"), "utf-8")); diff = { newFindings: d.findings.new.length, resolved: d.findings.resolved.length, scriptsChanged: d.scripts.added.length + d.scripts.changed.length, pci1161: d.pci1161.length }; } catch (e) {}
+      const P = b.facts && b.facts.posture;
+      return { id, target: b.scan.target, startedAt: b.scan.startedAt, profile: b.scan.profile, cancelled: !!b.scan.cancelled, passes: (b.passes || []).map((p) => p.label), severities: sev, unknown: (b.findings || []).filter((f) => f.confidence === "unknown").length, pinned: pinned.has(id), grade: P ? P.grade.grade : null, risk: P ? P.risk.rating : null, diff };
     } catch (e) { return { id, error: "no readable bundle" }; }
   });
 }
@@ -115,6 +120,18 @@ function registerIpc(app) {
   });
   handle("cancel-scan", () => { if (controller) { controller.abort(); return { success: true }; } return { success: false, error: "no scan running" }; });
   handle("list-history", () => ({ success: true, history: listHistory(app.stateDir) }));
+  // Pinned baselines: the diff of later scans of the same target compares against it.
+  handle("pin-baseline", (id) => {
+    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
+    const host = history.hostOf(id); if (!host || !fs.existsSync(path.join(app.stateDir, "scans", id, "bundle.json"))) return { success: false, error: "unknown scan" };
+    history.setBaseline(app.stateDir, host, id);
+    return { success: true, host };
+  });
+  handle("unpin-baseline", (id) => {
+    const host = typeof id === "string" ? history.hostOf(id) : null; if (!host) return { success: false, error: "invalid scan id" };
+    history.setBaseline(app.stateDir, host, null);
+    return { success: true };
+  });
   handle("open-scan-folder", async (id) => {
     if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
     const dir = path.join(app.stateDir, "scans", id);
@@ -122,13 +139,22 @@ function registerIpc(app) {
     const err = await shell.openPath(dir);
     return err ? { success: false, error: err } : { success: true };
   });
-  handle("save-report", async () => {
+  // Export one of the scan's outputs (all written through the leak guard).
+  handle("save-report", async (format) => {
     if (!last) return { success: false, error: "No report available yet" };
+    const F = { txt: ["report.txt", "Text", "txt"], html: ["report.html", "HTML", "html"], md: ["report.md", "Markdown", "md"], sarif: ["findings.sarif", "SARIF", "sarif"], json: ["bundle.json", "JSON", "json"], har: [null, "HAR", "har"] };
+    const fmt = F[format] ? format : "txt";
+    let src = F[fmt][0];
+    if (fmt === "har") src = (last.outputs && last.outputs.har && last.outputs.har[0]) || null;
+    if (!src) return { success: false, error: "format not available for this scan" };
+    const abs = path.join(last.scanDir, src);
+    if (!abs.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(abs)) return { success: false, error: "output missing" };
+    const base = (last.reportName || "reverse-scan.txt").replace(/\.txt$/, "");
     const { canceled, filePath } = await dialog.showSaveDialog(app.mainWindow(), {
-      title: "Save scan report", defaultPath: last.reportName || "reverse-scan.txt", filters: [{ name: "Text", extensions: ["txt"] }],
+      title: "Save scan " + F[fmt][1], defaultPath: base + "." + F[fmt][2], filters: [{ name: F[fmt][1], extensions: [F[fmt][2]] }],
     });
     if (canceled || !filePath) return { success: false, error: "cancelled" };
-    fs.writeFileSync(filePath, last.report, "utf-8");
+    fs.copyFileSync(abs, filePath);
     return { success: true, filePath };
   });
 }

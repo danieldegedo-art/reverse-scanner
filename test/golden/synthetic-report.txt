@@ -342,6 +342,12 @@ Verify every finding before acting on it.
   NOT DETERMINED (the security posture analyzer did not run).
 
 
+APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (0)
+------------------------------------------------------------------------------
+
+APPENDIX C - EVIDENCE INDEX (0)
+------------------------------------------------------------------------------
+
 ==============================================================================
 END OF REPORT - 3 requests | 2 hosts | 2 API endpoints | 1 confirmed + 1 suspected secret findings
 All findings are evidence-based observations from this scan. Nothing is fabricated.

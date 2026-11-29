@@ -366,6 +366,34 @@ Verify every finding before acting on it.
   Sensitive paths (/.git, /.env, backups, admin, actuator) are never requested.
 
 
+APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (18)
+------------------------------------------------------------------------------
+  [MEDIUM/confirmed] No enforced Content-Security-Policy on the main document  [E1]
+  [MEDIUM/confirmed] Framing not restricted: no X-Frame-Options and no frame-ancestors: clickjacking  [E1]
+  [LOW/confirmed] X-Content-Type-Options: nosniff missing  [E1]
+  [INFO/confirmed] 1 distinct API/data endpoint(s) were observed being called by the page.  [E2]
+  [INFO/confirmed] 3 network request(s) across 1 host(s) were directly observed.  [E3]
+  [INFO/confirmed] Target responded to the guest (no session) request: HTTP 200 at http://news.rsfix.test:<PORT>/article.  [E1]
+  [INFO/inferred] C3 Mechanic: no wall in 1 guest load(s)  [E1,E4]
+  [INFO/inferred] C1 Paywall present: no paywall observed  [E1,E4]
+  [INFO/inferred] C4 Enforcement location: no wall observed for the guest  [E1,E4]
+  [INFO/inferred] C6 Structured-data consistency: no JSON-LD access markup  [E1,E4]
+  [INFO/inferred] C5 Content leak to guests: no leak observed for the guest  [E1,E4]
+  [INFO/inferred] C2 Vendor: no catalog vendor matched (custom or unknown implementation)  [E1,E4]
+  [INFO/unknown] C8 Crawler cloaking: NOT DETERMINED (crawler user-agent load not run (opt-in leak channel))  [no evidence: NOT DETERMINED]
+  [INFO/unknown] C7 Caching risk on premium responses: NOT DETERMINED (no session state - personalized/premium responses cannot be identified)  [no evidence: NOT DETERMINED]
+  [INFO/unknown] No obvious entitlement/subscription API endpoint was observed by name (UNKNOWN - may be server-rendered or named differently).  [no evidence: NOT DETERMINED]
+  [INFO/unknown] Server-side entitlement/authorization logic: NOT OBSERVABLE from the client. This tool cannot confirm whether the server enforces access - only what the browser sees.  [no evidence: NOT DETERMINED]
+  [INFO/unknown] Authenticated view: NOT AVAILABLE (no saved session), so the access difference could not be measured.  [no evidence: NOT DETERMINED]
+  [INFO/unknown] Whether any observed endpoint is exploitable for access-without-payment: NOT TESTED (this tool only maps and observes; it does not attempt bypass).  [no evidence: NOT DETERMINED]
+
+APPENDIX C - EVIDENCE INDEX (4)
+------------------------------------------------------------------------------
+  E1  [guest-primary] GET http://news.rsfix.test:<PORT>/article  -> HTTP 200 (document)
+  E2  [guest-primary] GET http://news.rsfix.test:<PORT>/api/config  -> HTTP 200 (fetch)
+  E3  [guest-primary] capture step network
+  E4  [guest-primary] journal event rs.text#1  (guest text blocks)
+
 ==============================================================================
 END OF REPORT - 3 requests | 1 hosts | 1 API endpoints | 0 confirmed + 0 suspected secret findings
 All findings are evidence-based observations from this scan. Nothing is fabricated.

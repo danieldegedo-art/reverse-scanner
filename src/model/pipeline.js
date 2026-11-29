@@ -17,14 +17,15 @@ function finishBundle(scanReduced, passEvidences, extra) {
   return bundle;
 }
 
-function reportData(bundle) {
+function reportData(bundle, opts) {
   const data = toLegacyData(bundle, bundle.facts);
+  data.diff = (opts && opts.diff) || null;
   data.summary = bundle.facts && bundle.facts.summary;
   data.findings = bundle.findings || [];
   return data;
 }
 
-function renderReport(bundle) { return buildReport(reportData(bundle)); }
-function reportModel(bundle) { return buildReportModel(reportData(bundle)); }
+function renderReport(bundle, opts) { return buildReport(reportData(bundle, opts)); }
+function reportModel(bundle, opts) { return buildReportModel(reportData(bundle, opts)); }
 
 module.exports = { finishBundle, renderReport, reportModel, reportData };

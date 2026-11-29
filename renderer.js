@@ -7,7 +7,7 @@ const els = {
   loginWait: $("loginWait"), btnConfirm: $("btnConfirm"), targetUrl: $("targetUrl"), authorized: $("authorized"),
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
-  log: $("log"), history: $("history"),
+  log: $("log"), history: $("history"), exportFormat: $("exportFormat"),
   optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
@@ -92,9 +92,14 @@ async function refreshHistory() {
     const sev = h.severities || {};
     row.appendChild(el("span", "t", (h.startedAt ? new Date(h.startedAt).toLocaleString() : h.id) + "  " + (h.target || "") + "  [" + (h.profile || "?") + "]" + (h.cancelled ? " (cancelled)" : "")));
     row.appendChild(el("span", null, ["critical", "high", "medium"].map((k) => (sev[k] ? sev[k] + " " + k : "")).filter(Boolean).join(", ") || "no high findings"));
+    if (h.grade) row.appendChild(el("span", "muted", " grade " + h.grade + ", risk " + h.risk));
+    if (h.diff) row.appendChild(el("span", "muted", " | vs baseline: +" + h.diff.newFindings + " / -" + h.diff.resolved + " findings" + (h.diff.pci1161 ? ", " + h.diff.pci1161 + " payment-page change(s) (PCI 11.6.1)" : "")));
     const b = el("button", "ghost", "Open");
     b.addEventListener("click", () => window.scanner.openScanFolder(h.id));
     row.appendChild(b);
+    const pin = el("button", "ghost", h.pinned ? "Unpin baseline" : "Pin as baseline");
+    pin.addEventListener("click", async () => { await (h.pinned ? window.scanner.unpinBaseline(h.id) : window.scanner.pinBaseline(h.id)); refreshHistory(); });
+    row.appendChild(pin);
     els.history.appendChild(row);
   }
 }
@@ -161,7 +166,7 @@ els.btnStart.addEventListener("click", async () => {
   if (!els.authorized.checked) { log("Confirm that you are authorized to test this site.", "error"); return; }
   await persistSettings();
   els.results.classList.add("hidden"); els.results.textContent = "";
-  for (const b of [els.btnDownload, els.btnOpenFolder]) b.classList.add("hidden");
+  for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat]) b.classList.add("hidden");
   els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
   setState("SCANNING");
   log("Starting scan of " + url, "info");
@@ -174,7 +179,7 @@ els.btnStart.addEventListener("click", async () => {
 els.btnCancel.addEventListener("click", async () => { log("Cancelling - finishing the current step and reporting partial results...", "warn"); await window.scanner.cancelScan(); });
 els.btnDownload.addEventListener("click", async () => {
   let res;
-  try { res = await window.scanner.saveReport(); } catch (e) { res = { success: false, error: e.message }; }
+  try { res = await window.scanner.saveReport(els.exportFormat.value); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success) log("Report saved: " + res.filePath, "ok");
   else if (res && res.error === "cancelled") log("Save cancelled.", "muted");
   else log("Save failed: " + ((res && res.error) || "unknown"), "error");
@@ -201,7 +206,7 @@ window.scanner.onScanDone((d) => {
     for (const k of ["critical", "high", "medium", "low", "info"]) els.results.appendChild(el("span", "sev " + k, (sev[k] || 0) + " " + k));
     els.results.appendChild(el("div", "muted", "Coverage warnings (NOT DETERMINED): " + (s.coverageWarnings || 0) + " · requests: " + (s.requests || 0) + " · hosts: " + (s.hosts || 0) + " · secrets: " + (s.confirmedSecrets || 0) + " confirmed, " + (s.suspectedSecrets || 0) + " suspected · session applied: " + (s.sessionApplied ? "yes" : "no")));
     els.results.classList.remove("hidden");
-    for (const b of [els.btnDownload, els.btnOpenFolder]) b.classList.remove("hidden");
+    for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat]) b.classList.remove("hidden");
     refreshHistory();
   } else log("Scan did not complete" + (d && d.error ? ": " + d.error : "."), "error");
 });

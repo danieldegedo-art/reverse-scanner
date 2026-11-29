@@ -36,7 +36,9 @@ function replay(scanDir) {
   let guard = { hits: 0, byPattern: {} };
   try { guard = JSON.parse(fs.readFileSync(path.join(scanDir, "bundle.json"), "utf-8")).guard || guard; } catch (e) {}
   const bundle = finishBundle(scan, passes, { guard });
-  return { bundle, report: renderReport(bundle) };
+  let diff = null;
+  try { diff = JSON.parse(fs.readFileSync(path.join(scanDir, "diff.json"), "utf-8")); } catch (e) {}
+  return { bundle, report: renderReport(bundle, { diff }) };
 }
 
 if (require.main === module) {

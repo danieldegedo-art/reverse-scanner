@@ -115,6 +115,7 @@ async function runSmokeTest() {
       includeGuest: process.env.RS_SMOKE_NO_GUEST !== "1", controller,
       authorization: process.env.RS_SMOKE_NO_ACK === "1" ? null : { host, acknowledged: true, by: TEST_MODE ? "test harness" : "smoke runner" },
       optIns: { lazyChunks: process.env.RS_SMOKE_LAZY_CHUNKS === "1", metadataFiles: process.env.RS_SMOKE_METADATA === "1" },
+      retainPerTarget: TEST_MODE && process.env.RS_RETAIN_PER_TARGET ? parseInt(process.env.RS_RETAIN_PER_TARGET, 10) : undefined,
       scope: process.env.RS_SMOKE_EXTRA_HOSTS ? { extraFirstPartyHosts: process.env.RS_SMOKE_EXTRA_HOSTS.split(",") } : undefined,
       // Opt-in leak channels: RS_SMOKE_LEAK_CHANNELS=noJs,crawlerUa,alternates
       // and RS_SMOKE_LEAK_ACK=1 for the per-domain attestation.
@@ -124,6 +125,7 @@ async function runSmokeTest() {
     if (res && res.ok) {
       fs.writeFileSync(out, res.report, "utf-8");
       console.log("[smoke] scanDir=" + res.scanDir);
+      console.log("[smoke] outputs=" + JSON.stringify(res.outputs || {}));
       console.log("[smoke] guard hits=" + res.guard.hits + " " + JSON.stringify(res.guard.byPattern));
       console.log("[smoke] OK -> " + out + " (" + res.report.length + " chars)  summary=" + JSON.stringify(res.summary));
       code = 0;

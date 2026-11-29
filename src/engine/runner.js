@@ -12,7 +12,11 @@ const { processSourceMaps } = require("./sourcemaps");
 const { fetchLazyChunks } = require("./lazychunks");
 const { fetchMetadata } = require("./metadata");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
-const { finishBundle, renderReport } = require("../model/pipeline");
+const { finishBundle, renderReport, reportModel } = require("../model/pipeline");
+const { renderHtml } = require("../report/html");
+const { renderMarkdown, renderSarif, renderHar } = require("../report/formats");
+const { diffBundles, diffLines } = require("../model/diff");
+const history = require("../store/history");
 const { renderBundleJson } = require("../report/json");
 const { readJournal } = require("../store/journal");
 const { redactUrl } = require("../redact/mask");
@@ -235,9 +239,27 @@ async function performScan(targetUrl, emit, opts) {
     // 4) Bundle from exactly what was journaled (what replay will see).
     ctx.progress("Analyzing evidence and building report...", "info");
     const bundle = finishBundle(reduceScanEvents(readJournal(scanJournal.file)), passes, { guard: guardStats() });
-    const report = renderReport(bundle);
+    // History: diff against the pinned baseline (else the previous scan of
+    // this target), written next to the bundle and rendered as an appendix.
+    let diff = null;
+    try {
+      const base = history.findBaseline(o.rootDir, target.hostname, ctx.scanDir.id);
+      if (base) { diff = diffBundles(base.bundle, bundle); diff.baseline.pinned = base.pinned; ctx.scanDir.writeJson("diff.json", diff); }
+    } catch (e) { emitScan("rs.diag", { text: "Baseline diff failed: " + e.message }); }
+    const report = renderReport(bundle, { diff });
     const reportPath = ctx.scanDir.writeText("report.txt", report);
     ctx.scanDir.writeText("bundle.json", renderBundleJson(bundle));
+    // Other outputs (all through the leak guard).
+    const outputs = { txt: "report.txt", json: "bundle.json" };
+    try {
+      const model = reportModel(bundle, { diff });
+      ctx.scanDir.writeText("report.html", renderHtml(model, bundle, { diff, diffText: diff ? diffLines(diff).join("\n") : null })); outputs.html = "report.html";
+      ctx.scanDir.writeText("report.md", renderMarkdown(bundle, { diffSummary: diff ? diffLines(diff).slice(0, 12) : null })); outputs.md = "report.md";
+      ctx.scanDir.writeJson("findings.sarif", renderSarif(bundle, o.appVersion)); outputs.sarif = "findings.sarif";
+      for (const p of bundle.passes) { const n = "har/" + p.label + ".har"; require("fs").mkdirSync(require("path").join(ctx.scanDir.dir, "har"), { recursive: true }); ctx.scanDir.writeJson(n, renderHar(p, bundle)); (outputs.har = outputs.har || []).push(n); }
+    } catch (e) { ctx.progress("Some report formats failed: " + e.message, "warn"); }
+    // Retention: last 10 scans per target, 2 GB total (pinned baselines kept).
+    try { const rt = history.applyRetention(o.rootDir, { protect: [ctx.scanDir.id], perTarget: o.retainPerTarget || 10, maxBytes: o.retainMaxBytes || 2 * 1024 * 1024 * 1024 }); if (rt.deleted.length) ctx.progress("Retention: removed " + rt.deleted.length + " old scan(s).", "muted"); } catch (e) {}
 
     const secretsFacts = bundle.facts.secrets || [];
     const confirmedCount = secretsFacts.filter((s) => s.confidence === "confirmed" && !s.publicByDesign).length;
@@ -256,7 +278,7 @@ async function performScan(targetUrl, emit, opts) {
     const stamp = finishedAt.toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const reportName = "reverse-scan_" + (target.hostname || "target").replace(/[^a-z0-9.-]/gi, "_") + "_" + stamp + ".txt";
     ctx.progress("Scan complete. Report ready (" + report.length + " chars).", "ok");
-    return { ok: true, report, reportName, reportPath, summary, scanDir: ctx.scanDir.dir, bundle, guard: guardStats() };
+    return { ok: true, report, reportName, reportPath, summary, scanDir: ctx.scanDir.dir, bundle, guard: guardStats(), outputs, diff };
   } catch (err) {
     ctx.progress("Scan failed: " + err.message, "error");
     try { await ctx.scanJournal.close(); } catch (e) {}

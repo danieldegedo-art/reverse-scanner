@@ -692,6 +692,20 @@ function buildReportModel(data) {
   require("./posture-section").renderPosture(section, push, data.posture, data.findings || []);
   push("");
 
+  // ---------------------------- Appendices (unnumbered)
+  if (data.diff) {
+    section("APPENDIX A - CHANGES SINCE THE BASELINE SCAN" + (data.diff.baseline.pinned ? " (pinned baseline)" : " (previous scan of this target)"));
+    require("../model/diff").diffLines(data.diff).forEach((l) => push("  " + l));
+  }
+  {
+    const { buildEvidenceIndex } = require("./evidence-index");
+    const pseudo = { passes: (data.passes || []).map((e) => ({ label: e.label, evidence: e })), findings: data.findings || [] };
+    const ev = buildEvidenceIndex(pseudo);
+    section("APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (" + pseudo.findings.length + ")");
+    pseudo.findings.forEach((f) => push("  [" + String(f.severity).toUpperCase() + "/" + f.confidence + "] " + f.title + "  " + ev.cite(f.id)));
+    section("APPENDIX C - EVIDENCE INDEX (" + ev.index.length + ")");
+    ev.index.forEach((e) => push("  E" + e.n + "  [" + (e.pass || "scan") + "] " + e.what + (e.note ? "  (" + e.note + ")" : "")));
+  }
   push("");
   footer();
   push(line("="));
