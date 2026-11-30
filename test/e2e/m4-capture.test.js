@@ -61,6 +61,10 @@ test("capture engine completeness (multi fixture over HTTPS)", { skip, timeout: 
     // channels, post data, storage, cookies, dialogs, SPA, lifecycle
     assert.match(section(r, 7), /\[websocket\] wss:\/\/app\.rsfix\.test[^\n]*sent=\d+ received=[1-9][^\n]*keys=\[[^\]]*type,premium,token\]/);
     assert.match(section(r, 7), /\[eventsource\][^\n]*received=3[^\n]*keys=\[meter\]/);
+    // Electron >= 43: the stream itself is read chunk by chunk (Network.streamResourceContent)
+    // and analyzed as a body, even though the connection never finishes.
+    const sse = ev.requests.find((q) => /\/events/.test(q.url) && /event-stream/.test(q.mimeType || ""));
+    assert.ok(sse && sse.bodyCaptured && /stream/.test(String(sse.bodyStatus)), "SSE body captured by streaming: " + JSON.stringify(sse && { captured: sse.bodyCaptured, status: sse.bodyStatus }));
     assert.match(section(r, 9), /\/api\/big[^\n]*body-keys=\[plan, blob\]/);
     const s15 = section(r, 15);
     assert.match(s15, /srv_meter\s+app\.rsfix\.test\s+yes\s+yes\s+Lax/i);

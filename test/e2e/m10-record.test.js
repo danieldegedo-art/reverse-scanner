@@ -11,16 +11,19 @@ const assert = require("node:assert");
 const { createFixtureServer } = require("../fixtures/server");
 const site = require("../fixtures/sites/recflow");
 const { runScan, e2eAvailable } = require("./harness");
+const { makeCert } = require("../fixtures/certs");
 
 const avail = e2eAvailable();
 const skip = avail.ok ? false : avail.reason;
 const PLAN = "mark:after-checkout@6000,snapshot@7500,stop@9000";
 
 test("record flow: steps on navigation / mark / snapshot, charge guard blocks the confirmation", { skip, timeout: 200000 }, async () => {
-  const server = createFixtureServer({ sites: [site] });
+  const tls = makeCert(["*.rsrec.test", "rsrec.test", "api.stripe.com"]);
+  if (!tls) return; // openssl unavailable
+  const server = createFixtureServer({ sites: [site], tls });
   await server.start();
   try {
-    const res = await runScan({ url: server.url("shop.rsrec.test", "/pricing"), env: { RS_HOST_RULES: site.hostRules, RS_SMOKE_RECORD: "1", RS_RECORD_TEST_PLAN: PLAN } });
+    const res = await runScan({ url: server.url("shop.rsrec.test", "/pricing"), certSha256: tls.sha256, env: { RS_HOST_RULES: site.hostRules, RS_SMOKE_RECORD: "1", RS_RECORD_TEST_PLAN: PLAN } });
     assert.strictEqual(res.code, 0, res.stdout.slice(-3000) + res.stderr.slice(-1000));
     const b = res.bundle;
     assert.strictEqual(b.scan.mode, "record");
@@ -37,15 +40,17 @@ test("record flow: steps on navigation / mark / snapshot, charge guard blocks th
     assert.strictEqual(server.log.filter((e) => e.host === "api.stripe.com" && e.path === "/v1/tokens").length, 1, "tokenization passed");
     assert.match(res.report, /Mode: RECORD FLOW/);
     assert.match(res.report, /Recorded flow \(Record Flow mode, guest-primary\): \d+ step\(s\)/);
-    assert.match(res.report, /BLOCKED POST http:\/\/api\.stripe\.com:<?\d*>?[^\n]*\/v1\/payment_intents\/[^\n]*confirm[^\n]*\(rule stripe\.confirm\)/);
+    assert.match(res.report, /BLOCKED POST https?:\/\/api\.stripe\.com:<?\d*>?[^\n]*\/v1\/payment_intents\/[^\n]*confirm[^\n]*\(rule stripe\.confirm\)/);
   } finally { await server.stop(); }
 });
 
 test("record flow with the charge guard turned off lets the request through (and says so)", { skip, timeout: 200000 }, async () => {
-  const server = createFixtureServer({ sites: [site] });
+  const tls = makeCert(["*.rsrec.test", "rsrec.test", "api.stripe.com"]);
+  if (!tls) return; // openssl unavailable
+  const server = createFixtureServer({ sites: [site], tls });
   await server.start();
   try {
-    const res = await runScan({ url: server.url("shop.rsrec.test", "/pricing"), env: { RS_HOST_RULES: site.hostRules, RS_SMOKE_RECORD: "1", RS_RECORD_TEST_PLAN: "stop@6000", RS_RECORD_CHARGE_GUARD: "0" } });
+    const res = await runScan({ url: server.url("shop.rsrec.test", "/pricing"), certSha256: tls.sha256, env: { RS_HOST_RULES: site.hostRules, RS_SMOKE_RECORD: "1", RS_RECORD_TEST_PLAN: "stop@6000", RS_RECORD_CHARGE_GUARD: "0" } });
     assert.strictEqual(res.code, 0, res.stdout.slice(-2000));
     assert.strictEqual(res.bundle.passes[0].evidence.chargeGuard.enabled, false);
     assert.match(res.report, /Charge guard: OFF for this recording/);

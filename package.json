@@ -12,6 +12,6 @@
     "test:logic": "node test/logic.test.js"
   },
   "devDependencies": {
-    "electron": "28.3.3"
+    "electron": "43.8.13"
   }
 }

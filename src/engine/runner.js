@@ -116,7 +116,7 @@ async function performScan(targetUrl, emit, opts) {
   const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000 } : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
-    tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox" },
+    tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox", engineSupport: require("./engine-support").engineSupport(process.versions.electron, startedAt) },
     target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: prof.profile,
     sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
     config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000) } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,

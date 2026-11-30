@@ -1,6 +1,6 @@
 # Magic Backend Decoder — v3 plan
 
-Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint).
+Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint); M1 done (Electron 43.8.13).
 
 Based on 10 research reports in `docs/research/v3/` (about 4,400 lines). Agents wrote them in
 parallel, read the code at file:line, ran prototypes, and checked web sources:

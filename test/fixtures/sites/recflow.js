@@ -16,7 +16,8 @@ module.exports = {
     if (p === "/pricing") return html(res, `<!doctype html><html><body><h1>Pricing</h1><a href="/checkout">Choose Pro</a>
 <script>setTimeout(function () { location.href = "/checkout"; }, 1200);</script></body></html>`);
     if (p === "/checkout") {
-      const stripe = ctx.origin("api.stripe.com");
+      // HTTPS: Chromium >= 140 upgrades http://api.stripe.com (HSTS preload).
+      const stripe = ctx.origin("api.stripe.com", "https");
       return html(res, `<!doctype html><html><body><h1>Checkout</h1><input autocomplete="cc-number" name="cardnumber">
 <script>
 setTimeout(function () {

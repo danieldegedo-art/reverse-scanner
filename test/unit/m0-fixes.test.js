@@ -160,3 +160,10 @@ test("paywall: server-side enforcement is INFERRED, not CONFIRMED, when guest co
   const g = guestCoverageGaps({ evidence: { bodyStats: { skippedCap: 2 }, requests: [{ resourceType: "xhr", status: 200, bodyCaptured: false, bodyStatus: "skipped (pass cap)" }], channels: [{ received: 5, sent: 1 }] } });
   assert.ok(g.length >= 2, JSON.stringify(g));
 });
+
+test("engine support window: Electron 43 supported until 2027-01-05, then flagged unpatched", () => {
+  const { engineSupport } = require("../../src/engine/engine-support");
+  assert.match(engineSupport("43.8.13", new Date("2026-12-01")).status, /^supported until 2027-01-05$/);
+  assert.match(engineSupport("43.8.13", new Date("2027-01-06")).status, /end-of-life/);
+  assert.match(engineSupport("28.3.3", new Date("2026-12-01")).status, /end-of-life/);
+});

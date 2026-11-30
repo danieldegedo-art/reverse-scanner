@@ -83,6 +83,8 @@ function buildReportModel(data) {
   // ---------------------------------------------------------------- Header
   push(h1("REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT"));
   push(kv("Tool", (meta.name || "reverse-scanner") + " v" + (meta.version || "1.0.0")));
+  const es = data.engineSupport;
+  if (es && /end-of-life/.test(es.status || "")) push("  WARNING: the browser engine (Electron " + (es.major || "?") + ") is " + es.status + ": it no longer receives Chromium security fixes. Scan only targets you trust, and move to a supported engine (see docs/V3_PLAN.md decision D1).");
   push(kv("Generated", meta.generatedAt || new Date().toISOString()));
   push(kv("Target URL", ru(targetUrl)));
   const rs = scan.sessionRestore;
@@ -178,6 +180,8 @@ function buildReportModel(data) {
     const nl = pe.netlog;
     if (nl && nl.ok) push("  Chromium net log (" + (pe.label || "?") + "): " + nl.requests + " URL request(s), " + nl.hostCount + " host(s), " + nl.http2Sessions + " HTTP/2 and " + nl.quicSessions + " QUIC session(s)" + (nl.truncated ? " (log truncated)" : "") + "; raw log deleted after summarizing.");
   }
+  const capsOf = (data.passes || []).map((pe) => pe.capabilities).find(Boolean);
+  if (capsOf) push("  Capture engine: Electron " + (capsOf.electron || "?") + " / Chromium " + (capsOf.chromium || "?") + "; optional CDP features: " + Object.entries(capsOf.features || {}).map(([k, v]) => k + "=" + v).join(", ") + " (unsupported features are NOT DETERMINED, never \"none\").");
   const tool = data.activeRequests || [];
   push("  Requests made by the scanner itself (not by the page): " + (tool.length ? tool.length : "none"));
   tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "") + (a.error ? " (sent; failed: " + a.error + ")" : "") + (a.credentials ? " [credentials: " + (a.credentials === "session" ? "session cookies" : "none") + "]" : "") + ((a.redirects || []).length ? " [" + a.redirects.length + " redirect(s)]" : "")));

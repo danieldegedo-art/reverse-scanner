@@ -54,7 +54,10 @@ function createNetworkCollector() {
           method: r.method || "GET",
           resourceType: type,
           frameId: p.frameId || null,
-          initiator: init ? { type: init.type, url: (init.stack && init.stack.callFrames && init.stack.callFrames[0] && init.stack.callFrames[0].url) || init.url || null } : null,
+          // Call site: the top frames of the initiator stack (which script and
+          // function made the request; links code to endpoints).
+          initiator: init ? { type: init.type, url: (init.stack && init.stack.callFrames && init.stack.callFrames[0] && init.stack.callFrames[0].url) || init.url || null,
+            frames: init.stack && Array.isArray(init.stack.callFrames) ? init.stack.callFrames.slice(0, 3).map((f) => ({ fn: f.functionName ? String(f.functionName).slice(0, 80) : null, url: f.url || null, line: f.lineNumber, col: f.columnNumber })) : null } : null,
           reqHeaderNames: r.headers ? Object.keys(r.headers) : [],
           postKeys: r.postKeys || [], postBodyType: r.postBodyType || null, postKeyPaths: r.postKeyPaths || null,
           mixedContentType: r.mixedContentType || null, referrerPolicy: r.referrerPolicy || null, hasUrlFragment: !!r.urlFragment,

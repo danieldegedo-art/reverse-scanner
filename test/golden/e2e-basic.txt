@@ -62,6 +62,7 @@ Verify every finding before acting on it.
     settle max 12s (idle 1.5s, min dwell 2s, long-lived after 5s);
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
+  Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
@@ -254,9 +255,11 @@ Verify every finding before acting on it.
 
 18. ADDITIONAL DISCOVERIES & SCAN DIAGNOSTICS
 ------------------------------------------------------------------------------
+  Browser-reported issues (Audits):
+    * PerformanceIssue                   x1
   DOM mutation timeline (isolated-world observer, ms after navigation start): 0 event(s)
   Screenshots (320 px wide JPEG of the viewport; session passes are off by default and pixelated to 160 px when enabled): <SHOTS>
-  User agent presented: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.6099.291 Safari/537.36
+  User agent presented: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/<VER> Safari/537.36
 
 
 19. SECURITY POSTURE SUMMARY (two separate scores)
@@ -356,7 +359,7 @@ Verify every finding before acting on it.
   Consent management: none detected   consent cookie in the fresh guest state: NO
   Trackers in the guest state: none
   Fingerprinting / fraud scripts: none
-  Browser-reported issues: none
+  Browser-reported issues: PerformanceIssue x1
 
 32. PUBLIC METADATA FILES (opt-in)
 ------------------------------------------------------------------------------

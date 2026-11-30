@@ -10,9 +10,15 @@ Use it only on sites you are authorized to test.
 ## Run
 
 ```sh
-npm install
+npm install   # Node >= 22.12; Electron 43 downloads its binary on first use
 npm start
 ```
+
+The browser engine is Electron 43 (Chromium 150), the last line that runs on
+macOS 12 Monterey. Its security support ends on 2027-01-05; from then on every
+report carries an "unpatched engine" warning until the app moves to a newer
+engine (Electron 45+ needs macOS 13 or Linux; see `docs/V3_PLAN.md`, D1).
+Each report lists the engine and which optional capture features it supports.
 
 1. **Sessions** – create a named session (free / subscriber / custom), log in
    manually in the window that opens, press Enter to save. Each session has its

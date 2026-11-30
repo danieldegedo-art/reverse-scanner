@@ -21,6 +21,9 @@ function normalizeReport(text) {
     .replace(/netLog:(\s+)ok \(requests=\d+, hosts=\d+\)/g, "netLog:$1ok (requests=<N>, hosts=<N>)")
     .replace(/(Chromium net log \([^)]*\): )\d+ URL request\(s\), \d+ host\(s\), \d+ HTTP\/2 and \d+ QUIC/g, "$1<N> URL request(s), <N> host(s), <N> HTTP/2 and <N> QUIC")
     .replace(/\(\+\d+ ms\)/g, "(+<MS> ms)")
+    // Engine versions change with every Electron update; goldens pin behaviour.
+    .replace(/Chrome\/\d+\.\d+\.\d+\.\d+/g, "Chrome/<VER>")
+    .replace(/(Capture engine: Electron )\S+ \/ Chromium \S+;/g, "$1<VER> / Chromium <VER>;")
     .replace(/\/tmp\/[A-Za-z0-9._\/-]+/g, "<TMP>");
 }
 

@@ -43,6 +43,12 @@ const sessionLib = require("../sessions/apply");
 const { scrubSecrets, fingerprint } = require("../analyzers/secrets/patterns");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
+// Binary API payloads (protobuf / gRPC-web / Connect / MessagePack / CBOR /
+// multipart). Captured as bytes for hashing and size now; the protocol
+// decoders (v3 M4) consume them in memory. Never stored.
+const BIN_API_MIME = /(grpc|protobuf|x-protobuf|\/proto\b|msgpack|cbor|bson|avro|thrift|x-java-serialized|hessian|multipart\/mixed|x-gwt-rpc|connect\+proto)/i;
+// Streaming responses read chunk by chunk with Network.streamResourceContent.
+const STREAM_MIME = /(text\/event-stream|x-ndjson|application\/jsonl|application\/json-seq|text\/x-component|multipart\/mixed|grpc-web)/i;
 // Which raw request URLs go to the worker's secret scan. Parameter NAMES are
 // tested on a parsed URL (linear); data:/blob: URLs are reported as a length
 // only and never scanned on the main thread (a quadratic regex over a 400 KB
@@ -96,6 +102,14 @@ function loadWithTimeout(win, url, ms) {
 // Isolated-world read of both storage areas (raw values, reduced at once).
 const STORAGE_READ_SOURCE = `(() => { const out = []; for (const [area, st] of [["localStorage", localStorage], ["sessionStorage", sessionStorage]]) { try { for (let i = 0; i < st.length && out.length < 300; i++) { const k = st.key(i); out.push({ area, key: k, value: String(st.getItem(k)).slice(0, 4096) }); } } catch (e) {} } return out; })()
 //# sourceURL=__rs_scanner__/storage-read.js`;
+
+// Storage key of a frame: Storage.getStorageKey (current CDP) with the
+// deprecated Storage.getStorageKeyForFrame as a fallback (older Chromium).
+async function storageKeyOf(mux, frameId, timeoutMs) {
+  const r = await mux.send("Storage.getStorageKey", { frameId }, { timeoutMs });
+  if (r && r.storageKey) return r;
+  return mux.send("Storage.getStorageKeyForFrame", { frameId }, { timeoutMs });
+}
 
 function safeKeyName(k) { return require("../redact/mask").safeKey(String(k == null ? "" : k).slice(0, 200)); }
 
@@ -213,6 +227,12 @@ async function runPass(ctx, spec) {
   const bodyState = new Map();
   const routes = new Map(); // sid -> { mux, cdpSid, type }
   const wsFrameScans = new Map();
+  // Streamed response bodies (SSE, NDJSON, RSC Flight, multipart, grpc-web):
+  // chunks held in memory only, bounded per stream and per pass, analyzed
+  // like any other body when the stream ends (or at pass end, unfinished).
+  const streams = new Map(); // key -> { chunks: Buffer[], bytes, truncated, done }
+  let streamBytesTotal = 0;
+  const capabilities = {};
   // Paywall text accounting, in memory only: keyed shingles per load (in-page
   // blocks) and per response body (documents, JSON). Dropped with the scan.
   const textMem = { loads: [], bodies: new Map() };
@@ -303,10 +323,22 @@ async function runPass(ctx, spec) {
     // Offscreen rendering: the page renders and paints (lifecycle paint events,
     // screenshots) without any on-screen window. 30 fps keeps requestAnimationFrame
     // unthrottled for page logic while sparing the CPU of older machines.
-    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: !recordMode && caps.offscreen !== false },
+    // Offscreen device scale factor pinned to 1 (Electron 42 changed the OSR
+    // default): page DPR and screenshot sizes stay stable across platforms.
+    webPreferences: { partition, contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false, offscreen: !recordMode && caps.offscreen !== false ? { deviceScaleFactor: 1 } : false },
   });
   win.webContents.setAudioMuted(true);
   if (!recordMode && caps.offscreen !== false) { try { win.webContents.setFrameRate(caps.offscreenFps || 30); } catch (e) {} }
+
+  function addStreamChunk(st, b64) {
+    if (st.truncated) return;
+    const buf = Buffer.from(String(b64), "base64");
+    const room = Math.min((caps.maxStreamBytes || 0) - st.bytes, (caps.maxStreamBytesPerPass || 0) - streamBytesTotal);
+    if (room <= 0) { st.truncated = true; capHit("streamed body bytes", caps.maxStreamBytes + " per stream / " + caps.maxStreamBytesPerPass + " per pass"); return; }
+    const part = buf.length > room ? buf.subarray(0, room) : buf;
+    if (buf.length > room) { st.truncated = true; capHit("streamed body bytes", caps.maxStreamBytes + " per stream / " + caps.maxStreamBytesPerPass + " per pass"); }
+    st.chunks.push(Buffer.from(part)); st.bytes += part.length; streamBytesTotal += part.length;
+  }
 
   // ---- body capture --------------------------------------------------------
   function bodyEvent(rec, outcome, bodyStatus, extra) {
@@ -318,7 +350,7 @@ async function runPass(ctx, spec) {
     if (!rec.status && via === "loadingFinished") { bs.deferred = true; bodyState.set(rec.requestId, bs); return; }
     const mark = () => { bs.queued = true; bodyState.set(rec.requestId, bs); };
     if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { mark(); return bodyEvent(rec, "skippedNoBody", "no body"); }
-    if (!TEXT_MIME.test(rec.mimeType || "")) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
+    if (!TEXT_MIME.test(rec.mimeType || "") && !BIN_API_MIME.test(rec.mimeType || "")) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
     const code = isCodeBody(rec);
     if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { mark(); capHit("bodies per pass", caps.maxBodiesPerPass + " bodies / " + caps.maxTotalBodyBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
     if (code && (budget.codeBytes >= caps.maxTotalBodyBytesPerPass * 0.4 || budget.codeCount >= Math.ceil(caps.maxBodiesPerPass * 0.4))) { mark(); capHit("code bodies (40% share)", "40% of the body budget"); return bodyEvent(rec, "skippedCap", "skipped (code share of the body budget reached; 60% is reserved for API responses)"); }
@@ -328,8 +360,10 @@ async function runPass(ctx, spec) {
     if (!route) return bodyEvent(rec, "failed", "target gone (session closed before the body was read)", { via });
     const cdpRequestId = rec.cdpRequestId || rec.requestId;
     pending.push((async () => {
-      let res = await route.mux.send("Network.getResponseBody", { requestId: cdpRequestId }, { timeoutMs: 8000, sessionId: route.cdpSid });
-      let source = "Network.getResponseBody";
+      let res = null, source = "Network.getResponseBody";
+      const st = streams.get(rec.requestId);
+      if (st && st.bytes) { st.done = true; res = { body: Buffer.concat(st.chunks).toString("base64"), base64Encoded: true }; source = "Network.streamResourceContent" + (st.truncated ? " (truncated)" : ""); st.chunks = []; }
+      else res = await route.mux.send("Network.getResponseBody", { requestId: cdpRequestId }, { timeoutMs: 8000, sessionId: route.cdpSid });
       const raw = rawUrl.get(rec.requestId) || rec.url;
       if ((!res || res.__timeout || res.__error || res.body == null) && rec.frameId && /^(document|script|stylesheet)$/.test(rec.resourceType)) {
         const alt = await route.mux.send("Page.getResourceContent", { frameId: rec.frameId, url: raw }, { timeoutMs: 8000, sessionId: route.cdpSid });
@@ -360,7 +394,8 @@ async function runPass(ctx, spec) {
       } else if (r.sourceMapRef === "data:[inline]") mapRef = "data:[inline]";
       const hdr = rec.respHeaders && (rec.respHeaders["sourcemap"] || rec.respHeaders["x-sourcemap"]);
       if (hdr && !/^\[REDACTED/.test(hdr)) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
-      bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
+      if (st && /stream/.test(source) && st.truncated) truncated = true;
+      bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : /stream/.test(source) ? " (streamed)" : ""), {
         via, truncated, sha256: r.sha256 || null, sri384: r.sri384 || null, hmac: r.hmac || null, hashBasis: r.hashBasis || null, size: r.size, stored: !!r.stored, storeSkipped: r.storeSkipped || null, topKeys: r.topKeys || [],
         sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
         static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
@@ -373,16 +408,18 @@ async function runPass(ctx, spec) {
   const scriptsMode = caps.scriptInventory || "metadata"; // "off" | "metadata" | "source"
   const domainsFor = (type) => {
     const isPage = type === "page" || type === "iframe";
-    const d = [["Network.enable", { maxTotalBufferSize: caps.cdpTotalBuffer || 24e6, maxResourceBufferSize: caps.cdpResourceBuffer || 4e6, maxPostDataSize: 65536 }]];
+    // enableDurableMessages keeps response bytes in the network service, so
+    // bodies survive navigations and teardown (Chromium >= 123; older engines
+    // ignore the flag). Buffer sizes come from the profile.
+    const d = [["Network.enable", { maxTotalBufferSize: caps.cdpTotalBuffer || 100e6, maxResourceBufferSize: caps.cdpResourceBuffer || 12e6, maxPostDataSize: 65536, enableDurableMessages: caps.durableBodies !== false }]];
     if (isPage) d.push(["Page.enable", {}], ["Page.setLifecycleEventsEnabled", { enabled: true }], ["DOMStorage.enable", {}], ["Audits.enable", {}]);
     d.push(["Log.enable", {}]);
     if (scriptsMode !== "off") d.push(["Debugger.enable", { maxScriptsCacheSize: 16e6 }], ["Debugger.setSkipAllPauses", { skip: true }]);
     if (isPage && caps.cssInventory) d.push(["DOM.enable", {}], ["CSS.enable", {}]);
     return d;
   };
-  // All domains are sent at once (CDP processes one session's commands in
-  // order); `onNetwork` fires as soon as Network.enable answers, so a paused
-  // child can be resumed without waiting for the other domains.
+  // The page enables its domains strictly in sequence. Children send all
+  // enables at once and `onNetwork` (the resume) right after them.
   const enableAll = async (route, type, onNetwork) => {
     const results = {};
     if (!onNetwork) {
@@ -390,7 +427,15 @@ async function runPass(ctx, spec) {
       // Page.enable having completed before the rest).
       for (const [m, p] of domainsFor(type)) results[m] = cdpStatus(await route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }));
     } else {
-      const sends = domainsFor(type).map(([m, p]) => route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }).then((r) => { results[m] = cdpStatus(r); if (m === "Network.enable") onNetwork(); }));
+      // Children: every enable is sent, then the resume right behind them
+      // without waiting for answers. CDP runs one session's commands in order,
+      // so the domains are on before the target runs; and a paused service
+      // worker (Chromium >= 140) answers nothing until it is resumed.
+      // Workers (dedicated / shared / service) are resumed right behind the
+      // enables; frames (iframes, popups) once Network.enable has answered.
+      const workerType = /worker/.test(String(type || ""));
+      const sends = domainsFor(type).map(([m, p]) => route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }).then((r) => { results[m] = cdpStatus(r); if (m === "Network.enable" && !workerType) onNetwork(); }));
+      if (workerType) onNetwork();
       await Promise.all(sends);
     }
     await route.mux.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: caps.autoAttachWait !== false, flatten: true }, { sessionId: route.cdpSid, timeoutMs: 3000 });
@@ -426,6 +471,17 @@ async function runPass(ctx, spec) {
       // Responses whose requestWillBeSent never arrived (Chromium 120 OOPIF race).
       const k = keyOf(sid, params.requestId);
       if (!rawUrl.has(k)) { rawUrl.set(k, params.response.url); rawMethod.set(k, null); }
+      if (capabilities.streamResourceContent === "ok" && (caps.maxStreamBytes || 0) > 0 && STREAM_MIME.test(params.response.mimeType || "") && !streams.has(k)) {
+        const st = { chunks: [], bytes: 0, truncated: false, done: false };
+        streams.set(k, st);
+        pending.push(mux.send("Network.streamResourceContent", { requestId: params.requestId }, { sessionId: cdpSid, timeoutMs: 4000 }).then((r) => {
+          if (r && r.bufferedData) addStreamChunk(st, r.bufferedData);
+          else if (r && (r.__error || r.__timeout)) st.error = r.__error || "timeout";
+        }));
+      }
+    } else if (method === "Network.dataReceived" && params.data) {
+      const st = streams.get(keyOf(sid, params.requestId));
+      if (st) addStreamChunk(st, params.data);
     } else if (method === "Network.webSocketFrameSent" || method === "Network.webSocketFrameReceived") {
       const n = (wsFrameScans.get(sid + params.requestId) || 0) + 1;
       wsFrameScans.set(sid + params.requestId, n);
@@ -443,6 +499,7 @@ async function runPass(ctx, spec) {
     } else if (method === "Log.entryAdded" && params.entry && params.entry.text) {
       scanForSecrets(params.entry.text, "[" + label + "] browser log (" + params.entry.source + ")");
     }
+    // Streamed chunks (params.data) are held in memory above, never journaled.
     if (method === "Network.dataReceived") { emit(method, { requestId: params.requestId, dataLength: params.dataLength }, sidExtra(sid)); return; }
     if (!/^(Network|Page|DOMStorage|Debugger|CSS|Log|Audits|ServiceWorker|Target)\./.test(method)) return;
     if (method === "Target.targetCreated" || method === "Target.targetInfoChanged" || method === "Target.targetDestroyed") return;
@@ -521,7 +578,16 @@ async function runPass(ctx, spec) {
   });
 
   // Console messages (all worlds): raw text secret-scanned; stored guarded and truncated.
-  win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
+  // Electron >= 35 passes one details object (level as a string); the old
+  // positional arguments are deprecated. Both forms are accepted; levels are
+  // normalized to the numeric scale the collectors use (0..3).
+  const LEVEL_NUM = { verbose: 0, debug: 0, info: 1, log: 1, warning: 2, warn: 2, error: 3 };
+  win.webContents.on("console-message", (details, legacyLevel, legacyMessage, legacyLine, legacySource) => {
+    const d = details || {};
+    const level = typeof d.level === "string" ? (LEVEL_NUM[d.level] != null ? LEVEL_NUM[d.level] : 1) : legacyLevel;
+    const message = d.message != null ? d.message : legacyMessage;
+    const line = d.lineNumber != null ? d.lineNumber : legacyLine;
+    const sourceId = d.sourceId != null ? d.sourceId : legacySource;
     if (++consoleCount > MAX_CONSOLE) return;
     scanForSecrets(message, "[" + label + "] console message");
     // Page-authored text: session passes keep its length only (names cannot be
@@ -538,7 +604,7 @@ async function runPass(ctx, spec) {
     // values returned here are discarded, never journaled).
     if (attached && mainFrameId) {
       (async () => {
-        const sk = await mux.send("Storage.getStorageKeyForFrame", { frameId: mainFrameId }, { timeoutMs: 2000 });
+        const sk = await storageKeyOf(mux, mainFrameId, 2000);
         if (!sk || !sk.storageKey) return;
         for (const isLocalStorage of [true, false]) await mux.send("DOMStorage.getDOMStorageItems", { storageId: { storageKey: sk.storageKey, isLocalStorage } }, { timeoutMs: 2000 });
       })().catch(() => {});
@@ -561,6 +627,20 @@ async function runPass(ctx, spec) {
     step("page", dres["Page.enable"]);
     step("domains", Object.values(dres).every((v) => v === "ok") ? "ok" : "partial", dres);
     if (spec.scriptsDisabled) step("scriptsDisabled", cdpStatus(await mux.send("Emulation.setScriptExecutionDisabled", { value: true }, { timeoutMs: 3000 })));
+    // Capability probe: which optional CDP features this engine supports. A
+    // missing method answers "'X' wasn't found"; an existing one rejects the
+    // dummy argument. Features the engine lacks are NOT DETERMINED, never "none".
+    const probe = async (name, method, params) => {
+      const r = await mux.send(method, params, { timeoutMs: 2000 });
+      const err = r && r.__error ? String(r.__error) : "";
+      capabilities[name] = r && r.__timeout ? "timeout" : /wasn't found|not found.*method|Unknown method|is not supported/i.test(err) && err.indexOf(method) !== -1 ? "unsupported" : "ok";
+    };
+    await probe("streamResourceContent", "Network.streamResourceContent", { requestId: "rs-capability-probe" });
+    await probe("deviceBoundSessions", "Network.enableDeviceBoundSessions", { enable: false });
+    await probe("preload", "Preload.disable", {});
+    await probe("storageKey", "Storage.getStorageKey", { frameId: "rs-capability-probe" });
+    capabilities.durableBodies = caps.durableBodies !== false ? "requested" : "off";
+    emit("rs.capabilities", { electron: process.versions.electron || null, chromium: process.versions.chrome || null, features: Object.assign({}, capabilities) });
     await mux.send("Network.enableReportingApi", { enable: true }, { timeoutMs: 3000 });
     await mux.send("ServiceWorker.enable", {}, { timeoutMs: 3000 });
     const tree = await mux.send("Page.getFrameTree", {}, { timeoutMs: 5000 });
@@ -897,7 +977,7 @@ async function runPass(ctx, spec) {
     // Storage inventory (names only).
     const inv = { indexedDB: [], cacheStorage: [], storageKey: null, errors: [] };
     if (mainFrameId) {
-      const sk = await mux.send("Storage.getStorageKeyForFrame", { frameId: mainFrameId }, { timeoutMs: 3000 });
+      const sk = await storageKeyOf(mux, mainFrameId, 3000);
       if (sk && sk.storageKey) {
         inv.storageKey = redactUrl(String(sk.storageKey).replace(/\/$/, ""));
         await mux.send("IndexedDB.enable", {}, { timeoutMs: 3000 });
@@ -915,8 +995,9 @@ async function runPass(ctx, spec) {
     // partition key and source scheme where it can.
     let jar = null, via = "session.cookies";
     try { jar = await ses.cookies.get({}); } catch (e) { jar = null; }
-    let cdpJar = await mux.send("Network.getAllCookies", {}, { timeoutMs: 4000 });
-    if (!cdpJar || !Array.isArray(cdpJar.cookies) || !cdpJar.cookies.length) cdpJar = await mux.send("Storage.getCookies", {}, { timeoutMs: 4000 });
+    // Storage.getCookies (Network.getAllCookies is deprecated; kept as fallback).
+    let cdpJar = await mux.send("Storage.getCookies", {}, { timeoutMs: 4000 });
+    if (!cdpJar || !Array.isArray(cdpJar.cookies) || !cdpJar.cookies.length) cdpJar = await mux.send("Network.getAllCookies", {}, { timeoutMs: 4000 });
     const extra = new Map(((cdpJar && cdpJar.cookies) || []).map((c) => [c.name + "|" + c.domain + "|" + c.path, c]));
     if (!jar && cdpJar && Array.isArray(cdpJar.cookies)) { jar = cdpJar.cookies; via = "CDP"; }
     for (const c of jar || []) { addOwn(c.value, "cookie " + String(c.name).slice(0, 80) + (c.httpOnly ? " (HttpOnly)" : " (readable by page scripts)")); try { if (/%[0-9A-F]{2}/i.test(c.value)) addOwn(decodeURIComponent(c.value), "cookie " + String(c.name).slice(0, 80)); } catch (e) {} }
@@ -943,6 +1024,13 @@ async function runPass(ctx, spec) {
   }
 
   // ---- drain, unload hop (beacons), drain again ------------------------------
+  // Streams that never finished (long-lived SSE, subscriptions): what was
+  // received so far is analyzed as an unfinished body.
+  for (const [k, st] of streams) {
+    if (st.done || !st.bytes) continue;
+    const rec = net.requests.get(k);
+    if (rec) { const bs = bodyState.get(rec.requestId) || {}; if (!bs.queued) { if (!rec.status) rec.status = 200; queueBody(rec, "stream (unfinished)"); } }
+  }
   // Drain until no new work appears (body fetches can start more work) or
   // the deadline passes; whatever is abandoned is counted, never hidden.
   const drainUntil = async (deadlineMs) => {
