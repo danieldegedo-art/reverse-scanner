@@ -128,7 +128,7 @@ Verify every finding before acting on it.
 
 7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------
-  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): 2
+  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL), all passes: 2
     [1P] GET   news.example.com/api/v2/entitlements
           status=200  type=application/json  params=[articleId]
     [3P] POST  api.stripe.com/v1/payment_intents
@@ -188,7 +188,7 @@ Verify every finding before acting on it.
 
 11. SCRIPTS, MODULES & DEPENDENCIES
 ------------------------------------------------------------------------------
-  Detected frameworks/libraries (runtime globals): React, Stripe.js, Google Tag Manager
+  Detected frameworks/libraries (DOM fingerprints, isolated world; INFERRED): React, Stripe.js, Google Tag Manager
   Scripts: total=12  external=8  inline=4
   External scripts (host-grouped):
     [3P] js.stripe.com  (1)
@@ -263,9 +263,9 @@ Verify every finding before acting on it.
     - 1 blocking overlay element(s) (fixed, high z-index) present in the DOM (may also be consent/cookie banners).
     - 2 element(s) with CSS blur present (common 'teaser' paywall technique).
     - Secret pattern 'Stripe SECRET key' matched in https://news.example.com/app.js (value redacted).
-    - Front-end stack fingerprints: React, Stripe.js, Google Tag Manager.
 
   INFERRED (reasoned from evidence - verify):
+    - Front-end stack fingerprints (DOM heuristics): React, Stripe.js, Google Tag Manager.
     - Session view exposes ~720 more words than guest view -> session likely unlocks gated content (INFERENCE from content delta).
     - Page exhibits paywall characteristics from 3 independent signal families (DOM keyword tokens, JSON-LD isAccessibleForFree=false, overlay/blur) -> this is a gated/paywalled surface (INFERENCE from combined signals).
     - Authentication may use: token-like localStorage keys: auth_token (INFERENCE from storage key names).

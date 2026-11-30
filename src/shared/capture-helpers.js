@@ -50,8 +50,13 @@ function extractPostKeys(postData, contentType) {
 
 function topLevelKeys(text) {
   try {
-    const o = JSON.parse(text);
-    if (o && typeof o === "object") return Object.keys(Array.isArray(o) ? (o[0] || {}) : o).slice(0, 30).map(safeKey);
+    let o = JSON.parse(text);
+    if (Array.isArray(o)) o = o.find((x) => x && typeof x === "object" && !Array.isArray(x)) || null;
+    if (o && typeof o === "object") {
+      const keys = Object.keys(o);
+      const collapsed = mapKeyCollapse(keys);
+      return collapsed ? [collapsed] : keys.slice(0, 30).map(safeKey);
+    }
   } catch (e) {}
   return [];
 }
@@ -90,4 +95,18 @@ function headerValue(headers, name) {
   return null;
 }
 
-module.exports = { extractPostKeys, topLevelKeys, findSourceMapRef, decodeDataUri, headerValue };
+
+// ID-keyed maps ({"<uid>": {...}, ...}) put user IDs, e-mails or dates into
+// "key names". When at least 5 keys exist and at least 70% look like IDs,
+// e-mails or dates, the map collapses to one value-free marker.
+const ID_LIKE_KEY = /^(?:\d{3,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,}|[A-Za-z0-9_-]{20,}|[^@\s]+@[^@\s]+\.[a-z]{2,}|\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?)$/i;
+function mapKeyCollapse(keys) {
+  const ks = (keys || []).map(String);
+  if (ks.length < 5) return null;
+  const idLike = ks.filter((k) => ID_LIKE_KEY.test(k)).length;
+  if (idLike / ks.length < 0.7) return null;
+  const kind = ks.every((k) => /^\d+$/.test(k)) ? "int" : ks.some((k) => /@/.test(k)) ? "email" : ks.some((k) => /^\d{4}-\d{2}-\d{2}/.test(k)) ? "date" : "id";
+  return "{map:" + kind + " keys=" + ks.length + "}";
+}
+
+module.exports = { mapKeyCollapse, extractPostKeys, topLevelKeys, findSourceMapRef, decodeDataUri, headerValue };

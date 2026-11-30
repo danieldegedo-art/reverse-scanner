@@ -164,7 +164,7 @@ Verify every finding before acting on it.
 
 7. ENDPOINT & API MAP (observed requests only)
 ------------------------------------------------------------------------------
-  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): 1
+  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL), all passes: 1
     [1P] GET   news.rsfix.test:<PORT>/api/config
           status=200  type=application/json
 
@@ -192,7 +192,7 @@ Verify every finding before acting on it.
 
 11. SCRIPTS, MODULES & DEPENDENCIES
 ------------------------------------------------------------------------------
-  No common framework globals detected.
+  No common framework fingerprints detected.
   Script inventory (every script the JS engine parsed, all targets): total=2  with URL=2  without URL (eval/inline/new Function)=0  modules=0  with sourceMappingURL=0  in workers/frames=0
   Scripts: total=2  external=1  inline=1
   External scripts (host-grouped):

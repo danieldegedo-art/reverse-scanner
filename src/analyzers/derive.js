@@ -43,10 +43,10 @@ const THIRD_PARTY_CATALOG = [
   [/(^|\.)taboola\.com$|(^|\.)outbrain\.com$|(^|\.)criteo\.(com|net)$|(^|\.)adnxs\.com$|(^|\.)pubmatic\.com$|(^|\.)rubiconproject\.com$|(^|\.)amazon-adsystem\.com$|(^|\.)bing\.com$|(^|\.)tiktok\.com$|(^|\.)ads-twitter\.com$|(^|\.)linkedin\.com$|(^|\.)licdn\.com$|(^|\.)pinterest\.com$|(^|\.)snapchat\.com$/i, "Advertising / social pixels (analytics)"],
   [/(^|\.)sentry\.io$|(^|\.)ingest\.sentry/i, "Sentry (error tracking)"],
   [/(^|\.)datadoghq\.com$|(^|\.)nr-data\.net$|(^|\.)newrelic\.com$/i, "Monitoring (analytics)"],
+  [/(^|\.)jsdelivr\.net$|(^|\.)unpkg\.com$|(^|\.)cdnjs\.cloudflare\.com$/i, "Public JS CDN"],
   [/(^|\.)cloudflare(insights)?\.com$|cdn-cgi/i, "Cloudflare"],
   [/(^|\.)cloudfront\.net$/i, "AWS CloudFront (CDN)"],
   [/(^|\.)akamai(hd|zed)?\.net$/i, "Akamai (CDN)"],
-  [/(^|\.)jsdelivr\.net$|(^|\.)unpkg\.com$|(^|\.)cdnjs\.cloudflare\.com$/i, "Public JS CDN"],
   [/(^|\.)gstatic\.com$|(^|\.)googleapis\.com$/i, "Google static/APIs"],
   [/(^|\.)auth0\.com$/i, "Auth0 (identity)"],
   [/(^|\.)okta\.com$/i, "Okta (identity)"],
@@ -135,7 +135,10 @@ function makeFirstParty(targetHost, extraHosts) {
   return (host) => { const h = String(host || "").replace(/:\d+$/, "").toLowerCase(); return !!h && (h === th || regDomain(h) === reg || extra.has(h)); };
 }
 
-// API/data endpoints grouped by method + host + redacted path.
+// API/data endpoints grouped by method + host + redacted path. Requests may
+// carry `__pass` (the pass label): each endpoint then lists every pass that
+// called it, so calls seen only by the guest, a second session or a crawl
+// page are not lost.
 function apiEndpoints(net, firstParty) {
   const epMap = new Map();
   (net || []).forEach((r) => {
@@ -143,9 +146,10 @@ function apiEndpoints(net, firstParty) {
     const hp = hostPath(u);
     const key = (r.method || "GET") + " " + hp;
     let e = epMap.get(key);
-    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], backstopOnly: null }; epMap.set(key, e); }
+    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], refs: [], passes: new Set(), backstopOnly: null }; epMap.set(key, e); }
     e.count++;
     if (e.requestIds.length < 5) e.requestIds.push(r.requestId);
+    if (r.__pass) { e.passes.add(r.__pass); if (e.refs.length < 5) e.refs.push({ pass: r.__pass, id: r.requestId }); }
     e.backstopOnly = (e.backstopOnly !== false) && r.source === "webRequest-backstop";
     if (r.status) e.statuses.add(r.status);
     if (r.mimeType) e.types.add(r.mimeType);

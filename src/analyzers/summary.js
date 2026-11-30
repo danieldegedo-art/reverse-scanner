@@ -51,7 +51,11 @@ function buildSummary(data) {
   if (domOk && pw.overlayElements) add("confirmed", "paywall.overlay", "paywall", pw.overlayElements + " blocking overlay element(s) (fixed, high z-index) present in the DOM (may also be consent/cookie banners).", [domRef("paywall.overlayElements")]);
   if (domOk && pw.blurredElements) add("confirmed", "paywall.blur", "paywall", pw.blurredElements + " element(s) with CSS blur present (common 'teaser' paywall technique).", [domRef("paywall.blurredElements")]);
   fails.forEach((f) => add("confirmed", "secret." + f.patternId, "secrets", "Secret pattern '" + f.label + "' matched in " + f.source + " (value redacted).", [{ t: "evt", pass: f.pass || pass, id: f.evt }], f.severity));
-  if (domOk && dom.frameworks && dom.frameworks.length) add("confirmed", "structure.frameworks", "structure", "Front-end stack fingerprints: " + dom.frameworks.join(", ") + ".", [domRef("frameworks")]);
+  // Fingerprints are heuristics (one DOM signal each): INFERRED, never CONFIRMED.
+  // Page-world globals are reported by the page itself and labelled so.
+  if (domOk && dom.frameworks && dom.frameworks.length) add("inferred", "structure.frameworks", "structure", "Front-end stack fingerprints (DOM heuristics): " + dom.frameworks.join(", ") + ".", [domRef("frameworks")]);
+  const pageReported = (domOk && (dom.frameworksPageReported || [])) || [];
+  if (pageReported.length) add("inferred", "structure.frameworks-page-reported", "structure", "Front-end globals reported by the page itself (page world, spoofable): " + pageReported.join(", ") + ".", [domRef("pageGlobals")]);
 
   // INFERRED (reasoned, clearly labeled)
   const gc2 = (guestOk && guest.dom && guest.dom.content) || null;

@@ -20,6 +20,8 @@ const STORAGE_SNAPSHOT_JS =
 
 let loginWindow = null;
 
+function loginWindowOpen() { return !!(loginWindow && !loginWindow.isDestroyed()); }
+
 async function openLoginBrowser(url, rec, manager, progress, opts) {
   const o = opts || {};
   if (loginWindow && !loginWindow.isDestroyed()) { loginWindow.focus(); return { success: false, error: "Login window already open" }; }
@@ -85,4 +87,4 @@ async function openLoginBrowser(url, rec, manager, progress, opts) {
   return result;
 }
 
-module.exports = { openLoginBrowser };
+module.exports = { openLoginBrowser, loginWindowOpen };

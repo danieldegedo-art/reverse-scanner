@@ -7,7 +7,7 @@ const fs = require("fs");
 const path = require("path");
 const { ipcMain, dialog, session, shell } = require("electron");
 const { listProfiles, PROFILES } = require("../engine/profiles");
-const { openLoginBrowser } = require("./login");
+const { openLoginBrowser, loginWindowOpen } = require("./login");
 const { performScan } = require("../engine/runner");
 const { senderIsUi, V } = require("./security");
 
@@ -26,7 +26,7 @@ function cleanSettings(a) {
     selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
     scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
     // Opt-in extra requests (lazy chunks, public metadata files): off unless true.
-    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true), crawl: !!(o.optIns && o.optIns.crawl === true) },
+    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true), crawl: !!(o.optIns && o.optIns.crawl === true), sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession === true) },
     // Opt-in leak channels: off unless explicitly true.
     leakChannels: { noJs: !!(o.leakChannels && o.leakChannels.noJs === true), crawlerUa: !!(o.leakChannels && o.leakChannels.crawlerUa === true), alternates: !!(o.leakChannels && o.leakChannels.alternates === true) },
   };
@@ -73,6 +73,8 @@ function registerIpc(app) {
     const a = arg || {};
     const name = V.name(a.name), label = V.label(a.label), url = V.httpUrl(a.loginUrl);
     if (!name || !label || !url) return { success: false, error: "invalid session name, label or login URL" };
+    // Refuse BEFORE creating a session record (no orphan records).
+    if (loginWindowOpen()) return { success: false, error: "Login window already open" };
     const rec = a.sessionId && V.id(a.sessionId) && app.sessions.get(a.sessionId) ? app.sessions.get(a.sessionId) : app.sessions.create({ name, label, loginHost: new URL(url).hostname });
     return openLoginBrowser(url, rec, app.sessions, (t, k) => send("scan-progress", { text: t, kind: k }));
   });
@@ -86,10 +88,13 @@ function registerIpc(app) {
   });
   handle("list-profiles", () => ({ success: true, profiles: listProfiles() }));
   handle("get-settings", () => ({ success: true, settings: readSettings(app.stateDir) }));
+  // Opt-ins and leak channels are per scan: never persisted, so "off by
+  // default" cannot silently become "on forever" across launches.
   handle("save-settings", (a) => {
     const clean = cleanSettings(a);
+    const stored = Object.assign({}, clean, { optIns: cleanSettings({}).optIns, leakChannels: cleanSettings({}).leakChannels });
     fs.mkdirSync(app.stateDir, { recursive: true });
-    fs.writeFileSync(path.join(app.stateDir, "settings.json"), JSON.stringify(clean, null, 2));
+    fs.writeFileSync(path.join(app.stateDir, "settings.json"), JSON.stringify(stored, null, 2));
     return { success: true, settings: clean };
   });
   // Record Flow: a visible window in the chosen session; the operator drives
@@ -111,7 +116,7 @@ function registerIpc(app) {
     send("scan-start", { record: true });
     try {
       const res = await performScan(url, (p) => send("scan-progress", p), {
-        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, osSandbox: app.osSandbox,
+        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         profile: settings.profile, scope: settings.scope, controller, optIns: settings.optIns,
         record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000 },
@@ -143,7 +148,7 @@ function registerIpc(app) {
     send("scan-start", {});
     try {
       const res = await performScan(url, (p) => send("scan-progress", p), {
-        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, osSandbox: app.osSandbox,
+        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller, optIns: settings.optIns,
         authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },

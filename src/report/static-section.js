@@ -13,7 +13,7 @@ function renderStaticEndpoints(push, st) {
   push("");
   push("  Endpoints referenced in JavaScript (static analysis of " + st.sources + " script source(s); NOT requested by the scanner):");
   const eps = st.endpoints || [];
-  if (!eps.length) { push("    none found"); return; }
+  if (!eps.length) { push(st.sources ? "    none found in " + st.sources + " analyzed source(s)" : "    NOT DETERMINED: no script source was analyzed"); return; }
   const notObs = eps.filter((e) => !e.observed);
   push("    " + eps.length + " distinct, " + notObs.length + " never observed on the network in this scan" + (eps.some((e) => e.thirdParty) ? ", " + eps.filter((e) => e.thirdParty).length + " third-party" : ""));
   eps.slice(0, 40).forEach((e) => push("    * " + pad(e.method || "?", 6) + e.url + (e.tags.length ? "  [" + e.tags.join(", ") + "]" : "") + (e.observed ? "  (observed)" : "  (static only)") + (e.thirdParty ? "  [3P]" : "")));

@@ -9,7 +9,7 @@ const els = {
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
   log: $("log"), history: $("history"), exportFormat: $("exportFormat"),
   btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"),
-  optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
+  optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
 let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] }, leakChannels: { noJs: false, crawlerUa: false, alternates: false } };
@@ -37,7 +37,7 @@ async function persistSettings() {
   settings.profile = els.profile.value;
   settings.loads = els.loads.value ? parseInt(els.loads.value, 10) : null;
   settings.scope = { extraFirstPartyHosts: els.extraHosts.value.split(/[\s,]+/).filter(Boolean) };
-  settings.optIns = { lazyChunks: els.optLazyChunks.checked, metadataFiles: els.optMetadata.checked, crawl: els.optCrawl.checked };
+  settings.optIns = { lazyChunks: els.optLazyChunks.checked, metadataFiles: els.optMetadata.checked, crawl: els.optCrawl.checked, sourceMapsWithSession: els.optMapsSession.checked };
   settings.leakChannels = { noJs: els.optNoJs.checked, crawlerUa: els.optCrawlerUa.checked, alternates: els.optAlternates.checked };
   try { const r = await window.scanner.saveSettings(settings); if (r && r.settings) settings = r.settings; } catch (e) {}
 }
@@ -162,7 +162,16 @@ function confirmLogin() { if (appState !== "LOGIN_WAIT") return; log("Saving ses
 els.btnConfirm.addEventListener("click", confirmLogin);
 els.targetUrl.addEventListener("input", updateStart);
 els.authorized.addEventListener("change", updateStart);
-for (const x of [els.profile, els.loads, els.extraHosts, els.optLazyChunks, els.optMetadata, els.optCrawl, els.optNoJs, els.optCrawlerUa, els.optAlternates]) x.addEventListener("change", persistSettings);
+for (const x of [els.profile, els.loads, els.extraHosts, els.optLazyChunks, els.optMetadata, els.optCrawl, els.optNoJs, els.optCrawlerUa, els.optAlternates, els.optMapsSession]) x.addEventListener("change", persistSettings);
+// The authorization ticks belong to ONE host: changing the target host clears them.
+let authHost = null;
+els.authorized.addEventListener("change", () => { authHost = els.authorized.checked ? hostOf(els.targetUrl.value) : null; });
+els.leakAuthorized.addEventListener("change", () => { if (els.leakAuthorized.checked) authHost = authHost || hostOf(els.targetUrl.value); });
+els.targetUrl.addEventListener("input", () => {
+  const h = hostOf(els.targetUrl.value);
+  if (authHost && h !== authHost) { els.authorized.checked = false; els.leakAuthorized.checked = false; authHost = null; updateStart(); }
+});
+function hostOf(v) { const u = normalizeUrl(v); try { return u ? new URL(u).hostname.toLowerCase() : null; } catch (e) { return null; } }
 
 els.btnStart.addEventListener("click", async () => {
   if (appState === "SCANNING") return;
@@ -245,8 +254,9 @@ document.addEventListener("keydown", (e) => {
   els.loads.value = settings.loads || "";
   els.extraHosts.value = ((settings.scope && settings.scope.extraFirstPartyHosts) || []).join(", ");
   const lc = settings.leakChannels || {};
-  const oi = settings.optIns || {}; els.optLazyChunks.checked = !!oi.lazyChunks; els.optMetadata.checked = !!oi.metadataFiles; els.optCrawl.checked = !!oi.crawl;
-  els.optNoJs.checked = !!lc.noJs; els.optCrawlerUa.checked = !!lc.crawlerUa; els.optAlternates.checked = !!lc.alternates;
+  // Opt-ins start unchecked on every launch (they are never persisted).
+  void lc;
+  for (const c of [els.optLazyChunks, els.optMetadata, els.optCrawl, els.optNoJs, els.optCrawlerUa, els.optAlternates, els.optMapsSession]) c.checked = false;
   await refreshSessions();
   refreshHistory();
   updateStart();

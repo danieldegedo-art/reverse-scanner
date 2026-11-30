@@ -328,7 +328,7 @@ function buildReportModel(data) {
     push("  GUEST pass: not performed" + (guest && guest.skippedReason ? " (" + guest.skippedReason + ")" : "") + ".");
   }
 
-  const extraSessions = allPasses.filter((pe, i) => i > 0 && /^session/.test(pe.label));
+  const extraSessions = allPasses.filter((pe, i) => i > 0 && (pe.role ? pe.role.state === "session" && /^(primary|compare|record)$/.test(pe.role.kind) : /^session/.test(pe.label)));
   extraSessions.forEach((pe) => {
     const c = (pe.dom && pe.dom.content) || {};
     const v = loginVerdictOf(pe.dom);
@@ -395,27 +395,16 @@ function buildReportModel(data) {
   // ---------------------------- 7. Endpoint & API map
   section("7. ENDPOINT & API MAP (observed requests only)");
   if (!netOk) push(notCaptured("debugger " + dbgStep.status));
-  const epMap = new Map();
-  net.forEach((r) => {
-    const u = parseUrl(r.url); if (!u) return;
-    const hp = hostPath(u);
-    const key = (r.method || "GET") + " " + hp;
-    let e = epMap.get(key);
-    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname) }; epMap.set(key, e); }
-    e.count++;
-    if (r.status) e.statuses.add(r.status);
-    if (r.mimeType) e.types.add(r.mimeType);
-    if (r.resourceType) e.resourceTypes.add(r.resourceType);
-    u.searchParams.forEach((_, k) => e.params.add(k));
-    (r.postKeys || []).forEach((k) => e.params.add(k));
-  });
-  const apiEndpoints = Array.from(epMap.values())
-    .filter((e) => Array.from(e.resourceTypes).some((t) => /^(xhr|fetch|websocket|eventsource)$/i.test(t)) || /\/api\/|\/v\d+\/|\.json($|\?)|graphql/i.test(e.path) && !Array.from(e.resourceTypes).every((t) => /^(script|stylesheet|image|font|media)$/.test(t)))
-    .sort((a, b) => b.count - a.count);
-  push("  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL): " + apiEndpoints.length);
+  // One endpoint map (derive.apiEndpoints) over every non-leak pass, so calls
+  // seen only by the guest, another session or a crawl page are listed too.
+  const epPasses = allPasses.filter((pe) => !(pe.role ? pe.role.kind === "leak" : /^leak-/.test(pe.label || "")));
+  const epNet = epPasses.flatMap((pe) => (pe.requests || []).map((r) => Object.assign({ __pass: pe.label }, r)));
+  const apiEndpoints = deriveApiEndpoints(epNet.length ? epNet : net, firstParty);
+  push("  API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL), all passes: " + apiEndpoints.length);
   apiEndpoints.slice(0, 60).forEach((e) => {
     push("    " + (e.firstParty ? "[1P]" : "[3P]") + " " + pad(e.method, 5) + " " + e.hp + (e.backstopOnly ? "   (seen only by the network-layer backstop: no headers/body from CDP)" : ""));
     const parts = [];
+    if (e.passes && e.passes.size && epPasses.length > 1) parts.push("passes=" + Array.from(e.passes).slice(0, 6).join(","));
     if (e.statuses.size) parts.push("status=" + Array.from(e.statuses).join("/"));
     if (e.types.size) parts.push("type=" + Array.from(e.types).slice(0, 2).join("/"));
     if (e.count > 1) parts.push("x" + e.count);
@@ -437,7 +426,9 @@ function buildReportModel(data) {
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");
-  if (!payReqs.length) {
+  if (!net.length) {
+    push("  NOT DETERMINED: no network requests were captured for the primary pass, so the absence of payment endpoints cannot be stated.");
+  } else if (!payReqs.length) {
     push("  No payment/billing-relevant endpoints were observed on this page load.");
     push("  (The checkout flow may live on another page/route - load the actual");
     push("   checkout/upgrade URL to capture it. Nothing here is inferred.)");
@@ -528,8 +519,9 @@ function buildReportModel(data) {
   section("11. SCRIPTS, MODULES & DEPENDENCIES");
   if (!domOk) push(notCaptured(domReason));
   else {
-    if (dom.frameworks && dom.frameworks.length) push("  Detected frameworks/libraries (runtime globals): " + dom.frameworks.join(", "));
-    else push("  No common framework globals detected.");
+    if (dom.frameworks && dom.frameworks.length) push("  Detected frameworks/libraries (DOM fingerprints, isolated world; INFERRED): " + dom.frameworks.join(", "));
+    if (dom.frameworksPageReported && dom.frameworksPageReported.length) push("  Reported by the page's own globals (page world, spoofable; INFERRED): " + dom.frameworksPageReported.join(", "));
+    if (!(dom.frameworks && dom.frameworks.length) && !(dom.frameworksPageReported && dom.frameworksPageReported.length)) push("  No common framework fingerprints detected.");
     const inv = (auth.scripts && auth.scripts.counts) || null;
     if (inv && inv.total) {
       push("  Script inventory (every script the JS engine parsed, all targets): total=" + inv.total + "  with URL=" + inv.withUrl + "  without URL (eval/inline/new Function)=" + inv.noUrl +

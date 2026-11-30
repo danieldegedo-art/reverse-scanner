@@ -51,7 +51,9 @@ function cookies(b) {
 function diffBundles(base, cur) {
   const out = { baseline: { id: base.scan.id, startedAt: base.scan.startedAt }, current: { id: cur.scan.id, startedAt: cur.scan.startedAt }, endpoints: {}, scripts: {}, headers: [], cookies: {}, findings: {}, pci1161: [] };
   const e0 = endpoints(base), e1 = endpoints(cur);
-  out.endpoints = { added: Array.from(e1).filter((x) => !e0.has(x)).slice(0, 100), removed: Array.from(e0).filter((x) => !e1.has(x)).slice(0, 100) };
+  const addedAll = Array.from(e1).filter((x) => !e0.has(x)), removedAll = Array.from(e0).filter((x) => !e1.has(x));
+  // Lists are capped at 100; the totals are always stated (never a silent cut).
+  out.endpoints = { added: addedAll.slice(0, 100), removed: removedAll.slice(0, 100), addedTotal: addedAll.length, removedTotal: removedAll.length };
   const s0 = scripts(base), s1 = scripts(cur);
   out.scripts = { added: [], removed: [], changed: [] };
   for (const [k, h] of s1) { if (!s0.has(k)) out.scripts.added.push(k); else if (h && s0.get(k) && h !== s0.get(k)) out.scripts.changed.push({ script: k, before: s0.get(k).slice(0, 24), after: h.slice(0, 24) }); }
@@ -82,7 +84,9 @@ function diffLines(d) {
   L.push("Findings: " + d.findings.new.length + " new, " + d.findings.resolved.length + " resolved, " + d.findings.persisting + " persisting");
   d.findings.new.slice(0, 15).forEach((f) => L.push("  NEW [" + f.severity + "/" + f.confidence + "] " + f.title));
   d.findings.resolved.slice(0, 15).forEach((f) => L.push("  RESOLVED [" + f.severity + "] " + f.title));
-  L.push("Endpoints (path templates): +" + d.endpoints.added.length + " / -" + d.endpoints.removed.length);
+  const at = d.endpoints.addedTotal != null ? d.endpoints.addedTotal : d.endpoints.added.length, rt = d.endpoints.removedTotal != null ? d.endpoints.removedTotal : d.endpoints.removed.length;
+  L.push("Endpoints (path templates): +" + at + " / -" + rt + (at > d.endpoints.added.length || rt > d.endpoints.removed.length ? " (lists capped at 100 in diff.json)" : ""));
+  if (d.saltRotated) L.push("NOTE: the fingerprint salt was rotated since the baseline: secret-finding IDs are not comparable (all show as new/resolved).");
   d.endpoints.added.slice(0, 10).forEach((e) => L.push("  + " + redactUrl(e)));
   d.endpoints.removed.slice(0, 10).forEach((e) => L.push("  - " + redactUrl(e)));
   L.push("Scripts: +" + d.scripts.added.length + " / -" + d.scripts.removed.length + " / changed content " + d.scripts.changed.length);

@@ -43,7 +43,21 @@ const sessionLib = require("../sessions/apply");
 const { scrubSecrets, fingerprint } = require("../analyzers/secrets/patterns");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
-const URL_SECRET_HINT = /[?&#].*(key|token|secret|password|sig|signature|access|code)=/i;
+// Which raw request URLs go to the worker's secret scan. Parameter NAMES are
+// tested on a parsed URL (linear); data:/blob: URLs are reported as a length
+// only and never scanned on the main thread (a quadratic regex over a 400 KB
+// data: URL froze the main process for 10 s).
+const SECRET_PARAM_NAME = /(key|token|secret|password|passwd|sig|signature|access|code|auth|session|jwt|credential)/i;
+const MAX_URL_SCAN = 64 * 1024;
+function urlNeedsSecretScan(raw) {
+  const s = String(raw || "");
+  if (!s || /^(data|blob|about|chrome|devtools):/i.test(s)) return false;
+  if (s.length > MAX_URL_SCAN) return true; // scanned in the worker (bounded), never here
+  let u; try { u = new URL(s); } catch (e) { return false; }
+  for (const k of u.searchParams.keys()) if (SECRET_PARAM_NAME.test(k)) return true;
+  if (u.hash && u.hash.indexOf("=") > 0) return true;
+  return /%[0-9A-Fa-f]{2}/.test(u.pathname + u.search);
+}
 const SCAN_WORLD_ID = 1001; // isolated world for the structural DOM scan (999 = preload, 0 = page)
 const MAX_POPUPS = 3;
 const MAX_FRAME_SCANS = 12;
@@ -82,6 +96,8 @@ function loadWithTimeout(win, url, ms) {
 // Isolated-world read of both storage areas (raw values, reduced at once).
 const STORAGE_READ_SOURCE = `(() => { const out = []; for (const [area, st] of [["localStorage", localStorage], ["sessionStorage", sessionStorage]]) { try { for (let i = 0; i < st.length && out.length < 300; i++) { const k = st.key(i); out.push({ area, key: k, value: String(st.getItem(k)).slice(0, 4096) }); } } catch (e) {} } return out; })()
 //# sourceURL=__rs_scanner__/storage-read.js`;
+
+function safeKeyName(k) { return require("../redact/mask").safeKey(String(k == null ? "" : k).slice(0, 200)); }
 
 function reduceValue(base, value) {
   const { valueShape } = require("../redact/mask");
@@ -154,9 +170,19 @@ function libraryProbeSource() {
   return "(() => { const out = []; for (const p of " + JSON.stringify(probes) + ") { try { let v = window; for (const k of p.path.split('.')) { if (v == null) break; v = v[k]; } if (typeof v === 'string' && /^[0-9][0-9a-z._-]{0,30}$/i.test(v)) out.push({ lib: p.lib, path: p.path, version: v }); } catch (e) {} } return out; })()\n//# sourceURL=__rs_scanner__/lib-probe.js";
 }
 
+// Key names of a JSON WebSocket / SSE payload (names only, through safeKey).
+// Arrays use their first plain-object element (Phoenix v2 frames are
+// ["join","ref","topic","event",{...}]); ID-keyed maps collapse to "{map}".
 function jsonKeys(s) {
-  try { const o = JSON.parse(s); if (o && typeof o === "object") return Object.keys(Array.isArray(o) ? (o[0] || {}) : o).slice(0, 20).map((k) => String(k).slice(0, 60)); } catch (e) {}
-  return [];
+  const { safeKey } = require("../redact/mask");
+  const { mapKeyCollapse } = require("../shared/capture-helpers");
+  let o; try { o = JSON.parse(s); } catch (e) { return []; }
+  if (Array.isArray(o)) o = o.find((x) => x && typeof x === "object" && !Array.isArray(x)) || null;
+  if (!o || typeof o !== "object") return [];
+  const keys = Object.keys(o);
+  const collapsed = mapKeyCollapse(keys);
+  if (collapsed) return [collapsed];
+  return keys.slice(0, 20).map((k) => safeKey(String(k).slice(0, 60)));
 }
 
 async function runPass(ctx, spec) {
@@ -174,7 +200,12 @@ async function runPass(ctx, spec) {
   const rawUrl = new Map();
   const rawMethod = new Map();
   const mapRefs = [];
+  // Capture work in flight (body fetches, worker scans, child setup). Every
+  // promise is counted when it settles, so abandoned work can be disclosed.
   const pending = [];
+  let pendingDone = 0;
+  const pushPending = pending.push.bind(pending);
+  pending.push = (...ps) => pushPending(...ps.map((pr) => Promise.resolve(pr).then((v) => { pendingDone++; return v; }, (e) => { pendingDone++; throw e; })));
   const bodyState = new Map();
   const routes = new Map(); // sid -> { mux, cdpSid, type }
   const wsFrameScans = new Map();
@@ -182,6 +213,10 @@ async function runPass(ctx, spec) {
   // blocks) and per response body (documents, JSON). Dropped with the scan.
   const textMem = { loads: [], bodies: new Map() };
   let totalBodyBytes = 0, bodiesQueued = 0, consoleCount = 0, popupCount = 0, handlerErrors = 0;
+  // Body budget: code (script / stylesheet) may use at most 40% of the bytes
+  // and of the body count, so late API responses are not starved by bundles.
+  const budget = { codeBytes: 0, codeCount: 0 };
+  const isCodeBody = (rec) => /^(script|stylesheet)$/.test(rec.resourceType || "") || /(javascript|ecmascript|css)/i.test(rec.mimeType || "");
   const childWindows = [];
 
   const keyOf = (sid, requestId) => (sid ? sid + "|" + requestId : requestId);
@@ -210,9 +245,18 @@ async function runPass(ctx, spec) {
   const addOwn = (value, where) => { const v = String(value || ""); if (v.length >= 8 && ownCreds.size < 2000) { const fp = fingerprint(v); if (!ownCreds.has(fp)) ownCreds.set(fp, where); } };
   const rawChunks = [];
   let rawLinks = null;
+  // Cap ledger: every limit that dropped data in this pass (journaled at the end).
+  const capLedger = new Map();
+  const capHit = (name, limit, n) => { const c = capLedger.get(name) || { name, limit, dropped: 0 }; c.dropped += n == null ? 1 : n; capLedger.set(name, c); };
+  // Resources released in `finally`, whatever happens in between.
+  let tap = null, guard = null, netlogHandle = null, onCookie = null, win = null, mux = null, attached = false, mainFrameId = null;
+  let nav = { ok: false, error: "not started" };
+  const navStarted = Date.now();
+  let passError = null, tapRes = null, netlogDone = false;
 
-  emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live });
+  emit("rs.pass.start", { label, url: redactUrl(targetUrl), useSession: !!useSession, live, role: spec.role || null });
   const ses = session.fromPartition(partition);
+  try {
   const ua = spec.userAgent || cleanUserAgent();
   try { ses.setUserAgent(ua); } catch (e) {}
   emit("rs.env", { userAgent: ua, leakChannel: spec.leakChannel || null, scriptsDisabled: !!spec.scriptsDisabled, partitionKind: live ? "live session partition" : partition.startsWith("persist:") ? "persistent" : "in-memory" });
@@ -235,19 +279,19 @@ async function runPass(ctx, spec) {
   }
 
   // Backstops and cookie-change observation for the whole partition.
-  const tap = backstop.startWebRequestTap(ses);
+  tap = backstop.startWebRequestTap(ses);
   // Record Flow charge guard (on by default): cancel payment confirmations at
   // known payment-provider endpoints; every block is journaled.
-  const guard = spec.record && spec.record.chargeGuard !== false
+  guard = spec.record && spec.record.chargeGuard !== false
     ? require("./chargeguard").install(ses, (b) => { emit("rs.chargeGuard", { rule: b.rule, method: b.method, url: redactUrl(b.url), resourceType: b.resourceType }); ctx.progress("Charge guard blocked " + b.method + " " + redactUrl(b.url) + " (" + b.rule + ")", "warn"); })
     : null;
   emit("rs.chargeGuardState", { enabled: !!(guard && guard.ok), requested: !!spec.record, off: !!(spec.record && spec.record.chargeGuard === false), error: guard && !guard.ok ? guard.error : null });
-  const netlogHandle = caps.netLog === false ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
-  const onCookie = (_e, cookie, cause, removed) => emit("rs.cookieChange", { name: String(cookie.name).slice(0, 128), domain: cookie.domain, path: cookie.path, cause, removed: !!removed, httpOnly: !!cookie.httpOnly, secure: !!cookie.secure, sameSite: cookie.sameSite, session: !!cookie.session, valueLength: String(cookie.value || "").length });
+  netlogHandle = caps.netLog === false ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
+  onCookie = (_e, cookie, cause, removed) => emit("rs.cookieChange", { name: String(cookie.name).slice(0, 128), domain: cookie.domain, path: cookie.path, cause, removed: !!removed, httpOnly: !!cookie.httpOnly, secure: !!cookie.secure, sameSite: cookie.sameSite, session: !!cookie.session, valueLength: String(cookie.value || "").length });
   ses.cookies.on("changed", onCookie);
 
   const recordMode = !!spec.record;
-  const win = new BrowserWindow({
+  win = new BrowserWindow({
     show: recordMode, width: 1280, height: caps.viewportHeight || 900, title: recordMode ? "Recording - " + (target ? target.host : "") + " (Stop & analyze in the main window)" : undefined,
     // Offscreen rendering: the page renders and paints (lifecycle paint events,
     // screenshots) without any on-screen window. 30 fps keeps requestAnimationFrame
@@ -268,8 +312,10 @@ async function runPass(ctx, spec) {
     const mark = () => { bs.queued = true; bodyState.set(rec.requestId, bs); };
     if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { mark(); return bodyEvent(rec, "skippedNoBody", "no body"); }
     if (!TEXT_MIME.test(rec.mimeType || "")) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
-    if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { mark(); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
-    mark(); bodiesQueued++;
+    const code = isCodeBody(rec);
+    if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { mark(); capHit("bodies per pass", caps.maxBodiesPerPass + " bodies / " + caps.maxTotalBodyBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
+    if (code && (budget.codeBytes >= caps.maxTotalBodyBytesPerPass * 0.4 || budget.codeCount >= Math.ceil(caps.maxBodiesPerPass * 0.4))) { mark(); capHit("code bodies (40% share)", "40% of the body budget"); return bodyEvent(rec, "skippedCap", "skipped (code share of the body budget reached; 60% is reserved for API responses)"); }
+    mark(); bodiesQueued++; if (code) budget.codeCount++;
     if (fault("bodies")) return bodyEvent(rec, "failed", "fetch failed: injected fault", { via });
     const route = routes.get(rec.sid || "");
     if (!route) return bodyEvent(rec, "failed", "target gone (session closed before the body was read)", { via });
@@ -283,15 +329,21 @@ async function runPass(ctx, spec) {
         if (alt && !alt.__timeout && !alt.__error && alt.content != null) { res = { body: alt.content, base64Encoded: !!alt.base64Encoded }; source = "Page.getResourceContent"; }
       }
       if (!res || res.__timeout || res.__error || res.body == null) return bodyEvent(rec, "failed", "fetch " + (res && res.__timeout ? "timeout" : "failed" + (res && res.__error ? ": " + res.__error : "")), { via });
-      let text = res.body;
-      if (res.base64Encoded) { try { text = Buffer.from(res.body, "base64").toString("utf-8"); } catch (e) { return bodyEvent(rec, "failed", "decode failed", { via }); } }
-      if (totalBodyBytes + Math.min(text.length, caps.maxBodyBytes) > caps.maxTotalBodyBytesPerPass) return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via });
+      // Base64 bodies go to the worker as bytes, so hashes cover the wire bytes.
+      let text = res.base64Encoded ? null : res.body;
+      let b64 = res.base64Encoded ? res.body : null;
+      const approx = b64 ? Math.floor(b64.length * 3 / 4) : text.length;
+      if (totalBodyBytes + Math.min(approx, caps.maxBodyBytes) > caps.maxTotalBodyBytesPerPass) { capHit("bytes per pass", caps.maxTotalBodyBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via }); }
       let truncated = false;
-      if (text.length > caps.maxBodyBytes) { truncated = true; text = text.slice(0, caps.maxBodyBytes); }
-      totalBodyBytes += text.length;
+      if (approx > caps.maxBodyBytes) {
+        truncated = true; capHit("body size", caps.maxBodyBytes);
+        if (b64) b64 = b64.slice(0, Math.floor(caps.maxBodyBytes / 3) * 4); else text = text.slice(0, caps.maxBodyBytes);
+      }
+      const took = Math.min(approx, caps.maxBodyBytes);
+      totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
-      const r = await ctx.pool.run({ op: "body", text, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null });
-      text = null;
+      const r = await ctx.pool.run({ op: "body", text, b64, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
+      text = null; b64 = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
       if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }
       if (r.mem) { textMem.bodies.set(rec.requestId, Object.assign(r.mem, { step: rec.step || 1, isDocument: !!rec.isDocument, baseUrl: raw })); delete r.mem; }
@@ -302,7 +354,7 @@ async function runPass(ctx, spec) {
       const hdr = rec.respHeaders && (rec.respHeaders["sourcemap"] || rec.respHeaders["x-sourcemap"]);
       if (hdr && !/^\[REDACTED/.test(hdr)) { try { const abs = new URL(hdr, raw).href; mapRefs.push({ requestId: rec.requestId, ref: abs, via: "header", from: rec.url, header: true }); } catch (e) {} }
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : ""), {
-        via, truncated, sha256: r.sha256, sri384: r.sri384, size: r.size, stored: !!r.stored, topKeys: r.topKeys || [],
+        via, truncated, sha256: r.sha256 || null, sri384: r.sri384 || null, hmac: r.hmac || null, hashBasis: r.hashBasis || null, size: r.size, stored: !!r.stored, storeSkipped: r.storeSkipped || null, topKeys: r.topKeys || [],
         sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
         static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
@@ -321,9 +373,19 @@ async function runPass(ctx, spec) {
     if (isPage && caps.cssInventory) d.push(["DOM.enable", {}], ["CSS.enable", {}]);
     return d;
   };
-  const enableAll = async (route, type) => {
+  // All domains are sent at once (CDP processes one session's commands in
+  // order); `onNetwork` fires as soon as Network.enable answers, so a paused
+  // child can be resumed without waiting for the other domains.
+  const enableAll = async (route, type, onNetwork) => {
     const results = {};
-    for (const [m, p] of domainsFor(type)) results[m] = cdpStatus(await route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }));
+    if (!onNetwork) {
+      // The page itself: strictly sequential (lifecycle/paint events depend on
+      // Page.enable having completed before the rest).
+      for (const [m, p] of domainsFor(type)) results[m] = cdpStatus(await route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }));
+    } else {
+      const sends = domainsFor(type).map(([m, p]) => route.mux.send(m, p, { sessionId: route.cdpSid, timeoutMs: 3000 }).then((r) => { results[m] = cdpStatus(r); if (m === "Network.enable") onNetwork(); }));
+      await Promise.all(sends);
+    }
     await route.mux.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: caps.autoAttachWait !== false, flatten: true }, { sessionId: route.cdpSid, timeoutMs: 3000 });
     return results;
   };
@@ -343,13 +405,16 @@ async function runPass(ctx, spec) {
       const k = keyOf(sid, params.requestId);
       if (!rawUrl.has(k) || params.redirectResponse) rawUrl.set(k, params.request.url);
       rawMethod.set(k, params.request.method || "GET");
-      if (URL_SECRET_HINT.test(params.request.url || "") || /%[0-9A-Fa-f]{2}/.test(params.request.url || "")) scanForSecrets(params.request.url, "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
+      if (urlNeedsSecretScan(params.request.url)) scanForSecrets(String(params.request.url).slice(0, MAX_URL_SCAN), "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
       if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
       const sig = urlSignals(params.request.url, params.request.headers || {}, target);
       if (sig) emit("rs.urlSignals", Object.assign({ requestId: k }, sig), sidExtra(sid));
       const hdrs = params.request.headers || {};
-      for (const hk of Object.keys(hdrs)) if (/^(authorization|x-auth-token|x-api-key|x-access-token)$/i.test(hk)) { const hv = String(hdrs[hk]); addOwn(hv.replace(/^(Bearer|Basic|Token)\s+/i, ""), hk.toLowerCase() + " header"); addOwn(hv, hk.toLowerCase() + " header"); }
-      else if (params.request.hasPostData) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
+      for (const hk of Object.keys(hdrs)) {
+        if (/^(authorization|x-auth-token|x-api-key|x-access-token)$/i.test(hk)) { const hv = String(hdrs[hk]); addOwn(hv.replace(/^(Bearer|Basic|Token)\s+/i, ""), hk.toLowerCase() + " header"); addOwn(hv, hk.toLowerCase() + " header"); }
+      }
+      // Exactly once per request, and only when the body was not inline (> 64 KB or binary).
+      if (params.request.hasPostData && params.request.postData == null && !params.redirectResponse) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
     } else if (method === "Network.responseReceived" && params.response) {
       // Responses whose requestWillBeSent never arrived (Chromium 120 OOPIF race).
       const k = keyOf(sid, params.requestId);
@@ -358,6 +423,7 @@ async function runPass(ctx, spec) {
       const n = (wsFrameScans.get(sid + params.requestId) || 0) + 1;
       wsFrameScans.set(sid + params.requestId, n);
       const d = params.response && params.response.payloadData;
+      if (n > MAX_WS_FRAMES_SCANNED) capHit("WebSocket frames scanned per socket", MAX_WS_FRAMES_SCANNED);
       if (n <= MAX_WS_FRAMES_SCANNED && d && params.response.opcode === 1) {
         scanForSecrets(d, "[" + label + "] WebSocket " + (method.endsWith("Sent") ? "sent" : "received") + " frame");
         emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: method.endsWith("Sent") ? "sent" : "received", keys: jsonKeys(d) }, sidExtra(sid));
@@ -373,13 +439,14 @@ async function runPass(ctx, spec) {
     if (method === "Network.dataReceived") { emit(method, { requestId: params.requestId, dataLength: params.dataLength }, sidExtra(sid)); return; }
     if (!/^(Network|Page|DOMStorage|Debugger|CSS|Log|Audits|ServiceWorker|Target)\./.test(method)) return;
     if (method === "Target.targetCreated" || method === "Target.targetInfoChanged" || method === "Target.targetDestroyed") return;
+    // Side effect first: a child waiting for the debugger is set up and resumed
+    // even if redacting or journaling this event throws.
+    if (method === "Target.attachedToTarget") onAttached(mux, sid, prefix, params);
     emit(method, redactCdpEvent(method, params), sidExtra(sid));
 
     if (method === "Network.loadingFinished") {
       const rec = net.requests.get(keyOf(sid, params.requestId));
       if (rec) queueBody(rec, "loadingFinished");
-    } else if (method === "Target.attachedToTarget") {
-      onAttached(mux, sid, prefix, params);
     } else if (method === "Target.detachedFromTarget") {
       const childSid = prefix ? prefix + "/" + params.sessionId : params.sessionId;
       routes.delete(childSid);
@@ -396,9 +463,12 @@ async function runPass(ctx, spec) {
       const r = await mux.send("Network.getRequestPostData", { requestId }, { sessionId: cdpSid, timeoutMs: 5000 });
       if (!r || r.__error || r.__timeout || r.postData == null) { emit("rs.postData", { requestId: keyOf(sid, requestId), ok: false, error: (r && (r.__error || (r.__timeout && "timeout"))) || "no data" }, sidExtra(sid)); return; }
       const ct = req.headers && (req.headers["Content-Type"] || req.headers["content-type"]);
-      const pk = extractPostKeys(r.postData, ct);
-      emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: String(r.postData).length, keys: pk.keys, bodyType: pk.bodyType }, sidExtra(sid));
-      scanForSecrets(r.postData, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url), /json/i.test(String(ct || "")) ? "json" : "url");
+      // base64Encoded (Chromium >= 121, binary bodies): decode to bytes first.
+      const bytes = r.base64Encoded ? Buffer.from(String(r.postData), "base64") : null;
+      const text = bytes ? bytes.toString("utf-8") : String(r.postData);
+      const pk = bytes && !/(json|x-www-form-urlencoded|text\/)/i.test(String(ct || "")) ? { keys: [], bodyType: "binary" } : extractPostKeys(text, ct);
+      emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: bytes ? bytes.length : text.length, keys: pk.keys, bodyType: pk.bodyType, binary: !!bytes }, sidExtra(sid));
+      scanForSecrets(text, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url), /json/i.test(String(ct || "")) ? "json" : "url");
     })());
   }
 
@@ -407,20 +477,21 @@ async function runPass(ctx, spec) {
     const ti = params.targetInfo || {};
     const route = { mux: parentMux, cdpSid: params.sessionId, type: ti.type };
     routes.set(childSid, route);
-    emit("rs.target", { sid: childSid, parentSid, type: ti.type, url: redactUrl(ti.url), waiting: !!params.waitingForDebugger });
+    try { emit("rs.target", { sid: childSid, parentSid, type: ti.type, url: redactUrl(ti.url), waiting: !!params.waitingForDebugger }); } catch (e) {}
+    let resumed = false;
+    const resume = () => {
+      // ALWAYS resume a child that waits for the debugger, or it hangs forever.
+      if (resumed || !params.waitingForDebugger) return; resumed = true;
+      parentMux.send("Runtime.runIfWaitingForDebugger", {}, { sessionId: params.sessionId, timeoutMs: 3000 });
+    };
     pending.push((async () => {
       let res = {};
-      try { res = await withTimeout(enableAll(route, ti.type), 6000, { __timeout: true }); }
-      finally {
-        // ALWAYS resume a child that waits for the debugger, or it hangs forever.
-        if (params.waitingForDebugger) await parentMux.send("Runtime.runIfWaitingForDebugger", {}, { sessionId: params.sessionId, timeoutMs: 3000 });
-      }
-      emit("rs.target.ready", { sid: childSid, type: ti.type, domains: res });
+      try { res = await withTimeout(enableAll(route, ti.type, resume), 6000, { __timeout: true }); }
+      catch (e) { res = { error: String(e && e.message || e).slice(0, 120) }; }
+      finally { resume(); }
+      try { emit("rs.target.ready", { sid: childSid, type: ti.type, domains: res }); } catch (e) {}
     })());
   }
-
-  let attached = false;
-  let mainFrameId = null;
 
   // ---- popups: adopted into the same partition (bounded), fully captured ----
   win.webContents.setWindowOpenHandler((d) => {
@@ -470,7 +541,7 @@ async function runPass(ctx, spec) {
   // Warm up the hidden window's display surface so the first screenshot works.
   if (caps.screenshots !== false) { try { await withTimeout(win.webContents.capturePage(undefined, { stayHidden: true }), 3000, null); } catch (e) {} }
 
-  const mux = new CdpMux(win.webContents);
+  mux = new CdpMux(win.webContents);
   try { mux.attach(); attached = true; step("debugger", "ok"); }
   catch (e) { step("debugger", "failed: " + e.message); ctx.progress("Debugger attach failed: " + e.message, "warn"); }
 
@@ -537,6 +608,20 @@ async function runPass(ctx, spec) {
     // Page.captureScreenshot, whose clip/scale path can abort the Electron 28
     // main process (SIGTRAP) on some pages.
     let img = null, err = null;
+    // Offscreen windows: take the next painted frame (invalidate forces a full
+    // repaint). capturePage() on an offscreen window intermittently never
+    // resolves on Electron 28; it remains the fallback.
+    const offscreen = !recordMode && caps.offscreen !== false;
+    if (offscreen) {
+      img = await new Promise((resolve) => {
+        let t = null;
+        const onPaint = (_e, _dirty, image) => { cleanup(); resolve(image && !image.isEmpty() ? image : null); };
+        function cleanup() { clearTimeout(t); try { win.webContents.removeListener("paint", onPaint); } catch (e) {} }
+        t = setTimeout(() => { cleanup(); resolve(null); }, 3000);
+        win.webContents.on("paint", onPaint);
+        try { win.webContents.invalidate(); } catch (e) { cleanup(); resolve(null); }
+      });
+    }
     // A hidden window may not have a display surface yet: invalidate and retry.
     for (let k = 0; k < 3 && (!img || img.isEmpty()); k++) {
       if (k) { try { win.webContents.invalidate(); } catch (e) {} await new Promise((r) => setTimeout(r, 250 * k)); }
@@ -576,8 +661,10 @@ async function runPass(ctx, spec) {
     if (dom && dom.ok) {
       const g = await withTimeout(win.webContents.executeJavaScript(GLOBALS_PROBE_SOURCE, false).catch(() => null), 4000, null);
       if (g && Array.isArray(g.frameworks)) {
+        // Page-world globals are reported by the page itself (spoofable): kept
+        // apart from the isolated-world fingerprints, never merged into them.
         dom.pageGlobals = { frameworks: g.frameworks.slice(0, 40), hydration: (g.hydration || []).slice(0, 20), webpack: !!g.webpack, dataLayer: g.dataLayer };
-        dom.frameworks = Array.from(new Set((dom.frameworks || []).concat(g.frameworks)));
+        dom.frameworksPageReported = g.frameworks.slice(0, 40).filter((x) => !(dom.frameworks || []).includes(x));
       }
       step("globalsProbe" + sfx, g ? "ok" : "failed: no result");
     }
@@ -638,7 +725,7 @@ async function runPass(ctx, spec) {
     let jar = []; try { jar = await ses.cookies.get({}); } catch (e) {}
     emit("rs.storageSnapshot", {
       step: i,
-      items: snap ? snap.map((x) => { addOwn(x.value, x.area + "[" + String(x.key).slice(0, 80) + "]"); return reduceValue({ area: x.area, key: String(x.key).slice(0, 200) }, x.value); }) : null,
+      items: snap ? snap.filter((x) => !/^__rs_/.test(String(x.key))).map((x) => { addOwn(x.value, x.area + "[" + String(x.key).slice(0, 80) + "]"); return reduceValue({ area: x.area, key: safeKeyName(x.key) }, x.value); }) : null,
       cookies: jar.slice(0, 300).map((c) => reduceValue({ name: String(c.name).slice(0, 128), domain: c.domain, httpOnly: !!c.httpOnly }, c.value)),
     });
   };
@@ -650,8 +737,6 @@ async function runPass(ctx, spec) {
   const passStart = Date.now();
   const overDeadline = () => caps.passDeadlineMs && Date.now() - passStart > caps.passDeadlineMs;
   const stop = () => (ctx.signal && ctx.signal.aborted) || overDeadline();
-  const navStarted = Date.now();
-  let nav = { ok: false, error: "not started" };
   let loadsDone = 0;
   const rec0 = spec.record || null;
   for (let i = 1; i <= (rec0 ? 0 : loads); i++) {
@@ -739,14 +824,25 @@ async function runPass(ctx, spec) {
   // ---- sub-frame DOM scans (same-process and out-of-process frames) ---------
   if (attached && !fault("domscan")) {
     let scanned = 0, failed = 0;
-    const jobs = [];
+    // Out-of-process frames appear in their parent's tree AND as the root of
+    // their own target: keep one job per frame id, preferring the owning route.
+    const byFrame = new Map();
     for (const [sid, route] of Array.from(routes.entries())) {
       if (!(route.type === "page" || route.type === "iframe" || route.type === "popup")) continue;
       const tree = await route.mux.send("Page.getFrameTree", {}, { sessionId: route.cdpSid, timeoutMs: 3000 });
-      const walk = (node) => { if (!node) return; const f = node.frame; if (f && !(sid === "" && f.id === mainFrameId)) jobs.push({ sid, route, frame: f }); for (const c of node.childFrames || []) walk(c); };
-      if (tree && tree.frameTree) walk(tree.frameTree);
+      const walk = (node, isRoot) => {
+        if (!node) return; const f = node.frame;
+        if (f && !(sid === "" && f.id === mainFrameId)) {
+          const owned = isRoot && sid !== "";
+          const prev = byFrame.get(f.id);
+          if (!prev || (owned && !prev.owned)) byFrame.set(f.id, { sid, route, frame: f, owned });
+        }
+        for (const c of node.childFrames || []) walk(c, false);
+      };
+      if (tree && tree.frameTree) walk(tree.frameTree, true);
     }
-    const httpJobs = jobs.filter((j) => /^https?:/i.test(j.frame.url || ""));
+    const httpJobs = Array.from(byFrame.values()).filter((j) => /^https?:/i.test(j.frame.url || ""));
+    if (httpJobs.length > MAX_FRAME_SCANS) capHit("sub-frame DOM scans", MAX_FRAME_SCANS, httpJobs.length - MAX_FRAME_SCANS);
     for (const job of httpJobs.slice(0, MAX_FRAME_SCANS)) {
       const w = await job.route.mux.send("Page.createIsolatedWorld", { frameId: job.frame.id, worldName: "rs_scan" }, { sessionId: job.route.cdpSid, timeoutMs: 3000 });
       if (!w || !w.executionContextId) { failed++; continue; }
@@ -767,6 +863,7 @@ async function runPass(ctx, spec) {
       const sc = collectors.find((c) => c.name === "scripts");
       const list = sc ? sc.pendingSources() : [];
       let fetched = 0, bytes = 0;
+      if (list.length > (caps.maxScriptSources || 200)) capHit("script sources fetched", caps.maxScriptSources || 200, list.length - (caps.maxScriptSources || 200));
       for (const item of list.slice(0, caps.maxScriptSources || 200)) {
         const route = routes.get(item.sid || "");
         if (!route || bytes > (caps.maxScriptSourceBytes || 20e6)) break;
@@ -776,6 +873,7 @@ async function runPass(ctx, spec) {
         const res = await ctx.pool.run({ op: "body", text: r.scriptSource, label: "[" + label + "] script #" + item.scriptId + " " + (item.url || "(no url: eval/inline)"), mime: "application/javascript", url: item.url || "", kind: "body", storeRoot: ctx.storeRoot });
         if (res && !res.error) {
           emit("rs.scriptSource", { scriptId: item.scriptId, sid: item.sid, sha256: res.sha256, size: res.size, stored: !!res.stored });
+          if (res.static && !res.static.error) emit("rs.static", { source: "[" + label + "] script #" + item.scriptId + " " + redactUrl(item.url || "(eval/inline)"), static: redactStatic(res.static) });
           if (res.hits && res.hits.length) emit("rs.secrets", { source: "[" + label + "] script #" + item.scriptId + " " + (item.url || "(eval/inline)"), hits: res.hits.map((h) => Object.assign(h, { pass: label })) });
         }
       }
@@ -831,41 +929,67 @@ async function runPass(ctx, spec) {
   }
 
   // ---- drain, unload hop (beacons), drain again ------------------------------
-  let drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => Promise.allSettled(pending.slice())).then(() => "ok"), caps.bodyDrainMs, "timeout");
+  // Drain until no new work appears (body fetches can start more work) or
+  // the deadline passes; whatever is abandoned is counted, never hidden.
+  const drainUntil = async (deadlineMs) => {
+    const end = Date.now() + deadlineMs;
+    let seen = -1;
+    while (seen !== pending.length && Date.now() < end) {
+      seen = pending.length;
+      const r = await withTimeout(Promise.allSettled(pending.slice()), Math.max(1, end - Date.now()), "timeout");
+      if (r === "timeout") break;
+    }
+    return seen === pending.length && Date.now() <= end ? "ok" : "timeout";
+  };
+  let drained = await drainUntil(caps.bodyDrainMs);
   if (attached && caps.unloadHop !== false) {
     // Navigate away while still attached so pagehide/unload beacons (e.g.
     // "article viewed" meter pings) are captured.
-    await loadWithTimeout(win, "about:blank", 3000);
+    const hop = await loadWithTimeout(win, "about:blank", 3000);
     await new Promise((r) => setTimeout(r, 400));
-    step("unloadHop", "ok");
-    drained = await withTimeout(Promise.allSettled(pending.slice()).then(() => "ok"), 4000, "timeout");
+    step("unloadHop", hop.timedOut ? "timeout" : hop.ok ? "ok" : "failed: " + hop.error);
+    drained = (await drainUntil(4000)) === "ok" && drained === "ok" ? "ok" : "timeout";
   }
+  const done = pendingDone;
+  if (done < pending.length) capHit("unfinished capture work at pass end (abandoned)", caps.bodyDrainMs + " ms drain", pending.length - done);
   emit("rs.ownCreds", { fps: Array.from(ownCreds.entries()).map(([fp, where]) => ({ fp, where })) });
   const bstats = net.finalize().data.bodyStats;
   step("bodies", drained === "ok" ? (bstats.failed ? "partial" : "ok") : "timeout", Object.assign({}, bstats));
 
   // ---- backstops -------------------------------------------------------------
-  const tapRes = tap.stop();
+  tapRes = tap.stop();
   const rec = backstop.reconcile(tapRes, Array.from(rawUrl.entries()).map(([k, u]) => ({ method: rawMethod.get(k), rawUrl: u })));
   emit("rs.backstop", rec);
   step("backstop", rec.ok ? (rec.missingFromCdp ? "partial" : "ok") : "failed: " + rec.error, rec.ok ? { cdp: rec.cdpTotal, webRequest: rec.webRequestTotal, missingFromCdp: rec.missingFromCdp } : null);
   if (netlogHandle) {
     const nl = await backstop.stopNetLog(ses, netlogHandle);
+    netlogDone = true;
     emit("rs.netlog", nl);
     step("netLog", nl.ok ? "ok" : "failed: " + (nl.error || "unknown"), nl.ok ? { requests: nl.requests, hosts: nl.hostCount } : null);
   }
-  try { ses.cookies.removeListener("changed", onCookie); } catch (e) {}
-  if (guard) guard.uninstall();
-  // A live (persistent) session partition keeps no HTTP cache of what the
-  // scan loaded (article pages, API responses) on disk.
-  if (live) { try { await withTimeout(ses.clearCache(), 5000, null); } catch (e) {} }
-
-  for (const cw of childWindows) { try { cw.destroy(); } catch (e) {} }
-  if (attached) { try { await mux.send("Network.disable", {}, { timeoutMs: 4000 }); } catch (e) {} mux.detach(); }
-  try { win.destroy(); } catch (e) {}
-  emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null });
+  } catch (e) {
+    // The pass failed part-way: everything captured so far is kept and the
+    // pass is reported partial with the error (never silently "ok").
+    passError = e;
+    try { emit("rs.error", { where: "runPass", message: String(e && e.message || e).slice(0, 300) }); } catch (x) {}
+  } finally {
+    // Teardown, in order: charge guard -> webRequest tap -> net log ->
+    // listeners -> windows -> debugger -> journal. Each step is isolated.
+    try { if (guard) guard.uninstall(); } catch (e) {}
+    try { if (tap && !tapRes) tap.stop(); } catch (e) {}
+    try { if (netlogHandle && !netlogDone) await backstop.stopNetLog(ses, netlogHandle); } catch (e) {}
+    try { if (onCookie) ses.cookies.removeListener("changed", onCookie); } catch (e) {}
+    // A live (persistent) session partition keeps no HTTP cache of what the
+    // scan loaded (article pages, API responses) on disk.
+    if (live) { try { await withTimeout(ses.clearCache(), 5000, null); } catch (e) {} }
+    for (const cw of childWindows) { try { cw.destroy(); } catch (e) {} }
+    if (attached && mux) { try { await mux.send("Network.disable", {}, { timeoutMs: 4000 }); } catch (e) {} try { mux.detach(); } catch (e) {} }
+    try { if (win) win.destroy(); } catch (e) {}
+    try { emit("rs.caps", { caps: Array.from(capLedger.values()) }); } catch (e) {}
+    try { emit("rs.pass.end", { label, navMs: Date.now() - navStarted, navOk: !!nav.ok, navTimedOut: !!nav.timedOut, navError: nav.ok ? null : nav.error || null, error: passError ? String(passError.message || passError).slice(0, 300) : null }); } catch (e) {}
+  }
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: rawLinks } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, error: passError ? String(passError.message || passError) : null, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: rawLinks } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

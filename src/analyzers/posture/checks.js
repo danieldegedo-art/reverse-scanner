@@ -287,17 +287,38 @@ function payment(passes, ctx, secretsFacts) {
 }
 
 // ---- access control (guest vs session), IDs, PII, errors, JSONP ---------------
+// The ID shape of an API path, if any. URLs are redacted at ingest, so UUIDs
+// and ObjectIds arrive as typed tags ("[REDACTED:uuid-v1:len=36]"); numbers
+// stay raw for templating. Date paths (/2024/11/29/...) are not IDs.
+function idSegmentShape(pathname) {
+  const segs = String(pathname || "").split("/");
+  const datePath = /\/(19|20)\d\d\/\d{1,2}(\/\d{1,2})?(\/|$)/.test(pathname);
+  for (const sg of segs) {
+    if (/^\d{3,12}$/.test(sg)) {
+      if (/^(19|20)\d\d$/.test(sg)) continue; // a year, not a record ID
+      if (datePath && /^\d{1,2}$/.test(sg)) continue;
+      return "sequential-looking number";
+    }
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-1[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sg) || /\[REDACTED:uuid-v1:/.test(sg)) return "UUIDv1 (time-based)";
+    if (/^[0-9a-f]{24}$/i.test(sg) || /\[REDACTED:objectid:/.test(sg)) return "ObjectId (time-based)";
+  }
+  return null;
+}
 const USER_PATH = /(\/user|\/users|\/account|\/me\b|\/profile|\/subscription|\/order|\/invoice|\/billing|\/entitlement|\/settings|\/customer)/i;
 function access(passes, ctx) {
   const issues = [], facts = { identical: [], idCandidates: [], pii: {}, piiGuest: [], errors: [], jsonp: [], debugCalls: [] };
-  const guest = passes.find((p) => /^guest/.test(p.label));
-  const sess = passes.filter((p) => /^session/.test(p.label));
+  const { isGuestPass, isSessionPass, passRole } = require("../../model/evidence");
+  const guest = passes.find((p) => isGuestPass(p, { passes }));
+  const sess = passes.filter((p) => isSessionPass(p, { passes }));
   if (guest && sess.length) {
-    const gmap = new Map((guest.evidence.requests || []).filter((r) => r.bodySha256).map((r) => [ep(r), r]));
+    // Body identity: unkeyed sha256 for code, keyed HMAC for everything else
+    // (same key within a scan, so guest and session bodies stay comparable).
+    const bh = (r) => r.bodySha256 || r.bodyHmac || null;
+    const gmap = new Map((guest.evidence.requests || []).filter((r) => bh(r)).map((r) => [ep(r), r]));
     for (const s of sess) for (const r of s.evidence.requests || []) {
-      const g = gmap.get(ep(r)); if (!g || !r.bodySha256) continue;
+      const g = gmap.get(ep(r)); if (!g || !bh(r)) continue;
       const u = parseUrl(r.url); if (!u || !ctx.fp(u.hostname) || !USER_PATH.test(u.pathname)) continue;
-      if (g.status === r.status && g.bodySha256 === r.bodySha256 && r.status === 200) facts.identical.push({ endpoint: ep(r), ref: reqRef(s.label, r) });
+      if (g.status === r.status && bh(g) === bh(r) && r.status === 200) facts.identical.push({ endpoint: ep(r), ref: reqRef(s.label, r) });
     }
     for (const x of facts.identical.slice(0, 5)) issues.push(I("access.identical-guest-session", "access", "medium", "inferred", "User-type endpoint returns identical data to guest and session: " + x.endpoint + " (no authorization difference observed)", { evidence: [x.ref], refs: ["WSTG-ATHZ-02"] }));
   }
@@ -306,12 +327,11 @@ function access(passes, ctx) {
     for (const r of p.evidence.requests || []) {
       const u = parseUrl(r.url); if (!u) continue;
       const fpHost = ctx.fp(u.hostname);
-      const segs = u.pathname.split("/");
-      const id = segs.find((sg) => /^\d{3,12}$/.test(sg) || /^[0-9a-f]{8}-[0-9a-f]{4}-1[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sg) || /^[0-9a-f]{24}$/i.test(sg));
-      if (id && fpHost && r.resourceType !== "image" && r.resourceType !== "script" && r.resourceType !== "stylesheet" && facts.idCandidates.length < 20) facts.idCandidates.push({ endpoint: ep(r), shape: /^\d+$/.test(id) ? "sequential-looking number" : /-1[0-9a-f]{3}-/.test(id) ? "UUIDv1 (time-based)" : "ObjectId" });
+      const shape = idSegmentShape(u.pathname);
+      if (shape && fpHost && /^(xhr|fetch|other|eventsource)$/.test(r.resourceType || "other") && facts.idCandidates.length < 20) facts.idCandidates.push({ endpoint: ep(r), shape });
       if (r.pii && fpHost) {
         for (const [k, v] of Object.entries(r.pii)) facts.pii[k] = (facts.pii[k] || 0) + v;
-        if (/^guest/.test(L) && r.status === 200 && (r.pii.email || r.pii.phone || r.pii.iban || r.pii.card) && (r.resourceType === "xhr" || r.resourceType === "fetch")) facts.piiGuest.push({ endpoint: ep(r), types: Object.keys(r.pii), ref: reqRef(L, r) });
+        if (passRole(p, { passes }).state === "guest" && r.status === 200 && (r.pii.email || r.pii.phone || r.pii.iban || r.pii.card) && (r.resourceType === "xhr" || r.resourceType === "fetch")) facts.piiGuest.push({ endpoint: ep(r), types: Object.keys(r.pii), ref: reqRef(L, r) });
         if (r.pii.card) issues.push(I("access.card-number", "privacy", "critical", "confirmed", "Luhn-valid card number(s) in a first-party response: " + ep(r) + " (" + r.pii.card + ")", { evidence: [reqRef(L, r)], refs: ["PCI DSS 3.4"] }));
         if (r.resourceType === "script" && (r.pii.email || r.pii.phone)) issues.push(I("access.pii-in-js", "privacy", "medium", "confirmed", "PII in a JavaScript response (XSSI risk): " + ep(r), { evidence: [reqRef(L, r)], refs: ["ASVS 3.5.7"] }));
       }
@@ -336,7 +356,8 @@ const FINGERPRINT = [[/online-metrix\.net|threatmetrix/i, "ThreatMetrix"], [/cdn
 function privacy(passes, ctx, vendors) {
   const issues = [], facts = { cmps: [], trackersBeforeConsent: [], consentCookiePresent: false, consentMode: [], fingerprinting: [], pixelPii: [], gpc: null };
   facts.cmps = (vendors || []).filter((v) => v.kind === "consent").map((v) => v.name + " [" + v.status + "]");
-  const guest = passes.find((p) => /^guest/.test(p.label));
+  const { isGuestPass: isGuestP } = require("../../model/evidence");
+  const guest = passes.find((p) => isGuestP(p, { passes }));
   if (guest) {
     const jar = (guest.evidence.storage && guest.evidence.storage.cookies) || [];
     facts.consentCookiePresent = jar.some((c) => CONSENT_COOKIE.test(c.name));
@@ -371,4 +392,4 @@ function metadata(list) {
   return { facts, issues };
 }
 
-module.exports = { classifyCookie, cookies, tokensAndAuth, cors, tls, scripts, payment, access, privacy, metadata, PSP };
+module.exports = { idSegmentShape, classifyCookie, cookies, tokensAndAuth, cors, tls, scripts, payment, access, privacy, metadata, PSP };

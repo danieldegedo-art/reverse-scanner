@@ -17,7 +17,8 @@ const union = (sets) => { const u = new Set(); for (const s of sets) if (s) for 
 const minus = (a, b) => { if (!a) return 0; let n = 0; for (const x of a) if (!b || !b.has(x)) n++; return n; };
 
 function pickReference(passes, raws) {
-  const cands = passes.map((p, i) => ({ p, raw: raws[i] })).filter((x) => /^session/.test(x.p.label) && x.raw && x.raw.raw && x.raw.raw.text);
+  const { isSessionPass } = require("../model/evidence");
+  const cands = passes.map((p, i) => ({ p, raw: raws[i] })).filter((x) => isSessionPass(x.p, { passes }) && x.raw && x.raw.raw && x.raw.raw.text);
   if (!cands.length) return null;
   const scored = cands.map((x) => {
     const vis = union(x.raw.raw.text.loads.map((l) => l.visible));

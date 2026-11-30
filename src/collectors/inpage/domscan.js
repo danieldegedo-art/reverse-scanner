@@ -137,7 +137,8 @@ const DOMSCAN_SOURCE = `(() => {
     has("Angular", document.querySelector("[ng-version]"));
     has("Svelte", document.querySelector("[class*='svelte-']"));
     has("WordPress", document.querySelector('meta[name="generator"][content*="WordPress"]') || document.querySelector('link[href*="/wp-content/"],script[src*="/wp-content/"]'));
-    has("Cloudflare", document.querySelector('script[src*="cloudflare"],script[src*="cdn-cgi"]'));
+    // cdnjs.cloudflare.com is a public CDN anyone can use: not a sign the site runs on Cloudflare.
+    has("Cloudflare", Array.from(document.querySelectorAll('script[src*="cloudflare"],script[src*="cdn-cgi"]')).some((sc) => { try { const u = new URL(sc.src, location.href); return u.pathname.indexOf("/cdn-cgi/") >= 0 || u.hostname === "cloudflareinsights.com" || u.hostname.slice(-23) === ".cloudflareinsights.com"; } catch (e) { return false; } }));
     return d;
   }, []);
 

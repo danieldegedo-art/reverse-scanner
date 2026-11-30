@@ -52,9 +52,12 @@ function runAnalyzers(bundle) {
       }));
     }
   }
-  // De-duplicate by id (the summary restates secrets; keep the most specific).
+  // De-duplicate by id (the summary restates secrets): keep the most specific
+  // one - the stronger confidence, then the one with more evidence refs.
+  const CONF_RANK = { confirmed: 3, contradicted: 3, inferred: 2, unverified: 1, unknown: 0 };
+  const better = (a, b) => (CONF_RANK[a.confidence] || 0) - (CONF_RANK[b.confidence] || 0) || (a.evidence || []).length - (b.evidence || []).length;
   const byId = new Map();
-  for (const f of findings) if (!byId.has(f.id)) byId.set(f.id, f);
+  for (const f of findings) { const prev = byId.get(f.id); if (!prev || better(f, prev) > 0) byId.set(f.id, f); }
   return { findings: sortFindings(Array.from(byId.values())), facts, runs };
 }
 

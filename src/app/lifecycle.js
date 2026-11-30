@@ -121,7 +121,7 @@ async function runSmokeTest() {
     if (TEST_MODE && process.env.RS_SMOKE_CANCEL_AFTER_MS) setTimeout(() => { console.log("[smoke] cancelling"); controller.abort(); }, parseInt(process.env.RS_SMOKE_CANCEL_AFTER_MS, 10));
     let host = null; try { host = new URL(url).hostname; } catch (e) {}
     const res = await performScan(url, (p) => console.log("[smoke] " + (p.kind || "info") + ": " + p.text), {
-      rootDir: STATE_DIR, appVersion: APP_VERSION, testMode: TEST_MODE, salt: ctx.salt.salt, saltStable: ctx.salt.stable, osSandbox: OS_SANDBOX,
+      rootDir: STATE_DIR, appVersion: APP_VERSION, testMode: TEST_MODE, salt: ctx.salt.salt, saltStable: ctx.salt.stable, saltRotated: !!ctx.salt.rotated, osSandbox: OS_SANDBOX,
       caps: TEST_MODE && process.env.RS_CAPS_JSON ? JSON.parse(process.env.RS_CAPS_JSON) : undefined,
       sessions: recs.filter(Boolean).map((rec) => ({ record: Object.assign({ storage: ctx.sessions.box.kind }, rec), exportState: ctx.sessions.loadExport(rec.id) })),
       profile: process.env.RS_SMOKE_PROFILE || "standard", loads: process.env.RS_SMOKE_LOADS || (TEST_MODE ? 1 : null),
@@ -183,11 +183,13 @@ async function runUiProbe() {
 app.whenReady().then(() => {
   security.serveAppScheme();
   initSessions();
-  if (process.env.RS_SMOKE_URL) { runSmokeTest(); return; }
+  // The headless smoke runner auto-acknowledges authorization: test builds only.
+  if (process.env.RS_SMOKE_URL && TEST_MODE) { runSmokeTest(); return; }
+  if (process.env.RS_SMOKE_URL) console.error("RS_SMOKE_URL ignored: the smoke runner only works in test mode (RS_TEST=1, unpackaged).");
   if (TEST_MODE && process.env.RS_UI_PROBE === "1") { runUiProbe(); return; }
   createWindow();
 });
-app.on("activate", () => { if (!process.env.RS_SMOKE_URL && BrowserWindow.getAllWindows().length === 0) createWindow(); });
+app.on("activate", () => { if (!(process.env.RS_SMOKE_URL && TEST_MODE) && BrowserWindow.getAllWindows().length === 0) createWindow(); });
 // In smoke mode there is no persistent UI window, so closing a transient scan
 // window must NOT quit the app - runSmokeTest controls the lifecycle itself.
 app.on("window-all-closed", () => { if (!process.env.RS_SMOKE_URL) app.quit(); });

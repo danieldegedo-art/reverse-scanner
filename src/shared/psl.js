@@ -25,7 +25,8 @@ function load() {
   if (RULES) return RULES;
   const normal = new Set(), wildcard = new Set(), exception = new Set();
   let text = "";
-  try { text = fs.readFileSync(LIST_PATH, "utf-8"); } catch (e) { text = ""; }
+  // Verified against vendor/VENDOR.json; a mismatching list is not used.
+  text = require("./vendor-data").loadText("psl/public_suffix_list.dat") || "";
   for (let line of text.split("\n")) {
     line = line.trim();
     if (!line || line.startsWith("//")) continue;

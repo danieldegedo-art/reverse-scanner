@@ -20,7 +20,7 @@ function summarizeDom(step, d) {
 // the (redacted) DOM scan result.
 function createPassCollector() {
   const steps = {};
-  let label = null, url = null, restore = null, dom = null, end = null;
+  let label = null, url = null, restore = null, dom = null, end = null, role = null, caps = [];
   const popups = [], permissions = [], downloads = [], domSteps = [], recordSteps = [], guardBlocks = [];
   let guardState = null;
   return {
@@ -29,7 +29,8 @@ function createPassCollector() {
     onEvent(ev) {
       const p = ev.p || {};
       switch (ev.m) {
-        case "rs.pass.start": label = p.label; url = p.url; break;
+        case "rs.pass.start": label = p.label; url = p.url; role = p.role || null; break;
+        case "rs.caps": caps = (p.caps || []).slice(0, 100); break;
         case "rs.step": steps[p.name] = Object.assign({ status: p.status }, p.detail || {}); break;
         case "rs.restore": restore = p.result; break;
         case "rs.popup": popups.push({ url: p.url, disposition: p.disposition, adopted: !!p.adopted, reason: p.reason || null }); break;
@@ -42,12 +43,12 @@ function createPassCollector() {
         case "rs.recordStep": recordSteps.push({ step: p.step, via: p.via, label: p.label || null, url: p.url || null }); break;
         case "rs.chargeGuard": if (guardBlocks.length < 200) guardBlocks.push({ rule: p.rule, method: p.method, url: p.url, resourceType: p.resourceType || null, evt: ev.seq }); break;
         case "rs.chargeGuardState": guardState = p; break;
-        case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs }; break;
+        case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs, error: p.error || null }; break;
         default: break;
       }
     },
     finalize() {
-      return { status: end ? "ok" : "partial", data: { label, url, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end, recordSteps, chargeGuard: guardState ? Object.assign({}, guardState, { blocks: guardBlocks }) : null } };
+      return { status: end && !end.error ? "ok" : "partial", data: { label, url, role, caps, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end, recordSteps, chargeGuard: guardState ? Object.assign({}, guardState, { blocks: guardBlocks }) : null } };
     },
   };
 }

@@ -15,7 +15,8 @@ const { redactHeaderValue } = require("../redact/ingest");
 
 function startWebRequestTap(ses) {
   const seen = []; // { method, url (raw, memory only), status, fromCache, error, resourceType }
-  const onDone = (details) => { if (seen.length < 5000) seen.push({ method: details.method, url: details.url, status: details.statusCode || null, fromCache: !!details.fromCache, resourceType: details.resourceType, error: details.error || null, responseHeaders: details.responseHeaders || null, ip: details.ip || null }); };
+  let dropped = 0;
+  const onDone = (details) => { if (seen.length >= 5000) { dropped++; return; } seen.push({ method: details.method, url: details.url, status: details.statusCode || null, fromCache: !!details.fromCache, resourceType: details.resourceType, error: details.error || null, responseHeaders: details.responseHeaders || null, ip: details.ip || null }); };
   try {
     ses.webRequest.onCompleted(onDone);
     ses.webRequest.onErrorOccurred(onDone);
@@ -23,7 +24,7 @@ function startWebRequestTap(ses) {
   return {
     stop() {
       try { ses.webRequest.onCompleted(null); ses.webRequest.onErrorOccurred(null); } catch (e) {}
-      return { ok: true, seen };
+      return { ok: true, seen, dropped, cap: 5000 };
     },
   };
 }
@@ -33,14 +34,18 @@ function reconcile(tap, cdpRequests) {
   if (!tap || !tap.ok) return { ok: false, error: tap && tap.error || "webRequest tap unavailable" };
   const key = (m, u) => String(m || "GET").toUpperCase() + " " + String(u || "").split("#")[0];
   const bare = (u) => String(u || "").split("#")[0];
-  const cdp = new Set(cdpRequests.filter((r) => r.method).map((r) => key(r.method, r.rawUrl)));
+  // Per-request matching (multisets): a URL fetched three times by the page
+  // must be matched three times, not once.
+  const count = (m, k) => m.set(k, (m.get(k) || 0) + 1);
+  const cdp = new Map(); for (const r of cdpRequests.filter((x) => x.method)) count(cdp, key(r.method, r.rawUrl));
   // Requests CDP only knows from a response (method unknown) match by URL.
-  const cdpUrlOnly = new Set(cdpRequests.filter((r) => !r.method).map((r) => bare(r.rawUrl)));
+  const cdpUrlOnly = new Map(); for (const r of cdpRequests.filter((x) => !x.method)) count(cdpUrlOnly, bare(r.rawUrl));
+  const take = (m, k) => { const n = m.get(k) || 0; if (!n) return false; m.set(k, n - 1); return true; };
   const wr = tap.seen.filter((s) => /^https?:/i.test(s.url));
   const methodHints = [];
   const missing = wr.filter((s) => {
-    if (cdp.has(key(s.method, s.url))) return false;
-    if (cdpUrlOnly.has(bare(s.url))) { methodHints.push({ url: redactUrl(s.url), method: s.method, resourceType: s.resourceType }); return false; }
+    if (take(cdp, key(s.method, s.url))) return false;
+    if (take(cdpUrlOnly, bare(s.url))) { methodHints.push({ url: redactUrl(s.url), method: s.method, resourceType: s.resourceType }); return false; }
     return true;
   });
   const byType = {};
@@ -48,6 +53,7 @@ function reconcile(tap, cdpRequests) {
   return {
     ok: true,
     webRequestTotal: wr.length,
+    webRequestDropped: tap.dropped || 0, webRequestCap: tap.cap || null,
     cdpTotal: cdpRequests.filter((r) => /^https?:/i.test(r.rawUrl || "")).length,
     seenByBoth: wr.length - missing.length,
     missingFromCdp: missing.length,

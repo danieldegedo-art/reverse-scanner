@@ -65,7 +65,7 @@ function renderSarif(bundle, toolVersion) {
   return {
     $schema: "https://json.schemastore.org/sarif-2.1.0.json", version: "2.1.0",
     runs: [{
-      tool: { driver: { name: "reverse-scanner", version: String(toolVersion || (bundle.tool && bundle.tool.version) || "0"), informationUri: "https://github.com/", rules: Array.from(rules.values()) } },
+      tool: { driver: { name: "reverse-scanner", version: String(toolVersion || (bundle.tool && bundle.tool.version) || "0"), informationUri: "https://github.com/danieldegedo-art/reverse-scanner", rules: Array.from(rules.values()) } },
       invocations: [{ executionSuccessful: !bundle.scan.cancelled, startTimeUtc: bundle.scan.startedAt || undefined, endTimeUtc: bundle.scan.finishedAt || undefined }],
       properties: { target: redactUrl(bundle.scan.target || ""), profile: bundle.scan.profile, observeOnly: true, evidenceIndex: ev.index.map((e) => ({ id: "E" + e.n, what: e.what })) },
       results,
@@ -75,6 +75,19 @@ function renderSarif(bundle, toolVersion) {
 
 const HAR_HEADER_LIMIT = 80;
 function harHeaders(h) { return Object.keys(h || {}).slice(0, HAR_HEADER_LIMIT).map((k) => ({ name: k, value: String(h[k]).slice(0, 2000) })); }
+// HAR 1.2 timings from CDP ResourceTiming (ms offsets from requestTime);
+// -1 = not applicable, as the spec requires. Without timing: wait = total.
+function harTimings(r, total) {
+  const t = r.timing;
+  if (!t || typeof t.requestTime !== "number") return { send: 0, wait: total, receive: 0 };
+  const span = (a, b) => (typeof t[a] === "number" && typeof t[b] === "number" && t[a] >= 0 && t[b] >= 0 ? Math.max(0, t[b] - t[a]) : -1);
+  const dns = span("dnsStart", "dnsEnd"), connect = span("connectStart", "connectEnd"), ssl = span("sslStart", "sslEnd");
+  const send = Math.max(0, span("sendStart", "sendEnd"));
+  const wait = Math.max(0, typeof t.receiveHeadersEnd === "number" && typeof t.sendEnd === "number" ? t.receiveHeadersEnd - t.sendEnd : 0);
+  const receive = Math.max(0, total - (typeof t.receiveHeadersEnd === "number" ? t.receiveHeadersEnd : 0));
+  return { blocked: -1, dns, connect, ssl, send, wait, receive };
+}
+
 function renderHar(pass, bundle) {
   const t0 = Date.parse(bundle.scan.startedAt || "") || 0;
   const entries = (pass.evidence.requests || []).filter((r) => /^https?:/.test(r.url || "")).map((r) => {
@@ -84,8 +97,8 @@ function renderHar(pass, bundle) {
     return {
       startedDateTime: new Date(started).toISOString(), time,
       request: { method: r.method || "GET", url: redactUrl(r.url), httpVersion: r.protocol || "unknown", cookies: (r.cookiesSent || []).map((n) => ({ name: n, value: "[REDACTED]" })), headers: harHeaders(r.reqHeaders), queryString: qs, headersSize: -1, bodySize: r.postDataLength != null ? r.postDataLength : -1, postData: r.postKeys && r.postKeys.length ? { mimeType: r.postBodyType || "", params: r.postKeys.map((k) => ({ name: k, value: "[REDACTED]" })) } : undefined },
-      response: { status: r.status || 0, statusText: r.statusText || "", httpVersion: r.protocol || "unknown", cookies: [], headers: harHeaders(r.respHeaders), content: { size: r.bodySize || 0, mimeType: r.mimeType || "", comment: r.bodyCaptured ? "body captured (sha256 " + (r.bodySha256 || "?") + "); not included" : String(r.bodyStatus || "body not captured") }, redirectURL: "", headersSize: -1, bodySize: r.sizeBytes != null ? r.sizeBytes : -1 },
-      cache: {}, timings: { send: 0, wait: time, receive: 0 },
+      response: { status: r.status || 0, statusText: r.statusText || "", httpVersion: r.protocol || "unknown", cookies: [], headers: harHeaders(r.respHeaders), content: { size: r.bodySize || 0, mimeType: r.mimeType || "", comment: r.bodyCaptured ? "body captured (" + (r.bodySha256 ? "sha256 " + r.bodySha256 : "keyed hash only") + "); not included" : String(r.bodyStatus || "body not captured") }, redirectURL: "", headersSize: -1, bodySize: r.sizeBytes != null ? r.sizeBytes : -1 },
+      cache: {}, timings: harTimings(r, time),
       serverIPAddress: r.remoteIPAddress || undefined, _resourceType: r.resourceType, _fromCache: !!r.fromCache, _initiator: r.initiator ? r.initiator.type : undefined,
     };
   });

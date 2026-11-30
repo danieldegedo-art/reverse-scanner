@@ -82,7 +82,22 @@ function redactHeaderValue(name, value) {
   if (URL_HEADER_VALUES.has(n)) return v.split("\n").map((x) => (n === "refresh" ? x.replace(/url=(.*)$/i, (mm, u) => "url=" + redactUrl(u.trim())) : redactUrl(x.trim()))).join("\n");
   if (n === "link") return redactLinkHeader(v);
   if (KEEP_HEADER_VALUES.has(n)) return guardValue(v.slice(0, 4000));
+  if (GUARDED_HEADER.test(n) && safeHeaderValue(v)) return guardValue(v.slice(0, 200));
   return redactedTag(v);
+}
+
+// Disclosure / infrastructure headers whose value is the evidence (software
+// versions, backend node names, upstream timings, rate limits). Kept only when
+// the value looks like plain configuration, never like a token or a personal
+// datum; otherwise redacted as before.
+const GUARDED_HEADER = /^(x-runtime|x-version|x-app-version|x-backend-server|x-backend|x-served-by|x-server|x-host|x-upstream|x-envoy-[a-z-]+|x-kong-[a-z-]+|x-response-time|x-timer|x-amz-cf-pop|x-cache-status|x-proxy-cache|x-litespeed-cache|x-turbo-charged-by|x-drupal-cache|x-varnish-cache|x-akamai-staging|ratelimit|ratelimit-policy|ratelimit-(limit|remaining|reset)|x-ratelimit-(limit|remaining|reset|reset-after|used|resource)|x-rate-limit-(limit|remaining|reset)|retry-after|deprecation|sunset|api-version|x-api-version|x-total-count|content-range|accept-ranges|allow|grpc-status|grpc-encoding|cf-mitigated|x-amzn-waf-action)$/;
+function safeHeaderValue(v) {
+  const s = String(v);
+  if (!s || s.length > 200) return false;
+  if (!/^[\w.:/\-+,;=()" \[\]*]{1,200}$/.test(s)) return false;
+  if (/@/.test(s)) return false;
+  // Long opaque tokens (request IDs, signatures) stay redacted.
+  return !s.split(/[\s,;=]+/).some((t) => t.length >= 20 && /[0-9]/.test(t) && /[A-Za-z]/.test(t));
 }
 
 function redactHeaders(h) {
@@ -137,7 +152,10 @@ function redactResponse(resp) {
     const sd = resp.securityDetails;
     out.securityDetails = { protocol: sd.protocol, keyExchange: sd.keyExchange, keyExchangeGroup: sd.keyExchangeGroup, cipher: sd.cipher, mac: sd.mac, subjectName: sd.subjectName, sanList: (sd.sanList || []).slice(0, 20), issuer: sd.issuer, validFrom: sd.validFrom, validTo: sd.validTo, signedCertificateTimestampCount: (sd.signedCertificateTimestampList || []).length, certificateTransparencyCompliance: sd.certificateTransparencyCompliance, encryptedClientHello: sd.encryptedClientHello };
   }
-  delete out.timing; delete out.serviceWorkerRouterInfo;
+  // ResourceTiming is numbers only (kept: real HAR timings, edge vs origin
+  // time); service-worker routing info is enums. Neither carries values.
+  if (resp.timing && typeof resp.timing === "object") { const t = {}; for (const [k, v] of Object.entries(resp.timing)) if (typeof v === "number" && Number.isFinite(v)) t[k] = v; out.timing = t; } else delete out.timing;
+  if (resp.serviceWorkerRouterInfo && typeof resp.serviceWorkerRouterInfo === "object") { const sw = {}; for (const [k, v] of Object.entries(resp.serviceWorkerRouterInfo)) if (typeof v === "number" || (typeof v === "string" && /^[A-Za-z-]{1,40}$/.test(v))) sw[k] = v; out.serviceWorkerRouterInfo = sw; } else delete out.serviceWorkerRouterInfo;
   out.headers = redactHeaders(resp.headers);
   if (resp.requestHeaders) out.requestHeaders = redactHeaders(resp.requestHeaders);
   delete out.headersText; delete out.requestHeadersText;
@@ -301,4 +319,4 @@ function redactDomResult(dom) {
   return d;
 }
 
-module.exports = { redactCdpEvent, redactHeaders, redactHeaderValue, redactSetCookieLine, redactCookieHeader, redactDomResult, deepRedact, KEEP_HEADER_VALUES };
+module.exports = { safeHeaderValue, GUARDED_HEADER, redactCdpEvent, redactHeaders, redactHeaderValue, redactSetCookieLine, redactCookieHeader, redactDomResult, deepRedact, KEEP_HEADER_VALUES };

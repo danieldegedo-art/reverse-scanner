@@ -126,7 +126,7 @@ async function performScan(targetUrl, emit, opts) {
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
-    fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)" },
+    fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)", rotated: !!o.saltRotated, note: o.saltRotated ? "the per-install salt could not be decrypted and was replaced: every fingerprint (and secret-finding ID) differs from earlier scans, so the diff shows them as new/resolved" : null },
   } });
 
   try {
@@ -143,7 +143,8 @@ async function performScan(targetUrl, emit, opts) {
       const live = st.mode === "partition";
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
-      const pr = await runPass(ctx, { label: st.label, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0] });
+      const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0] });
+      if (pr.error) ctx.progress(st.label + " pass ended early (partial): " + pr.error, "warn");
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
       const evp = passEvidence(pr.label, pr.collectors, pr.journal);
       passes.push(evp); raws.push(pr);
@@ -156,7 +157,7 @@ async function performScan(targetUrl, emit, opts) {
       const gl = usable.length ? "guest" : "guest-primary";
       ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
       try {
-        const pg = await runPass(ctx, { label: gl, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
+        const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
         const evg = passEvidence(pg.label, pg.collectors, pg.journal);
         passes.push(evg); raws.push(pg);
@@ -174,7 +175,7 @@ async function performScan(targetUrl, emit, opts) {
         ctx.progress("Leak channel \"" + channel + "\" (opt-in): " + redactUrl(url), "info");
         emitScan("rs.active", { url: redactUrl(url), purpose: "leak channel: " + channel + " (opt-in, authorized for " + target.hostname + ")", status: null });
         try {
-          const pr = await runPass(ctx, Object.assign({ label, partition: LEAK_PARTITION, useSession: false, state: null, targetUrl: url, loads: 1, betweenLoadsMs: 0, leakChannel: channel }, extra || {}));
+          const pr = await runPass(ctx, Object.assign({ label, role: { state: "guest", kind: "leak" }, partition: LEAK_PARTITION, useSession: false, state: null, targetUrl: url, loads: 1, betweenLoadsMs: 0, leakChannel: channel }, extra || {}));
           emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
           const evl = passEvidence(pr.label, pr.collectors, pr.journal);
           passes.push(evl); raws.push(pr);
@@ -203,8 +204,8 @@ async function performScan(targetUrl, emit, opts) {
       const stateSpec = (st) => st ? { partition: st.mode === "partition" ? st.record.partition : SCAN_PARTITION, live: st.mode === "partition", useSession: true, state: st.exportState || { cookies: [], origins: [] } }
         : { partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, live: false, useSession: false, state: null };
       const primarySt = usable[0] || null;
-      const runIn = async (st, url, label, collectLinks) => {
-        const pr = await runPass(ctx, Object.assign({ label, targetUrl: url, loads: 1, betweenLoadsMs: 0, capsOverride: CRAWL_CAPS, collectLinks }, stateSpec(st)));
+      const runIn = async (st, url, label, collectLinks, kind) => {
+        const pr = await runPass(ctx, Object.assign({ label, role: { state: st ? "session" : "guest", kind: kind || "crawl", sessionId: st && st.record ? st.record.id || null : null }, targetUrl: url, loads: 1, betweenLoadsMs: 0, capsOverride: CRAWL_CAPS, collectLinks }, stateSpec(st)));
         emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
         const ev = passEvidence(pr.label, pr.collectors, pr.journal);
         passes.push(ev); raws.push(pr);
@@ -226,7 +227,7 @@ async function performScan(targetUrl, emit, opts) {
           if (!url) continue;
           const lab = p.label + "-" + os.tag;
           emitScan("rs.active", { url: redactUrl(url), purpose: "opt-in crawl: re-scan of " + p.label + " in state " + os.tag, status: null });
-          const r = await runIn(os.st, url, lab, false);
+          const r = await runIn(os.st, url, lab, false, "rescan");
           info.rescans.push({ of: p.label, state: os.tag, label: lab, status: r.pass.evidence.status });
         }
         emitScan("rs.crawl", info);
@@ -283,11 +284,16 @@ async function performScan(targetUrl, emit, opts) {
     const bundle = finishBundle(reduceScanEvents(readJournal(scanJournal.file)), passes, { guard: guardStats() });
     // History: diff against the pinned baseline (else the previous scan of
     // this target), written next to the bundle and rendered as an appendix.
+    // The scan journal is closed here: later diagnostics go into the bundle
+    // directly (an append after close would be lost).
     let diff = null;
     try {
       const base = history.findBaseline(o.rootDir, target.hostname, ctx.scanDir.id);
-      if (base) { diff = diffBundles(base.bundle, bundle); diff.baseline.pinned = base.pinned; ctx.scanDir.writeJson("diff.json", diff); }
-    } catch (e) { emitScan("rs.diag", { text: "Baseline diff failed: " + e.message }); }
+      if (base) { diff = diffBundles(base.bundle, bundle); diff.baseline.pinned = base.pinned; if (o.saltRotated) diff.saltRotated = true; ctx.scanDir.writeJson("diff.json", diff); }
+    } catch (e) { bundle.diagnostics.push("Baseline diff failed: " + e.message); }
+    const lateEvents = (scanJournal.lateDropped || 0) + passes.reduce((a, p) => a + ((p.journal && p.journal.lateDropped) || 0), 0);
+    if (lateEvents) bundle.diagnostics.push(lateEvents + " event(s) arrived after their journal was closed and are not in the evidence.");
+    for (const p of passes) if (p.journal && p.journal.failed) bundle.diagnostics.push("Journal of pass " + p.label + " failed (" + p.journal.failed + "): its evidence is incomplete.");
     const report = renderReport(bundle, { diff });
     const reportPath = ctx.scanDir.writeText("report.txt", report);
     ctx.scanDir.writeText("bundle.json", renderBundleJson(bundle));

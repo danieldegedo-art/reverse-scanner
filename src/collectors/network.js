@@ -86,6 +86,8 @@ function createNetworkCollector() {
           requests.set(key, rec); order.push(key);
         }
         rec.status = resp.status; rec.statusText = resp.statusText; rec.mimeType = resp.mimeType;
+        if (resp.timing && typeof resp.timing === "object") rec.timing = resp.timing;
+        if (resp.serviceWorkerRouterInfo) rec.swRouter = resp.serviceWorkerRouterInfo;
         rec.respHeaderNames = resp.headers ? Object.keys(resp.headers) : [];
         Object.assign(rec.respHeaders, lowerKeys(resp.headers));
         rec.fromCache = !!(resp.fromDiskCache || resp.fromPrefetchCache);
@@ -151,7 +153,7 @@ function createNetworkCollector() {
           if (p.via === "sweep") bodyStats.capturedLate++;
           if (p.truncated) { bodyStats.truncated++; rec.bodyTruncated = true; }
           if (Array.isArray(p.topKeys) && p.topKeys.length) rec.respSampleKeys = p.topKeys;
-          rec.bodySha256 = p.sha256 || null; rec.bodySri384 = p.sri384 || null; rec.bodySize = p.size || null; rec.bodyStored = !!p.stored;
+          rec.bodySha256 = p.sha256 || null; rec.bodySri384 = p.sri384 || null; rec.bodyHmac = p.hmac || null; rec.bodyHashBasis = p.hashBasis || null; rec.bodySize = p.size || null; rec.bodyStored = !!p.stored; if (p.storeSkipped) rec.bodyStoreSkipped = p.storeSkipped;
           if (p.sourceMapRef) rec.sourceMapRef = p.sourceMapRef;
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
           if (p.content) rec.content = p.content;

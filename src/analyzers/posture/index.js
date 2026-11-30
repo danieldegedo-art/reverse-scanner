@@ -41,15 +41,17 @@ function pageClass(passes) {
 
 function cachingAuthenticated(passes, fp) {
   const rows = [];
-  const guest = passes.find((p) => /^guest/.test(p.label));
+  const { isGuestPass, isSessionPass } = require("../../model/evidence");
+  const guest = passes.find((p) => isGuestPass(p, { passes }));
   const gmap = guest ? new Map((guest.evidence.requests || []).map((r) => [(r.method || "GET") + " " + r.url, r])) : new Map();
-  for (const p of passes.filter((x) => /^session/.test(x.label))) for (const r of p.evidence.requests || []) {
+  for (const p of passes.filter((x) => isSessionPass(x, { passes }))) for (const r of p.evidence.requests || []) {
     const u = parseUrl(r.url); if (!u || !fp(u.hostname) || r.status == null || r.status >= 400) continue;
     if (!/^(document|xhr|fetch)$/.test(r.resourceType || "")) continue;
     const authed = (r.cookiesSent || []).length > 0 || !!(r.reqHeaders && r.reqHeaders.authorization);
     if (!authed) continue;
     const g = gmap.get((r.method || "GET") + " " + r.url);
-    const personalized = (g && g.bodySha256 && r.bodySha256 && g.bodySha256 !== r.bodySha256) || r.pii || (r.content && r.content.keys && r.content.keys.length);
+    const bh = (x) => x.bodySha256 || x.bodyHmac || null;
+    const personalized = (g && bh(g) && bh(r) && bh(g) !== bh(r)) || r.pii || (r.content && r.content.keys && r.content.keys.length);
     if (!personalized) continue;
     const cc = String(r.respHeaders["cache-control"] || "").toLowerCase();
     const vary = String(r.respHeaders.vary || "").toLowerCase();
@@ -66,7 +68,8 @@ function run(view) {
   const bundle = view.bundle;
   // Crawled pages contribute headers, scripts, payment and access evidence;
   // leak-channel loads (crawler UA / no-JS) do not.
-  const passes = (bundle.passes || []).filter((p) => !/^leak-/.test(p.label));
+  const { isLeakPass } = require("../../model/evidence");
+  const passes = (bundle.passes || []).filter((p) => !isLeakPass(p, bundle));
   const primary = primaryOf(bundle);
   const target = parseUrl(bundle.scan.target) || { hostname: "", protocol: "https:" };
   const fp = makeFirstParty(target.hostname, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);

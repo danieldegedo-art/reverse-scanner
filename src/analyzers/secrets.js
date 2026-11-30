@@ -29,8 +29,12 @@ function collectHits(bundle) {
 
 function ownCredIndex(bundle) {
   const own = new Map(), guestOwn = new Map();
+  // By pass STATE, so a session token seen on a crawl page or re-scan is still
+  // the operator's own credential (it was reported as "embedded" before).
+  const { passRole } = require("../model/evidence");
   for (const p of bundle.passes) for (const c of p.evidence.ownCreds || []) {
-    const m = /^session/.test(p.label) ? own : /^guest/.test(p.label) ? guestOwn : null;
+    const role = passRole(p, bundle);
+    const m = role.kind === "leak" ? null : role.state === "session" ? own : guestOwn;
     if (m && !m.has(c.fp)) m.set(c.fp, { where: c.where, pass: p.label });
   }
   return { own, guestOwn };
@@ -38,6 +42,8 @@ function ownCredIndex(bundle) {
 
 function run(view) {
   const bundle = view.bundle;
+  const { passRole } = require("../model/evidence");
+  const stateOfLabel = (label) => { const p = bundle.passes.find((x) => x.label === label); return p ? passRole(p, bundle).state : null; };
   const fpHost = makeFirstParty(bundle.scan.target, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
   const { own, guestOwn } = ownCredIndex(bundle);
   const merged = patterns.sortFindings(patterns.dedupe(collectHits(bundle)));
@@ -64,7 +70,7 @@ function run(view) {
       provenance = "third-party script (out of scope: " + Array.from(new Set(hosts)).slice(0, 3).join(", ") + ")";
       tags.push("third-party / out of scope");
     }
-    if (f.patternId === "jwt" && f.passes && f.passes.some((p) => /^guest/.test(p)) && f.passes.some((p) => /^session/.test(p))) tags.push("same token in guest and session: not user-bound");
+    if (f.patternId === "jwt" && f.passes && f.passes.some((p) => stateOfLabel(p) === "guest") && f.passes.some((p) => stateOfLabel(p) === "session")) tags.push("same token in guest and session: not user-bound");
     if (f.publicByDesign || f.confidence === "informational") tags.push("publicByDesign");
     const conf = f.confidence === "confirmed" ? "confirmed" : f.confidence === "suspected" ? "unverified" : "confirmed";
     out.push({ merged: Object.assign({}, f, { provenance, severity, tags }), finding: makeFinding({

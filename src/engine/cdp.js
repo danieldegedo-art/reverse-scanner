@@ -16,11 +16,15 @@ function withTimeout(p, ms, fallback) {
   ]);
 }
 
+// The timeout timer is cleared once the command answers (thousands of CDP
+// calls per pass would otherwise keep thousands of live timers).
 function cdpSend(dbg, method, params, timeoutMs, sessionId) {
+  let t;
   return Promise.race([
     Promise.resolve().then(() => (sessionId ? dbg.sendCommand(method, params || {}, sessionId) : dbg.sendCommand(method, params || {})))
-      .catch((e) => ({ __error: e && e.message || String(e) })),
-    new Promise((r) => setTimeout(() => r({ __timeout: true }), timeoutMs || 8000)),
+      .catch((e) => ({ __error: e && e.message || String(e) }))
+      .finally(() => clearTimeout(t)),
+    new Promise((r) => { t = setTimeout(() => r({ __timeout: true }), timeoutMs || 8000); }),
   ]);
 }
 

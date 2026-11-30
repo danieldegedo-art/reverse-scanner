@@ -104,10 +104,15 @@ function createSessionManager(stateDir, box) {
       const kdir = path.join(stateDir, "keys");
       const f = path.join(kdir, "install-salt.enc");
       if (box.persistent) {
-        try { if (fs.existsSync(f)) return { salt: Buffer.from(box.decrypt(fs.readFileSync(f)), "hex"), stable: true }; } catch (e) {}
+        // An existing salt that no longer decrypts (keychain reset) is replaced,
+        // and that is reported: every fingerprint changes from here on.
+        let rotated = false;
+        if (fs.existsSync(f)) {
+          try { return { salt: Buffer.from(box.decrypt(fs.readFileSync(f)), "hex"), stable: true, rotated: false }; } catch (e) { rotated = true; }
+        }
         const salt = crypto.randomBytes(32);
-        try { fs.mkdirSync(kdir, { recursive: true }); fs.writeFileSync(f, box.encrypt(salt.toString("hex"))); fs.chmodSync(f, 0o600); return { salt, stable: true }; } catch (e) {}
-        return { salt, stable: false };
+        try { fs.mkdirSync(kdir, { recursive: true }); fs.writeFileSync(f, box.encrypt(salt.toString("hex"))); fs.chmodSync(f, 0o600); return { salt, stable: !rotated, rotated }; } catch (e) {}
+        return { salt, stable: false, rotated };
       }
       return { salt: crypto.randomBytes(32), stable: false };
     },

@@ -5,16 +5,20 @@
 // must say so instead of silently presenting them as authenticated.
 
 const { makeFinding } = require("../model/finding");
-const { loginVerdict, sessionApplied } = require("../model/evidence");
+const { loginVerdict, sessionAppliedTo, passRole } = require("../model/evidence");
 
 function run(view) {
   const b = view.bundle;
   const findings = [];
   const verdicts = {};
-  b.passes.forEach((p, i) => {
+  // Every pass that ran in a session state (each named session, its crawl
+  // pages and re-scans), not just the first one: a logged-out 2nd or 3rd
+  // session would otherwise feed tier comparisons as if authenticated.
+  b.passes.forEach((p) => {
     const v = loginVerdict(p.evidence.dom);
     verdicts[p.label] = v;
-    const isSession = i === 0 && sessionApplied(b);
+    const role = passRole(p, b);
+    const isSession = role.state === "session" && role.kind !== "leak" && sessionAppliedTo(p);
     if (isSession && v.verdict === "logged-out") {
       findings.push(makeFinding({
         analyzer: "session-verdict@1", rule: "auth.session-looks-logged-out", category: "auth", severity: "medium", confidence: "inferred", passes: [p.label],

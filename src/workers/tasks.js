@@ -26,13 +26,48 @@ function storeFor(root) {
   return stores.get(root);
 }
 
-function hashes(text) {
-  const buf = Buffer.from(text, "utf-8");
+function hashes(text, buf) {
+  const b = buf || Buffer.from(text, "utf-8");
   return {
-    sha256: crypto.createHash("sha256").update(buf).digest("hex"),
-    sri384: "sha384-" + crypto.createHash("sha384").update(buf).digest("base64"),
-    size: buf.length,
+    sha256: crypto.createHash("sha256").update(b).digest("hex"),
+    sri384: "sha384-" + crypto.createHash("sha384").update(b).digest("base64"),
+    size: b.length,
   };
+}
+
+// Unkeyed hashes are kept only for CODE and static assets (SRI, retire.js,
+// script inventories, diffs need them to be comparable everywhere). Any other
+// body (documents, API JSON, text) gets a keyed HMAC instead: an unkeyed hash
+// of a small personal response is a dictionary oracle (an e-mail in a /me
+// body was recovered from its sha256 in 22 ms). The key is the per-install
+// salt when one is set, else a per-run random key.
+const RUN_KEY = crypto.randomBytes(32);
+function isCodeKind(mime, url, resourceType) {
+  if (/^(script|stylesheet|font|image|media|manifest)$/.test(resourceType || "")) return true;
+  if (/(javascript|ecmascript|css|wasm|font\/|image\/|manifest\+json|source-?map)/i.test(mime || "")) return true;
+  return /\.(m?js|css|wasm|woff2?|ttf|otf|png|jpe?g|gif|webp|svg|ico|map)(\?|$)/i.test(url || "") && !/(json|html|text\/plain)/i.test(mime || "");
+}
+function bodyHashes(text, buf, code) {
+  const b = buf || Buffer.from(text, "utf-8");
+  if (code) return Object.assign(hashes(null, b), { hmac: null });
+  const key = currentSalt ? Buffer.from(currentSalt, "hex") : RUN_KEY;
+  return { sha256: null, sri384: null, hmac: "hmac-sha256:" + crypto.createHmac("sha256", key).update("rs.body/1|").update(b).digest("hex").slice(0, 32), size: b.length };
+}
+
+// Stored JS never carries an inline (data:) source map: the map can hold
+// secrets base64-encoded where the scrubber cannot see them. The comment is
+// replaced by a marker; the map itself is analyzed, never stored inline.
+function stripInlineMaps(text) {
+  return String(text).replace(/(\/\/[#@]\s*sourceMappingURL=|\/\*[#@]\s*sourceMappingURL=)data:[^\s*'"]{0,50000000}/g, (m, pre) => pre + "[[RS:inline-map:" + crypto.createHash("sha256").update(m).digest("hex").slice(0, 16) + "]]");
+}
+
+// May this code body be written to the blob store? Personal or private
+// responses are never stored (only their hash and metadata are kept).
+function storeAdmission(t, out) {
+  if (out.jsonp) return "JSONP (user data wrapped in a callback)";
+  if (out.pii && Object.keys(out.pii).some((k) => /^(email|phone|iban|card|ssn)$/.test(k) && out.pii[k] > 0)) return "contains personal data (" + Object.keys(out.pii).join(", ") + ")";
+  if (t.sessionPass && /\b(private|no-store)\b/i.test(String(t.cacheControl || ""))) return "private / no-store response in a session pass";
+  return null;
 }
 
 function stripSpans(hits) { return hits.map((h) => { const c = Object.assign({}, h); delete c.span; return c; }); }
@@ -110,15 +145,23 @@ function runTask(t) {
     return { content: r.out, mem: r.mem };
   }
   if (t.op === "sourcemap") {
-    const h = hashes(text);
+    const h = Object.assign(hashes(text), { hmac: null });
     const r = analyzeMap(text, t.label);
     let stored = false;
     const store = storeFor(t.storeRoot);
     if (store) { try { stored = store.put(h.sha256, scrub(text, secrets.scanText(text, t.label, { spans: true, kind: "json" }))); } catch (e) {} }
     return Object.assign({}, h, r, { stored });
   }
-  // op === "body"
-  const h = hashes(text);
+  // op === "body". Base64 bodies arrive as bytes: hashes cover the wire
+  // bytes; text bodies were already decoded by Chromium (hash basis: UTF-8).
+  const buf = t.b64 ? Buffer.from(String(t.b64), "base64") : null;
+  const bodyText = buf ? buf.toString("utf-8") : text;
+  return runBody(t, bodyText, buf);
+}
+
+function runBody(t, text, buf) {
+  const code = isCodeKind(t.mime, t.url, t.resourceType);
+  const h = Object.assign(bodyHashes(text, buf, code), { hashBasis: buf ? "wire bytes" : "decoded text (UTF-8)" });
   const isJs = /javascript|ecmascript/i.test(t.mime || "") || /\.m?js(\?|$)/i.test(t.url || "");
   const isCss = /css/i.test(t.mime || "");
   const isJson = /json/i.test(t.mime || "");
@@ -141,7 +184,7 @@ function runTask(t) {
       out.sourceMapRef = "data:[inline]";
       const d = decodeDataUri(ref, 15 * 1024 * 1024);
       if (d.ok) {
-        const m = analyzeMap(d.text, "sourcemap:inline(" + t.label.slice(0, 120) + ")");
+        const m = analyzeMap(d.text, "sourcemap:inline(" + String(t.label || t.url || "").slice(0, 120) + ")");
         out.inlineMap = { bytes: d.bytes, sourceCount: m.sourceCount, sampleSources: m.sampleSources, sourcePaths: m.sourcePaths, secretsFound: m.hits.length, error: m.error, inventory: m.inventory, static: m.static };
         out.hits.push(...m.hits);
       } else out.inlineMap = { error: d.error, bytes: 0, sourceCount: null, sampleSources: [], secretsFound: 0 };
@@ -166,11 +209,13 @@ function runTask(t) {
     } catch (e) { out.content = { error: String(e && e.message || e).slice(0, 160) }; }
   }
   const store = storeFor(t.storeRoot);
-  if (store && storable(t.mime, t.kind)) {
-    try { out.stored = store.put(h.sha256, scrub(text, raw)); } catch (e) { out.storeError = e.message; }
+  if (store && storable(t.mime, t.kind) && h.sha256) {
+    const refuse = storeAdmission(t, out);
+    if (refuse) out.storeSkipped = refuse;
+    else { try { out.stored = store.put(h.sha256, stripInlineMaps(scrub(text, raw))); } catch (e) { out.storeError = e.message; } }
   }
   if (out.sourceMapRef && out.sourceMapRef !== "data:[inline]" && /^https?:/i.test(out.sourceMapRef)) out.sourceMapRefRedacted = redactUrl(out.sourceMapRef);
   return out;
 }
 
-module.exports = { runTask, scrub, analyzeMap, analyzeJs, hashes };
+module.exports = { runTask, scrub, analyzeMap, analyzeJs, hashes, bodyHashes, isCodeKind, stripInlineMaps, storeAdmission };

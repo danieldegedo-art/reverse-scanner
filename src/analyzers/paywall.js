@@ -234,13 +234,36 @@ function cacheVerdict(r) {
   return { cacheControl: cc || null, vary: vary || null, sharedCacheable: !!shared, varyCookie, cdnHit: hit || age > 0, age };
 }
 
+// Channels of the guest pass that were NOT fully observed. A "no leak" or
+// "server-side enforced" verdict rests on absence, so it needs complete
+// coverage to be CONFIRMED.
+function guestCoverageGaps(guest) {
+  if (!guest) return ["no guest pass"];
+  const e = guest.evidence || {};
+  const gaps = [];
+  const bs = e.bodyStats || {};
+  if (bs.skippedCap) gaps.push(bs.skippedCap + " response bod" + (bs.skippedCap === 1 ? "y" : "ies") + " skipped by caps");
+  if (bs.failed) gaps.push(bs.failed + " body fetch(es) failed");
+  if (bs.truncated) gaps.push(bs.truncated + " bod" + (bs.truncated === 1 ? "y" : "ies") + " truncated");
+  const reqs = e.requests || [];
+  const notCaptured = reqs.filter((r) => /^(document|xhr|fetch|other)$/.test(r.resourceType || "") && r.status && r.status < 400 && !r.bodyCaptured && !/no body/.test(String(r.bodyStatus || ""))).length;
+  if (notCaptured) gaps.push(notCaptured + " document/API response(s) without a captured body");
+  const ws = (e.channels || []).filter((c) => ((c.received || 0) + (c.sent || 0)) > 0).length; // every channel is a WebSocket or EventSource
+  if (ws) gaps.push(ws + " WebSocket/EventSource channel(s) (payload text is not measured)");
+  if (e.passError) gaps.push("the guest pass ended early (" + e.passError + ")");
+  const caps = (e.capLedger || []).filter((c) => c.dropped > 0 && /bod/i.test(c.name));
+  if (caps.length && !bs.skippedCap) gaps.push(caps.map((c) => c.name).join(", ") + " caps hit");
+  return gaps;
+}
+
 // ------------------------------------------------------------- main
 function run(view) {
   const bundle = view.bundle;
   const passes = bundle.passes || [];
-  const statePasses = passes.filter((p) => !/^(leak|crawl)-/.test(p.label));
-  const leakPasses = passes.filter((p) => /^leak-/.test(p.label));
-  const guest = guestOf(bundle) || (primaryOf(bundle) && /^guest/.test(primaryOf(bundle).label) ? primaryOf(bundle) : null);
+  const { isStatePass, isLeakPass, passRole } = require("../model/evidence");
+  const statePasses = passes.filter((p) => isStatePass(p, bundle));
+  const leakPasses = passes.filter((p) => isLeakPass(p, bundle));
+  const guest = guestOf(bundle) || (primaryOf(bundle) && passRole(primaryOf(bundle), bundle).state === "guest" ? primaryOf(bundle) : null);
   const ov = (bundle.content && bundle.content.overlap) || null;
   const ovOf = (label) => (ov && ov.passes ? ov.passes.find((x) => x.label === label) : null);
   const ref = ov && ov.reference && ov.reference.usable && ov.reference.shingles >= 20 ? ov.reference : null;
@@ -304,7 +327,15 @@ function run(view) {
     if (vis >= 0.8) { enforcement.value = "no gating for the guest (the guest sees " + pct(gL.visible.overlapRef, Rn) + "% of the subscriber text)"; enforcement.status = "CONFIRMED"; }
     else if (enforcement.leakRatio >= 0.8) { enforcement.value = "client-side gated"; enforcement.status = "CONFIRMED"; }
     else if (enforcement.leakRatio >= 0.3) { enforcement.value = "partially client-side (" + pct(enforcement.leakRatio * Rn, Rn) + "% of the subscriber text reaches the guest)"; enforcement.status = "INFERRED"; }
-    else { enforcement.value = "server-side enforced"; enforcement.status = "CONFIRMED"; enforcement.reason = "the guest received at most " + pct((enforcement.leakRatio || 0) * Rn, Rn) + "% of the subscriber text over every observed channel"; }
+    else {
+      // Absence of a leak is only CONFIRMED when the guest pass saw every
+      // channel completely (no body caps / failures, no unmeasured streams).
+      const gaps = guestCoverageGaps(guest);
+      enforcement.value = "server-side enforced";
+      enforcement.status = gaps.length ? "INFERRED" : "CONFIRMED";
+      enforcement.reason = "the guest received at most " + pct((enforcement.leakRatio || 0) * Rn, Rn) + "% of the subscriber text over every observed channel" + (gaps.length ? "; capped at INFERRED because these guest channels were not fully observed: " + gaps.join("; ") : "");
+      enforcement.unobserved = gaps;
+    }
   } else if (gL) {
     // No subscriber reference: within-guest accounting only (capped at INFERRED).
     enforcement.channels = channelsOf(gOv, gL);
@@ -371,7 +402,7 @@ function run(view) {
 
   // ---- caching risk (C7) ----
   const caching = { value: null, status: "UNKNOWN", reason: null, responses: [] };
-  const sessionPasses = statePasses.filter((p) => /^session/.test(p.label));
+  const sessionPasses = statePasses.filter((p) => passRole(p, bundle).state === "session");
   if (!sessionPasses.length) caching.reason = "no session state - personalized/premium responses cannot be identified";
   else {
     const premium = [];
@@ -418,7 +449,12 @@ function run(view) {
     if (/^no gating/.test(enforcement.value)) { leak.value = "not applicable (no gating observed for the guest)"; leak.status = "CONFIRMED"; }
     else if (max >= 0.8) { leak.value = pct(max * Rn, Rn) + "% of the subscriber text reaches a guest via " + leak.channels.filter((c) => c.ratio >= 0.8).map((c) => c.name).join(", "); leak.status = "CONFIRMED"; }
     else if (max >= 0.3) { leak.value = "partial: up to " + pct(max * Rn, Rn) + "% of the subscriber text reaches a guest via " + leak.channels.map((c) => c.name).join(", "); leak.status = "CONFIRMED"; }
-    else { leak.value = "no leak observed (" + pct((enforcement.leakRatio || 0) * Rn, Rn) + "% max over " + (enforcement.channels.length + leakChannels.length) + " channel(s))"; leak.status = "CONFIRMED"; }
+    else {
+      const gaps = guestCoverageGaps(guest);
+      leak.value = "no leak observed (" + pct((enforcement.leakRatio || 0) * Rn, Rn) + "% max over " + (enforcement.channels.length + leakChannels.length) + " channel(s))";
+      leak.status = gaps.length ? "INFERRED" : "CONFIRMED";
+      if (gaps.length) leak.reason = "capped at INFERRED: not every guest channel was fully observed (" + gaps.join("; ") + ")";
+    }
   } else {
     if (enforcement.value === "client-side gated") { leak.value = "text delivered to the guest but hidden (" + (enforcement.hiddenDelivered || 0) + " shingle(s))"; leak.status = "INFERRED"; leak.reason = "capped at INFERRED: no subscriber session as reference"; }
     else { leak.value = "no leak observed for the guest"; leak.status = "INFERRED"; leak.reason = "capped at INFERRED: no subscriber session as reference"; }
@@ -518,4 +554,4 @@ function run(view) {
   };
 }
 
-module.exports = { run, detectVendors, wallAt, cacheVerdict, structuredData };
+module.exports = { run, detectVendors, wallAt, cacheVerdict, structuredData, guestCoverageGaps };
