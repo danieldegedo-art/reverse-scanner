@@ -18,6 +18,7 @@
 
 const { redactUrl, redactedTag, valueShape } = require("./mask");
 const { extractPostKeys } = require("../shared/capture-helpers");
+const { redactFreeText } = require("./mask");
 const { guardValue } = require("./guard");
 const { scrubSecrets } = require("../analyzers/secrets/patterns");
 
@@ -238,10 +239,10 @@ function redactCdpEvent(method, params) {
     }
     case "Log.entryAdded": {
       const e = p.entry || {};
-      return { entry: { source: e.source, level: e.level, text: scrubSecrets(String(e.text || "").slice(0, 300)), url: e.url ? redactUrl(e.url) : null, lineNumber: e.lineNumber, networkRequestId: e.networkRequestId, workerId: e.workerId, category: e.category } };
+      return { entry: { source: e.source, level: e.level, text: redactFreeText(e.text, 300), textLength: String(e.text || "").length, url: e.url ? redactUrl(e.url) : null, lineNumber: e.lineNumber, networkRequestId: e.networkRequestId, workerId: e.workerId, category: e.category } };
     }
     case "Audits.issueAdded":
-      return { issue: { code: p.issue && p.issue.code, details: deepRedact(p.issue && p.issue.details, 0) } };
+      return { issue: { code: p.issue && p.issue.code, details: redactIssueDetails(p.issue && p.issue.details, 0) } };
     case "Network.reportingApiReportAdded":
     case "Network.reportingApiReportUpdated": {
       const r = p.report || {};
@@ -269,16 +270,37 @@ function redactCdpEvent(method, params) {
     case "Page.frameAttached":
       return Object.assign({}, p, { stack: redactCallFrames(p.stack) });
     case "Page.javascriptDialogOpening":
-      return Object.assign({}, p, { url: redactUrl(p.url), message: guardValue(String(p.message || "").slice(0, 200)), defaultPrompt: undefined });
+      return Object.assign({}, p, { url: redactUrl(p.url), message: redactFreeText(p.message, 200), defaultPrompt: undefined });
     default:
       return deepRedact(p, 0);
   }
 }
 
-// Generic fallback: redact URL-ish fields and guard every string.
+// Browser issue details (Audits): structure kept; the raw Set-Cookie line of
+// a cookie issue is reduced to its attributes; URL fields are redacted;
+// enum-like strings stay; any other text goes through the free-text redactor.
+function redactIssueDetails(v, depth) {
+  if (depth > 8 || v == null) return v;
+  if (Array.isArray(v)) return v.slice(0, 50).map((x) => redactIssueDetails(x, depth + 1));
+  if (typeof v !== "object") return typeof v === "string" ? redactFreeText(v, 300) : v;
+  const out = {};
+  for (const k of Object.keys(v)) {
+    const val = v[k];
+    if (typeof val === "string") {
+      if (/^(rawCookieLine|cookieLine|setCookieLine)$/i.test(k)) out[k] = redactSetCookieLine(val);
+      else if (/(^|[a-z])(url|URL|Url|origin|Origin)$/.test(k)) out[k] = redactUrl(val);
+      else if (/^[A-Za-z][A-Za-z0-9_.-]{0,60}$/.test(val)) out[k] = val;
+      else out[k] = redactFreeText(val, 300);
+    } else if (k === "cookie" && val && typeof val === "object") out[k] = { name: val.name != null ? guardValue(String(val.name).slice(0, 128)) : undefined, domain: val.domain, path: val.path };
+    else out[k] = redactIssueDetails(val, depth + 1);
+  }
+  return out;
+}
+
+// Generic fallback: redact URL-ish fields; any other text is free text.
 function deepRedact(v, depth) {
   if (depth > 8 || v == null) return v;
-  if (typeof v === "string") return guardValue(v.length > 4000 ? v.slice(0, 4000) : v);
+  if (typeof v === "string") return /^[A-Za-z][A-Za-z0-9_.:-]{0,80}$/.test(v) ? v : redactFreeText(v, 4000);
   if (Array.isArray(v)) return v.slice(0, 500).map((x) => deepRedact(x, depth + 1));
   if (typeof v === "object") {
     const out = {};
@@ -295,9 +317,25 @@ function deepRedact(v, depth) {
 
 // Redact the in-page DOM scan result. Raw inline-script contents and storage
 // values are removed here (they are secret-scanned by the body worker first).
-function redactDomResult(dom) {
+// Page text is the most personal part of a DOM scan: titles, headings and
+// link texts of logged-in pages hold names and e-mails, headings below a wall
+// are article text. Counts and lengths are kept; text only where it is public
+// page chrome (guest passes), through the free-text redactor. Session passes
+// keep no page text at all (opts.session).
+function redactDomResult(dom, opts) {
   if (!dom || typeof dom !== "object") return dom;
+  const o = opts || {};
   const d = JSON.parse(JSON.stringify(dom));
+  const textOf = (t, max) => (t == null ? t : o.session ? "[text:len=" + String(t).length + "]" : redactFreeText(String(t), max || 160));
+  if (d.title != null) d.title = textOf(d.title, 160);
+  if (d.headings && d.headings.samples) {
+    const s = {};
+    for (const [k, arr] of Object.entries(d.headings.samples)) s[k] = o.session || k !== "h1" ? [] : (arr || []).slice(0, 3).map((t) => textOf(t, 120));
+    d.headings.samples = s;
+  }
+  if (d.links && Array.isArray(d.links.sample)) d.links.sample = d.links.sample.map((l) => ({ href: l.href, textLength: l.text ? String(l.text).length : 0, rel: l.rel || null }));
+  if (Array.isArray(d.iframes)) d.iframes = d.iframes.map((f) => Object.assign({}, f, { title: f.title ? textOf(f.title, 80) : f.title }));
+  if (d.authUi && d.authUi.samples) d.authUi.samples = {};
   if (d.location) { d.location.href = redactUrl(d.location.href); d.location.origin = redactUrl(d.location.origin); delete d.location.pathname; }
   if (d.referrer) d.referrer = redactUrl(d.referrer);
   if (d.links && Array.isArray(d.links.sample)) d.links.sample = d.links.sample.map((l) => Object.assign({}, l, { href: redactUrl(l.href) }));
@@ -314,7 +352,7 @@ function redactDomResult(dom) {
     d.storageShapes = d.storageValues.map((e) => ({ kind: e.kind, key: guardValue(String(e.key).slice(0, 200)), length: String(e.value).length, shape: valueShape(e.value) }));
     delete d.storageValues;
   }
-  if (d.meta) for (const k of Object.keys(d.meta)) d.meta[k] = /url|image/i.test(k) ? redactUrl(d.meta[k]) : guardValue(String(d.meta[k]));
+  if (d.meta) for (const k of Object.keys(d.meta)) d.meta[k] = /url|image/i.test(k) ? redactUrl(d.meta[k]) : /^(generator|robots|viewport|referrer|theme-color|og:type|twitter:card|content-type|application-name)$/i.test(k) ? guardValue(String(d.meta[k]).slice(0, 200)) : textOf(d.meta[k], 160);
   if (d.storage) for (const k of ["localStorageKeys", "sessionStorageKeys", "documentCookieNames"]) if (Array.isArray(d.storage[k])) d.storage[k] = d.storage[k].map((x) => guardValue(String(x).slice(0, 200)));
   return d;
 }

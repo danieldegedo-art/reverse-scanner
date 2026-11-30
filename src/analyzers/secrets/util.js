@@ -34,15 +34,18 @@ function fingerprint(value) {
 
 // ---- Redaction -------------------------------------------------------------
 
+// A masked value shows only what is structural and public: the documented
+// prefix of a known token type ("sk_live_", "ghp_", "AKIA", "eyJ") and the
+// length. Anything else (passwords, generic secrets) shows the length only:
+// even 4 leading characters of a short secret narrow it down too much.
+const STRUCT_PREFIX = /^(sk_(?:live|test)_|pk_(?:live|test)_|rk_(?:live|test)_|whsec_|sk-(?:proj-|ant-(?:api\d\d-)?|svcacct-)?|AKIA|ASIA|AGPA|AIDA|AROA|gh[pousr]_|github_pat_|glpat-|xox[baprse]-|xapp-|SG\.|sq0(?:atp|csp)-|npm_|pypi-|AIza|eyJ|key-|shp(?:at|ss|ca|pa)_|dop_v1_|hf_|gsk_|r8_|pplx-|nvapi-|sntrys_|lin_api_|ATATT|xai-)/;
 function maskValue(value) {
   if (value == null) return "(none)";
   const v = String(value);
   const len = v.length;
-  if (len <= 8) return "•".repeat(Math.max(4, len)) + " (len=" + len + ")";
-  // Values under 20 characters lose the tail (too few characters remain hidden).
-  const head = v.slice(0, 4);
-  const tail = len >= 20 ? v.slice(-2) : "";
-  return head + "…" + tail + " (len=" + len + ")";
+  const m = len >= 12 ? STRUCT_PREFIX.exec(v) : null;
+  if (m) return m[1] + "… (len=" + len + ")";
+  return "•••• (len=" + len + ")";
 }
 
 const KNOWN_PREFIX = /^(sk_|pk_|rk_|sk-|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|SG\.|sq0(atp|csp)-|npm_|AIza|eyJ|key-|whsec_)/;

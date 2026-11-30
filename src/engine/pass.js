@@ -30,7 +30,7 @@ const backstop = require("./backstop");
 const { Journal } = require("../store/journal");
 const { createCollectors, finalizeAll } = require("../collectors");
 const { redactCdpEvent, redactDomResult } = require("../redact/ingest");
-const { redactUrl } = require("../redact/mask");
+const { redactUrl, redactFreeText } = require("../redact/mask");
 const { extractPostKeys } = require("../shared/capture-helpers");
 const { DOMSCAN_SOURCE } = require("../collectors/inpage/domscan");
 const { GLOBALS_PROBE_SOURCE } = require("../collectors/inpage/globals-probe");
@@ -105,7 +105,11 @@ function reduceValue(base, value) {
   const v = value == null ? "" : String(value);
   const shape = valueShape(v);
   const out = Object.assign({}, base, { length: v.length, shape, fp: fingerprint("storage|" + v) });
-  if (shape === "number" && v.length <= 12) out.num = Number(v);
+  // Numbers stay readable only when they look like counters (meters across
+  // loads): at most 4 digits, or a counter-named key. Longer numbers are IDs
+  // or phone numbers.
+  const name = String(base.key || base.name || "");
+  if (shape === "number" && (v.replace(/^-/, "").length <= 4 || (/(count|counter|views?|visits?|meter|remaining|left|limit|quota|articles?|reads?|clicks?|page|step|level|attempts?)/i.test(name) && v.length <= 9))) out.num = Number(v);
   else if (shape === "boolean") out.bool = /^true$/i.test(v);
   return out;
 }
@@ -286,7 +290,10 @@ async function runPass(ctx, spec) {
     ? require("./chargeguard").install(ses, (b) => { emit("rs.chargeGuard", { rule: b.rule, method: b.method, url: redactUrl(b.url), resourceType: b.resourceType }); ctx.progress("Charge guard blocked " + b.method + " " + redactUrl(b.url) + " (" + b.rule + ")", "warn"); })
     : null;
   emit("rs.chargeGuardState", { enabled: !!(guard && guard.ok), requested: !!spec.record, off: !!(spec.record && spec.record.chargeGuard === false), error: guard && !guard.ok ? guard.error : null });
-  netlogHandle = caps.netLog === false ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
+  // The Chromium net log (full URLs) is OFF unless explicitly enabled: the
+  // per-request CDP / webRequest ledger covers coverage, and a crash used to
+  // leave the raw log on disk.
+  netlogHandle = caps.netLog !== true ? null : await backstop.startNetLog(ses, path.join(ctx.scanDir.passDir(label), "netlog.raw.json"), caps.netLogMaxBytes);
   onCookie = (_e, cookie, cause, removed) => emit("rs.cookieChange", { name: String(cookie.name).slice(0, 128), domain: cookie.domain, path: cookie.path, cause, removed: !!removed, httpOnly: !!cookie.httpOnly, secure: !!cookie.secure, sameSite: cookie.sameSite, session: !!cookie.session, valueLength: String(cookie.value || "").length });
   ses.cookies.on("changed", onCookie);
 
@@ -517,7 +524,7 @@ async function runPass(ctx, spec) {
   win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
     if (++consoleCount > MAX_CONSOLE) return;
     scanForSecrets(message, "[" + label + "] console message");
-    emit("rs.console", { level, text: scrubSecrets(String(message || "").slice(0, 160)), source: sourceId ? redactUrl(sourceId) : null, line });
+    emit("rs.console", { level, text: redactFreeText(message, 160), textLength: String(message || "").length, source: sourceId ? redactUrl(sourceId) : null, line });
   });
 
   // Mutation-timeline observer: injected as soon as the main frame commits.
@@ -601,8 +608,13 @@ async function runPass(ctx, spec) {
     return { ok: true, targets };
   };
 
+  // Screenshots of logged-in pages can show names, e-mails and account data:
+  // off by default in session passes (caps.sessionScreenshots opts in, and
+  // then the image is pixelated to 160 px so text cannot be read).
+  const sessionShots = !!useSession && caps.sessionScreenshots === true;
   const shoot = async (when) => {
     if (!attached || caps.screenshots === false) return;
+    if (useSession && !sessionShots) { emit("rs.screenshot", { when, ok: false, skipped: true, error: "not taken: session pass (screenshots of logged-in pages are off by default)" }); return; }
     // 320 px wide JPEG of the viewport: shows layout, overlays and walls; text
     // is not legible. Electron's capturePage() is used instead of CDP
     // Page.captureScreenshot, whose clip/scale path can abort the Electron 28
@@ -628,7 +640,7 @@ async function runPass(ctx, spec) {
       try { img = await withTimeout(win.webContents.capturePage(undefined, { stayHidden: true }), 5000, null); err = null; } catch (e) { err = e.message; img = null; }
     }
     if (!img || img.isEmpty()) { emit("rs.screenshot", { when, ok: false, error: err || (img ? "empty image" : "timeout") }); return; }
-    const small = img.resize({ width: 320, quality: "good" });
+    const small = sessionShots ? img.resize({ width: 32, quality: "good" }).resize({ width: 160, quality: "good" }) : img.resize({ width: 320, quality: "good" });
     const buf = small.toJPEG(40);
     const size = small.getSize();
     const sha = crypto.createHash("sha256").update(buf).digest("hex");
@@ -678,7 +690,7 @@ async function runPass(ctx, spec) {
           try { mapRefs.push({ requestId: null, ref: new URL(ref, (dom.location && dom.location.href) || targetUrl).href, via: "inline script", from: redactUrl((dom.location && dom.location.href) || targetUrl) }); } catch (e) {}
         }
       }
-      emit("rs.dom", { step: i, result: redactDomResult(dom) });
+      emit("rs.dom", { step: i, result: redactDomResult(dom, { session: !!useSession }) });
     }
     step("domscan" + sfx, domStatus);
     dom = null;
@@ -852,7 +864,7 @@ async function runPass(ctx, spec) {
       scanned++;
       for (const sc of fd.inlineScripts || []) scanForSecrets(sc.content, "[" + label + "] frame " + redactUrl(job.frame.url) + " inline <script> #" + sc.index, /json/i.test(sc.type || "") ? "json" : "js");
       for (const e of fd.storageValues || []) scanForSecrets(e.value, "[" + label + "] frame " + redactUrl(job.frame.url) + " " + e.kind + "[" + e.key + "]", "storage");
-      emit("rs.frameDom", { sid: job.sid, frameId: job.frame.id, url: redactUrl(job.frame.url), crossProcess: job.sid !== "", result: redactDomResult(fd) });
+      emit("rs.frameDom", { sid: job.sid, frameId: job.frame.id, url: redactUrl(job.frame.url), crossProcess: job.sid !== "", result: redactDomResult(fd, { session: !!useSession }) });
     }
     step("frameScans", failed ? "partial" : "ok", { frames: httpJobs.length, scanned, failed, cap: MAX_FRAME_SCANS });
   }

@@ -699,8 +699,10 @@ function buildReportModel(data) {
     if (rm.length) push("    " + rm.length + " removal(s) of text-bearing subtrees (" + rm.reduce((a, e) => a + (e.chars || 0), 0) + " chars total), first at +" + rm[0].t + " ms");
   } else if (mu) push("  DOM mutation timeline: NOT CAPTURED (observer not readable).");
   const shots = (auth.screenshots || []).filter((x) => x.ok);
-  if (shots.length) push("  Screenshots (320 px wide JPEG of the viewport, text not legible by design): " + shots.map((x) => x.when + "=" + x.sha256.slice(0, 12)).join(", ") + " (store/shots/)");
-  const shotFails = (auth.screenshots || []).filter((x) => !x.ok);
+  if (shots.length) push("  Screenshots (320 px wide JPEG of the viewport; session passes are off by default and pixelated to 160 px when enabled): " + shots.map((x) => x.when + "=" + x.sha256.slice(0, 12)).join(", ") + " (store/shots/)");
+  const shotSkipped = (auth.screenshots || []).filter((x) => !x.ok && x.skipped);
+  if (shotSkipped.length) push("  Screenshots not taken for this session pass (off by default for logged-in pages; opt-in: sessionScreenshots).");
+  const shotFails = (auth.screenshots || []).filter((x) => !x.ok && !x.skipped);
   if (shotFails.length) push("  Screenshots NOT CAPTURED: " + shotFails.map((x) => x.when + " (" + String(x.error || "unknown").slice(0, 80) + ")").join(", "));
   if (auth.env && auth.env.userAgent) push("  User agent presented: " + auth.env.userAgent);
   if (dom.inlineSourceMaps && dom.inlineSourceMaps.length) push("  Inline sourceMappingURL references: " + dom.inlineSourceMaps.map((m) => (m.startsWith("data:") ? "(inline data: URI)" : ru(m))).join(", "));

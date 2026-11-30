@@ -72,6 +72,13 @@ function run(view) {
     analyzer: ANALYZER, rule: "coverage.journal-loss", category: "coverage", severity: "medium", confidence: "unknown",
     title: String(d).slice(0, 240), evidence: [{ t: "step", id: "journal" }], fingerprint: "journal-loss|" + String(d).replace(/\d+/g, "#").slice(0, 80),
   }));
+  if (b.guard && b.guard.piiHits > 0) {
+    findings.push(makeFinding({
+      analyzer: ANALYZER, rule: "coverage.pii-guard", category: "coverage", severity: "high", confidence: "confirmed",
+      title: "PII guard masked " + b.guard.piiHits + " personal value(s) at write time (" + Object.entries(b.guard.piiByKind || {}).map(([k, v]) => k + "=" + v).join(", ") + ") - an upstream redaction gap; outputs remain masked.",
+      evidence: [{ t: "step", id: "guard" }], fingerprint: "pii-guard",
+    }));
+  }
   if (b.guard && b.guard.hits > 0) {
     findings.push(makeFinding({
       analyzer: ANALYZER, rule: "coverage.leak-guard", category: "coverage", severity: "high", confidence: "confirmed",

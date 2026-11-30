@@ -79,7 +79,9 @@ test("capture engine completeness (multi fixture over HTTPS)", { skip, timeout: 
     assert.match(s18, /Screenshots \(320 px wide JPEG/);
     assert.match(s18, /Browser-reported issues \(Audits\)/);
     assert.match(section(r, 2), /Request coverage \(guest-primary\): CDP saw \d+ of \d+ requests/);
-    assert.match(section(r, 2), /Chromium net log \(guest-primary\): \d+ URL request/);
+    // The Chromium net log is off by default since v3 (it held full URLs and a
+    // crash could leave it on disk); coverage comes from CDP vs webRequest.
+    assert.doesNotMatch(section(r, 2), /Chromium net log/);
     assert.ok(server.log.every((e) => !/Electron\//.test(e.headers["user-agent"] || "")), "user agent carries no Electron token");
     assert.strictEqual(server.requestsTo("app.rsfix.test", "/beacon").length, 1, "unload beacon captured (sent during the unload hop)");
     assert.ok(ev.requests.some((q) => /\/beacon/.test(q.url)), "beacon request in the evidence");
@@ -87,7 +89,7 @@ test("capture engine completeness (multi fixture over HTTPS)", { skip, timeout: 
     // nothing secret on disk; raw net log deleted
     const stateDir = path.join(res.userData, "reverse-scanner");
     const files = allFiles(stateDir);
-    assert.ok(!files.some((f) => /netlog\.raw\.json$/.test(f)), "raw net log deleted");
+    assert.ok(!files.some((f) => /netlog\.raw\.json/.test(f)), "no raw net log is ever written");
     for (const f of files) {
       const b = fs.readFileSync(f);
       const text = (/\.gz$/.test(f) ? zlib.gunzipSync(b) : b).toString("utf-8");
