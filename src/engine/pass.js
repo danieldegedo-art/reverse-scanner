@@ -449,7 +449,7 @@ async function runPass(ctx, spec) {
     // Side effect first: a child waiting for the debugger is set up and resumed
     // even if redacting or journaling this event throws.
     if (method === "Target.attachedToTarget") onAttached(mux, sid, prefix, params);
-    emit(method, redactCdpEvent(method, params), sidExtra(sid));
+    emit(method, redactCdpEvent(method, params, { session: !!useSession }), sidExtra(sid));
 
     if (method === "Network.loadingFinished") {
       const rec = net.requests.get(keyOf(sid, params.requestId));
@@ -524,7 +524,9 @@ async function runPass(ctx, spec) {
   win.webContents.on("console-message", (_e, level, message, line, sourceId) => {
     if (++consoleCount > MAX_CONSOLE) return;
     scanForSecrets(message, "[" + label + "] console message");
-    emit("rs.console", { level, text: redactFreeText(message, 160), textLength: String(message || "").length, source: sourceId ? redactUrl(sourceId) : null, line });
+    // Page-authored text: session passes keep its length only (names cannot be
+    // detected by pattern); guest passes keep the redacted text.
+    emit("rs.console", { level, text: useSession ? "[text:len=" + String(message || "").length + "]" : redactFreeText(message, 160), textLength: String(message || "").length, source: sourceId ? redactUrl(sourceId) : null, line });
   });
 
   // Mutation-timeline observer: injected as soon as the main frame commits.

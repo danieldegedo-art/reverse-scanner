@@ -1,8 +1,8 @@
 # Reverse Scanner v2 — Implementation Plan
 
-Status: DRAFT — awaiting your confirmation. Nothing has been changed in the repository.
-Based on six research reports (saved next to this file in `research/`):
-01 gap audit · 02 capture engine (CDP/Electron 28) · 03 paywall detection · 04 secrets & JS static analysis · 05 security posture, payment & privacy · 06 architecture, outputs & testing.
+Status: IMPLEMENTED (M0–M11, commits 0a60d37..df913a2). Superseded by the v3 plan (`docs/V3_PLAN.md`).
+Based on five research reports (saved next to this file in `research/`):
+01 gap audit · 02 capture engine (CDP/Electron 28) · 03 paywall detection · 04 secrets & JS static analysis · 05 security posture, payment & privacy. (A sixth report on architecture, outputs and testing was planned but not written; its topics are covered by `research/v3/`.)
 
 ---
 
@@ -176,7 +176,7 @@ Each milestone ships on its own with all tests green, and gets its own commit.
 **Scripts, DOM and visuals.**
 - Script inventory from `Debugger.scriptParsed`, with pauses disabled. It covers eval'd, injected and worker scripts. Sources are fetched lazily in the deep profile.
 - Stylesheet inventory.
-- Per-frame DOMSnapshot with computed styles, for objective "present but hidden" evidence.
+- Per-frame DOMSnapshot with computed styles, for objective "present but hidden" evidence. *(Not built: per-block visibility is computed by isolated-world scripts, `src/collectors/inpage/textblocks.js`.)*
 - 3–4 timed screenshots.
 - Mutation timeline from an isolated-world observer (when and how the paywall appears).
 

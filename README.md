@@ -73,7 +73,27 @@ cookie-less, max 150 files), and leak channels - a load
 with JavaScript disabled, a load declaring a crawler user agent, and the page's
 own advertised alternates (AMP / feed / print). They need a separate per-site
 authorization tick, record counts only, and every extra request is listed in
-the report.
+the report. Opt-ins are per scan: they are never saved, so every launch starts
+with all of them off, and the authorization ticks clear when the target host
+changes.
+
+Requests the scanner makes itself (robots.txt, metadata files, source maps,
+lazy chunks) go through one gateway: listed before they are sent (so failures
+are listed too), cookie-less unless the operator opts in ("fetch source maps
+with session"), redirects followed only to in-scope hosts, downloads aborted
+at their cap. robots.txt answering 5xx or unreachable means the crawl stops
+(RFC 9309).
+
+Privacy at rest: response bodies are never stored except scrubbed code
+(JavaScript / CSS without inline source maps; JSONP, bodies with personal data
+and private session responses are not stored). Unkeyed SHA-256 / SRI hashes are
+kept for code only; every other body gets a keyed HMAC. URLs are redacted with
+typed tags (`[REDACTED:email:len=9]`, `[REDACTED:uuid-v1:len=36]`, ...), free
+text (console, browser log, dialogs, issue details) goes through one redactor,
+and session passes keep no page text and take no screenshots by default. A
+write-time guard masks secret-shaped values and personal data (e-mail, card,
+IBAN, phone) in every output and reports each hit as a redaction bug. The
+Chromium net log is off by default.
 
 Record Flow (third card in the UI): a visible window opens in the first
 selected session at the start URL; you click through pricing, checkout and
@@ -93,7 +113,8 @@ the page cannot falsify it.
 
 ```sh
 npm test            # unit + end-to-end
-npm run test:unit   # pure logic only (no Electron needed)
+npm run test:unit   # pure logic only (Electron is blocked: test/lib/no-electron.js)
+RS_COVERAGE=1 node test/run.js unit   # with the coverage gate (test/coverage.json, Node >= 22.8)
 npm run test:e2e    # real Electron against local fixture sites
 ```
 
@@ -104,7 +125,12 @@ display the tests run under `xvfb-run`. Each run uses a throwaway userData
 directory, so tests never touch a real saved session.
 
 Golden files live in `test/golden/`; regenerate with `RS_UPDATE=1 npm test` and
-review the diff.
+review the diff. In CI (`CI` set) a missing golden fails, and `RS_REQUIRE_E2E=1`
+turns an unavailable e2e environment into a failure instead of a skip.
+
+The canary sweep (`test/e2e/canary-sweep.test.js`) plants unique fake personal
+data and secrets in every channel of a fixture account page and proves none of
+them appears, in any of 12 encodings, in any file the scanner writes.
 
 Every scan writes a per-scan directory under `<userData>/reverse-scanner/scans/`
 containing `report.txt`, `bundle.json` (versioned evidence + findings) and

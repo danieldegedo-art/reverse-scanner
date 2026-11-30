@@ -11,7 +11,7 @@
  *   src/collectors pure reducers over redacted journal events
  *   src/analyzers  pure analyzers -> findings
  *   src/model      finding/evidence schemas, bundle pipeline
- *   src/report     renderers (txt, json)
+ *   src/report     renderers (txt, json, html, md, sarif, har)
  *   src/redact     redaction at ingest, URL masking, leak guard
  *   src/store      journals, scrubbed code store, scan directories
  *   src/workers    worker pool for raw-body work

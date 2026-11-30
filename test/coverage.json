@@ -15,7 +15,7 @@
     "src/workers/body-worker.js",
     "src/workers/pool.js"
   ],
-  "lines": 86,
-  "branches": 54,
-  "functions": 67
+  "lines": 87,
+  "branches": 56,
+  "functions": 68
 }

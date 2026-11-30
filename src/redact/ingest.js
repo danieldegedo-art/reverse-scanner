@@ -171,8 +171,11 @@ function redactCookieObject(c) {
 }
 
 // Redact one CDP event's params. Returns a NEW params object.
-function redactCdpEvent(method, params) {
+// opts.session: the event comes from a logged-in pass (page-authored text such
+// as dialog messages is then kept as a length only: names are not detectable).
+function redactCdpEvent(method, params, opts) {
   const p = params || {};
+  const session = !!(opts && opts.session);
   switch (method) {
     case "Network.requestWillBeSent": {
       const out = Object.assign({}, p, { request: redactRequest(p.request) });
@@ -270,7 +273,7 @@ function redactCdpEvent(method, params) {
     case "Page.frameAttached":
       return Object.assign({}, p, { stack: redactCallFrames(p.stack) });
     case "Page.javascriptDialogOpening":
-      return Object.assign({}, p, { url: redactUrl(p.url), message: redactFreeText(p.message, 200), defaultPrompt: undefined });
+      return Object.assign({}, p, { url: redactUrl(p.url), message: session ? "[text:len=" + String(p.message || "").length + "]" : redactFreeText(p.message, 200), defaultPrompt: undefined });
     default:
       return deepRedact(p, 0);
   }
