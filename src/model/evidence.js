@@ -239,6 +239,7 @@ function toLegacyData(bundle, facts) {
     content: bundle.content || { overlap: null, leakChannels: [] },
     paywall: f.paywall || null,
     static: f.static || null,
+    jsintel: f.jsintel || null,
     secretStats: f.secretStats || null,
     chunks: bundle.chunks || null,
     posture: f.posture || null,

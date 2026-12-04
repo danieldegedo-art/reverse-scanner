@@ -63,7 +63,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
-  Backend knowledge graph (rs.bkg/1): 5 node(s), 5 edge(s) - Endpoint 2, Host 1, Schema 1, State 1; labels: CONFIRMED 10.
+  Backend knowledge graph (rs.bkg/1): 6 node(s), 6 edge(s) - Endpoint 2, Host 1, Schema 1, Script 1, State 1; labels: CONFIRMED 11, INFERRED 1.
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
@@ -171,6 +171,13 @@ Verify every finding before acting on it.
   Endpoints referenced in JavaScript (static analysis of 2 script source(s); NOT requested by the scanner):
     1 distinct, 0 never observed on the network in this scan
     * GET?  /api/config  (observed)
+
+  JS code intelligence (AST of client code, acorn 8.19.0 + acorn-walk 8.3.5; endpoints found here were NOT requested by the scanner):
+    Scripts: 1 parsed whole; 0.0 s of AST time (scan budget 25 s), script body cap 12 MB
+    API calls decoded from client code: 1 (1 called in this scan, 0 in code only); 0 with a method, 0 with an operation name, 0 with parameter names
+    * GET    /api/config  (called x1)
+          via fetch; method assumed (request default)
+    Richest scripts: news.rsfix.test:<PORT>/static/app.js (1 api, 0 gql)
 
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------

@@ -60,6 +60,7 @@ module.exports = {
   new EventSource("/events");
 </script>
 <script src="/api/user.js?callback=cb"></script>
+<script src="/static/acct-app.js"></script>
 </body></html>`, { "set-cookie": ["prefs=" + Buffer.from(C.email).toString("base64") + "; Path=/", "tok=" + encodeURIComponent(C.email) + "; Path=/; SameSite=None"], "x-user": C.email });
     }
     if (p === "/frame") return html(res, `<!doctype html><html><head><title>${authed ? C.personName : "frame"}</title></head><body>${authed ? C.shortEmail : ""}</body></html>`);
@@ -67,6 +68,15 @@ module.exports = {
       if (!authed) return json(res, { error: "login_required" }, 401);
       return json(res, { id: C.uuid7, oid: C.objectId, email: C.email, name: C.personName, phone: C.phone, iban: C.iban, handle: C.handle, bio: C.article, contacts: { [C.email]: { since: 2020 }, [C.shortEmail]: { since: 2021 } } }, 200, { "x-user": C.email, "cache-control": "private, no-store" });
     }
+    // v3 M5 channel: per-user request code in a script BODY (never executed),
+    // so the AST stage (rs.jsintel) folds canary values into its templates.
+    if (p === "/static/acct-app.js") return js(res, authed ? `function neverCalled(){
+  fetch("/api/u/" + encodeURIComponent(${esc(C.email)}) + "/profile?ref=" + ${esc(C.card)}, { method: "POST", body: JSON.stringify({ email: ${esc(C.email)}, iban: ${esc(C.iban)} }) });
+  fetch("/api/" + ${esc(C.handle)} + "/feed"); fetch("/api/lookup/" + ${esc(C.phone)}); fetch("/api/orders/" + ${esc(C.uuid7)});
+  var c = axios.create({ baseURL: "https://api.rscanary.test/" + ${esc(C.username)} }); c.get("/v1/" + ${esc(C.objectId)});
+  var d = { url: "/api/tokens/" + ${esc(C.jwt)}, method: "GET", query: { token: ${esc(C.stripeKey)} } };
+  const Q = \`query Me($e: String = ${esc(C.email)}) { me(email: ${esc(C.email)}, name: ${esc(C.personName)}) { id } }\`;
+}` : "function neverCalled(){}", { "cache-control": "private" });
     if (p === "/api/user.js") return js(res, "cb(" + JSON.stringify({ email: authed ? C.email : null, name: authed ? C.personName : null }) + ");", { "cache-control": "private" });
     if (p === "/graphql") return json(res, { data: { me: authed ? { email: C.email, name: C.personName } : null } });
     if (p === "/events") {

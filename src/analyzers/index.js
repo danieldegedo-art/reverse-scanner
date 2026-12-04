@@ -27,7 +27,7 @@ const posture = require("./posture");
 // Fact namespaces whose `.graph` (nodes / edges / attrs with claims) the
 // knowledge-graph builder ingests. A decoder analyzer adds its output name
 // here and its entry to ANALYZERS_DECL; it never edits the builder.
-const GRAPH_SOURCES = [];
+const GRAPH_SOURCES = ["jsintel"];
 
 const ANALYZERS_DECL = [
   { id: "auth-context", version: 1, inputs: [], outputs: ["authContext"], run: auth.run },
@@ -38,6 +38,7 @@ const ANALYZERS_DECL = [
   { id: "paywall", version: 1, inputs: [], outputs: ["paywall"], run: paywall.run },
   { id: "posture", version: 1, inputs: ["secrets", "static", "paywall"], outputs: ["posture"], run: posture.run },
   { id: "coverage", version: 1, inputs: [], outputs: [], run: coverage.run },
+  { id: "jsintel", version: 1, inputs: [], outputs: ["jsintel"], run: (view) => require("./jsintel").run(view) },
   { id: "bkg", version: 1, inputs: ["static", "paywall", "posture", "summary", "loginVerdicts"].concat(GRAPH_SOURCES), outputs: ["bkg"], run: (view) => require("./bkg").run(view, GRAPH_SOURCES) },
 ];
 

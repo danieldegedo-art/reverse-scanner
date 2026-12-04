@@ -25,6 +25,9 @@ const DEFAULT_CAPS = {
   // Opt-in lazy-chunk fetching bounds (docs/research/04 section 5).
   lazyChunkMax: 150, lazyChunkTotalBytes: 30 * 1024 * 1024, lazyChunkMaxBytes: 2 * 1024 * 1024, lazyChunkRps: 4, lazyChunkDepth: 2,
   journalMaxBytes: 64 * 1024 * 1024,
+  // v3 M5 JS code intelligence: script bodies are captured up to this size
+  // (the AST stage needs whole bundles); per-scan AST time budget.
+  maxJsBodyBytes: 12 * 1024 * 1024, astBudgetMs: 25000,
 };
 
 function createScanContext(opts) {

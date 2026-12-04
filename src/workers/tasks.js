@@ -167,6 +167,8 @@ function runTask(t) {
     const r = content.analyzeBlocks(t.blocks, { key: t.contentKey });
     return { content: r.out, mem: r.mem };
   }
+  // v3 M5: AST islands stage (second, lazily started worker; ast-sched.js).
+  if (t.op === "ast") return require("../analyzers/js/ast").runAstTask(t);
   if (t.op === "sourcemap") {
     const h = Object.assign(hashes(text), { hmac: null });
     const r = analyzeMap(text, t.label);
