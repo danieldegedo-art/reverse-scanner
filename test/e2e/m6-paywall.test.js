@@ -75,6 +75,11 @@ test("client-side gated article: leak CONFIRMED vs subscriber, vendor, meters, n
     assert.ok(kinds.some((k) => /server-side meter/.test(k) && /viewsLeft|count/.test(k)), kinds.join(" | "));
     assert.ok(kinds.some((k) => /client-side counter/.test(k) && /meter_count/.test(k)), kinds.join(" | "));
     assert.ok(b.findings.some((f) => f.rule === "paywall.meter.client-side"));
+    // Meter rule (v3 M8): counters with a consistent step and a location.
+    const mr = b.facts.meter;
+    assert.ok(mr && mr.counters.some((c) => c.location === "client" && c.consistent && c.step === 1), JSON.stringify(mr));
+    assert.ok(mr.counters.some((c) => c.kind === "api" && c.location === "server"), JSON.stringify(mr && mr.counters));
+    assert.match(res.report, /Meter rule \(inferred from the counters and the wall/);
     // Per-block visibility: hidden text with a reason, wall timing recorded.
     const gl = pw.accounting.find((a) => a.label === "guest").loads[0];
     assert.ok(gl.hiddenWords > 100 && gl.visibleWords < gl.domWords, JSON.stringify(gl));

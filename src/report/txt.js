@@ -307,7 +307,7 @@ function buildReportModel(data) {
   }
 
   push("");
-  renderPaywallSection(push, data.paywall, { leakConfig: scan.config && scan.config.leakChannels });
+  renderPaywallSection(push, data.paywall, { leakConfig: scan.config && scan.config.leakChannels, meter: data.meter });
 
   // ------------------------------- 5. Access states & content loading
   section("5. ACCESS STATES & CONTENT-LOADING (" + (sessionApplied ? "session vs guest" : "guest view only") + ")");

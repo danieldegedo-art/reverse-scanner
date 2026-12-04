@@ -104,6 +104,14 @@ function renderPaywallSection(push, pw, opts) {
     for (const s of m.series.storage.concat(m.series.cookies)) if (!s.changes && nM < 30) { nM++; push("      (" + m.label + ") " + s.key + " = " + s.values.map((v) => v.value).join(" -> ") + " (unchanged)"); }
   }
   if (pw.mechanic && pw.mechanic.reason) push("    note: " + pw.mechanic.reason);
+  const mr = opts && opts.meter && opts.meter.rule;
+  if (mr) {
+    const L = mr.limit || {};
+    push("  Meter rule (inferred from the counters and the wall; v3 M8):");
+    push("    free views before the wall: " + (L.value != null ? L.value : L.atLeast != null ? "at least " + L.atLeast : "NOT DETERMINED") + " [" + (L.status || "UNKNOWN") + "] - " + (L.basis || ""));
+    if (mr.counter) push("    counter: " + mr.counter + " (" + mr.location + "; counts " + (mr.direction || "?") + (mr.step != null ? " by " + mr.step + " per view" : "") + ")" + (mr.location === "client" ? " - kept in the browser: clearing site data resets it" : ""));
+    if (mr.reset) push("    reset: " + (mr.reset.window || "NOT DETERMINED") + " [" + mr.reset.status + "] - " + mr.reset.basis);
+  }
 
   push("  Entitlement / access flags readable by page scripts:");
   if (!(pw.entitlements || []).length) push("    none found (hydration blobs, JSON responses, storage, non-HttpOnly cookies)");
