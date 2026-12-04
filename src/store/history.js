@@ -37,6 +37,12 @@ function findBaseline(root, host, currentId) {
   return null;
 }
 
+// summary.json of earlier scans of a host, oldest first (release cadence).
+function summaries(root, host, excludeId) {
+  const h = String(host).replace(/[^a-z0-9.-]/gi, "_");
+  return scanIds(root).filter((d) => hostOf(d) === h && d !== excludeId).slice(-50).map((id) => readJson(path.join(root, "scans", id, "summary.json"))).filter((s) => s && s.startedAt);
+}
+
 function dirSize(d) {
   let n = 0;
   let ents = []; try { ents = fs.readdirSync(d, { withFileTypes: true }); } catch (e) { return 0; }
@@ -101,4 +107,4 @@ function applyRetention(root, opts) {
   return { deleted, blobsRemoved, bytes: dirSize(path.join(root, "scans")) + dirSize(path.join(root, "store")) };
 }
 
-module.exports = { hostOf, baselines, setBaseline, findBaseline, applyRetention, gcStore, scanIds, dirSize };
+module.exports = { hostOf, baselines, setBaseline, findBaseline, applyRetention, gcStore, scanIds, dirSize, summaries };

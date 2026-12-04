@@ -59,6 +59,11 @@ test("API contract decoded from a Conduit-style app matches the ground truth", {
     assert.strictEqual(oa.openapi, "3.1.0");
     assert.ok(Object.keys(oa.paths).some((p) => /^\/api\/articles\/\{articleSlug\}$/.test(p)), Object.keys(oa.paths).join(", "));
     for (const [p, item] of Object.entries(oa.paths)) for (const [m, op] of Object.entries(item)) assert.ok(op.responses && Object.keys(op.responses).length, p + " " + m + " has responses");
+    // Exports hub (M9): Postman, CycloneDX and the knowledge graph next to the OpenAPI file.
+    const pm = JSON.parse(fs.readFileSync(path.join(res.scanDir, "postman.json"), "utf-8"));
+    assert.ok(pm.item.length && /v2\.1\.0/.test(pm.info.schema));
+    assert.strictEqual(JSON.parse(fs.readFileSync(path.join(res.scanDir, "bom.cdx.json"), "utf-8")).specVersion, "1.7");
+    assert.ok(JSON.parse(fs.readFileSync(path.join(res.scanDir, "bkg.json"), "utf-8")).nodes.length);
     assert.match(res.report, /DECODED API CONTRACT/);
     // Part 0 states the confirmed auth requirement with an evidence citation.
     assert.match(res.report, /0\. DECODED BACKEND/);

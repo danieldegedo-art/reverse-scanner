@@ -48,7 +48,7 @@ function cookies(b) {
   return m;
 }
 
-function diffBundles(base, cur) {
+function diffBundles(base, cur, opts) {
   const out = { baseline: { id: base.scan.id, startedAt: base.scan.startedAt }, current: { id: cur.scan.id, startedAt: cur.scan.startedAt }, endpoints: {}, scripts: {}, headers: [], cookies: {}, findings: {}, pci1161: [] };
   const e0 = endpoints(base), e1 = endpoints(cur);
   const addedAll = Array.from(e1).filter((x) => !e0.has(x)), removedAll = Array.from(e0).filter((x) => !e1.has(x));
@@ -70,6 +70,9 @@ function diffBundles(base, cur) {
   // Semantic backend diff (knowledge graph): new / removed / relabeled nodes.
   if (base.graph && cur.graph) { const { diffGraphs } = require("./bkg"); out.graph = diffGraphs(base.graph, cur.graph); }
   else out.graph = { unavailable: !base.graph ? "baseline has no knowledge graph (older scan)" : "current scan has no knowledge graph" };
+  // Change radar: the semantic events (operations, fields, auth, services,
+  // vendors, technologies, plans, releases) and the release cadence.
+  out.radar = require("./radar").changeRadar(base, cur, { history: opts && opts.history });
   const pay = !!(cur.facts && cur.facts.posture && cur.facts.posture.pageClass && cur.facts.posture.pageClass.payment.length);
   out.paymentPage = pay;
   if (pay) {
@@ -99,6 +102,7 @@ function diffLines(d) {
     g.added.filter((n) => /^(Endpoint|Schema|Service|Channel|Technology|Vendor)$/.test(n.type)).slice(0, 8).forEach((n) => L.push("  + " + redactUrl(n.id)));
     g.removed.filter((n) => /^(Endpoint|Schema|Service|Channel|Technology|Vendor)$/.test(n.type)).slice(0, 8).forEach((n) => L.push("  - " + redactUrl(n.id)));
   } else if (d.graph && d.graph.unavailable) L.push("Backend graph: not compared (" + d.graph.unavailable + ")");
+  if (d.radar) L.push(...require("./radar").radarLines(d.radar));
   L.push("Scripts: +" + d.scripts.added.length + " / -" + d.scripts.removed.length + " / changed content " + d.scripts.changed.length);
   d.scripts.changed.slice(0, 10).forEach((s) => L.push("  ~ " + s.script + " (" + s.before + "... -> " + s.after + "...)"));
   L.push("Security headers changed: " + (d.headers.map((h) => h.header).join(", ") || "none"));
