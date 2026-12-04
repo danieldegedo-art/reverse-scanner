@@ -158,3 +158,12 @@ test("decoder registry: sniff/decode contract, budget, value-free sanitizer; gra
   assert.ok(n && n.label === "CONFIRMED");
   assert.strictEqual(out.facts.bkg.stats.sources.demo, 2);
 });
+
+test("ids: a generalized value is the same parameter under the same prefix elsewhere", () => {
+  const { templatizeObserved } = require("../../src/model/ids");
+  const obs = ["a-one", "b-two", "c-three"].map((s) => ({ method: "GET", host: "x.test", path: "/api/articles/" + s, shapeHash: "sh:1" }))
+    .concat([{ method: "GET", host: "x.test", path: "/api/articles/a-one/comments", shapeHash: "sh:9" }, { method: "GET", host: "x.test", path: "/api/articles/feed", shapeHash: "sh:2" }]);
+  const m = templatizeObserved(obs);
+  assert.strictEqual(m.get("GET x.test/api/articles/a-one/comments"), "GET x.test/api/articles/{article_slug}/comments");
+  assert.ok(!m.has("GET x.test/api/articles/feed"), "an unrelated literal is not swallowed");
+});

@@ -1,0 +1,150 @@
+"use strict";
+
+// API contract decoder (v3 M3). From what the page itself called (all passes
+// except leak channels) plus endpoints found in first-party code, decode the
+// backend's API contract: operations (canonical identity, schema-gated path
+// templates), request / response schemas per status (from value-free shapes),
+// API style, authentication and its enforcement, pagination, rate limits,
+// error envelopes, versioning, caching / idempotency. Output: facts.api
+// (value-free operations; OpenAPI 3.1 and .d.ts are rendered from it) and
+// knowledge-graph claims.
+
+const { endpointKey, templatePath, templatizeObserved } = require("../model/ids");
+const { mergeShapes, shapeHash } = require("../protocols/shapes");
+const C = require("../api/contract");
+const { passRole, isLeakPass } = require("../model/evidence");
+const { parseUrl, makeFirstParty } = require("./derive");
+
+const MAX_OPS = 400;
+const MAX_SAMPLES_PER_OP = 200;
+const API_TYPE = /^(xhr|fetch|eventsource|websocket|other|preflight|ping)$/;
+const API_PATH = /\/(api|graphql|gql|rest|rpc|trpc|v\d+|odata|_next\/data|wp-json)(\/|$)|\.json($|\?)/i;
+
+function sampleOf(p, r, bundle) {
+  const u = parseUrl(r.url);
+  if (!u || !/^https?:$/.test(u.protocol)) return null;
+  const mime = String(r.mimeType || "").toLowerCase();
+  const isApi = API_TYPE.test(r.resourceType || "") || API_PATH.test(u.pathname) || /json|grpc|proto|event-stream|graphql/.test(mime);
+  if (!isApi || /^(script|stylesheet|image|font|media|manifest)$/.test(r.resourceType || "")) return null;
+  if (r.resourceType === "document" || /html/.test(mime)) return null;
+  const role = passRole(p, bundle);
+  return {
+    pass: p.label, state: role.state, requestId: r.requestId,
+    method: String(r.method || "GET").toUpperCase(), host: u.host.toLowerCase(), scheme: u.protocol.replace(":", ""), path: templatePath(u.pathname),
+    query: Array.from(new Set(Array.from(u.searchParams.keys()))).slice(0, 40), status: r.status || null, mime,
+    resourceType: r.resourceType, respShape: r.respShape && r.respShape.shape ? r.respShape.shape : null, respShapeHash: r.respShape ? r.respShape.hash : null,
+    reqShape: r.reqShape && r.reqShape.shape ? r.reqShape.shape : null, reqMime: (r.reqHeaders && r.reqHeaders["content-type"]) || null,
+    reqHeaderNames: (r.reqHeaderNames || []).map((h) => String(h).toLowerCase()), respHeaderNames: (r.respHeaderNames || []).map((h) => String(h).toLowerCase()),
+    respHeaders: r.respHeaders || {}, cookiesSent: r.cookiesSent || [],
+    authScheme: (() => { const az = r.reqHeaders && r.reqHeaders.authorization; const m = az ? /^(\S+)\s/.exec(String(az)) : null; return m ? m[1] : null; })(),
+    postKeys: r.postKeys || [],
+  };
+}
+
+function run(view) {
+  const bundle = view.bundle;
+  const facts = view.facts || {};
+  const target = parseUrl(bundle.scan.target);
+  const fp = makeFirstParty(target ? target.hostname : "", (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const samples = [];
+  for (const p of bundle.passes || []) {
+    if (isLeakPass(p, bundle)) continue;
+    for (const r of p.evidence.requests || []) { const s = sampleOf(p, r, bundle); if (s) samples.push(s); }
+  }
+
+  // Code-attested literals (route strings in first-party JS) are never
+  // merged away by schema-gated templating.
+  const st = facts.static || {};
+  const attested = new Set();
+  for (const e of st.endpoints || []) {
+    const path = (() => { try { return new URL(e.url, "https://x.invalid").pathname; } catch (x) { return null; } })();
+    if (!path) continue;
+    for (const seg of path.split("/")) if (seg && !/\{|\}/.test(seg)) attested.add(seg);
+  }
+  const merges = templatizeObserved(samples.map((s) => ({ method: s.method, host: s.host, path: s.path, shapeHash: s.respShapeHash })), { attested });
+
+  // Group into operations.
+  const ops = new Map();
+  let droppedOps = 0;
+  for (const s of samples) {
+    const raw = s.method + " " + s.host + s.path;
+    const key = merges.get(raw) || raw;
+    let op = ops.get(key);
+    if (!op) {
+      if (ops.size >= MAX_OPS) { droppedOps++; continue; }
+      const sp = key.indexOf(" "), rest = key.slice(sp + 1), slash = rest.indexOf("/");
+      op = { key, method: s.method, host: s.host, scheme: s.scheme, template: slash >= 0 ? rest.slice(slash) : "/", firstParty: fp(s.host.replace(/:\d+$/, "")), samples: [], count: 0 };
+      ops.set(key, op);
+    }
+    op.count++;
+    if (op.samples.length < MAX_SAMPLES_PER_OP) op.samples.push(s);
+  }
+
+  // Endpoints in first-party code that were never called.
+  const observedPaths = new Set(Array.from(ops.values()).map((o) => o.template.replace(/\{[^}]+\}/g, "{x}")));
+  const codeOnly = [];
+  for (const e of st.endpoints || []) {
+    if (e.observed || e.thirdParty) continue;
+    let url = e.url;
+    if (!/^(https?:)?\/\//.test(url)) url = (target ? target.origin : "https://unknown.invalid") + (url.startsWith("/") ? "" : "/") + url;
+    const u = parseUrl(url.replace(/\{EXPR\}/g, "x"));
+    if (!u) continue;
+    const tpl = templatePath(u.pathname);
+    if (observedPaths.has(tpl.replace(/\{[^}]+\}/g, "{x}"))) continue;
+    if (codeOnly.length < 200) codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
+  }
+
+  // Per operation contract.
+  const out = [];
+  for (const op of Array.from(ops.values()).concat(codeOnly)) {
+    const ss = op.samples;
+    const styles = Array.from(new Set(ss.map((s) => C.apiStyle(s).style)));
+    const responses = {};
+    for (const s of ss) {
+      const k = String(s.status || "unknown");
+      const r = responses[k] || (responses[k] = { count: 0, states: [], mime: s.mime || null, shape: null });
+      r.count++;
+      if (!r.states.includes(s.state)) r.states.push(s.state);
+      if (s.respShape) r.shape = mergeShapes(r.shape, s.respShape);
+    }
+    for (const r of Object.values(responses)) if (r.shape && JSON.stringify(r.shape).length > 48 * 1024) { r.shapeHash = shapeHash(r.shape); r.shape = null; r.shapeTruncated = true; }
+    let request = null;
+    for (const s of ss) if (s.reqShape) { request = request || { count: 0, shape: null, mime: s.reqMime || "application/json" }; request.count++; request.shape = mergeShapes(request.shape, s.reqShape); }
+    if (!request && ss.some((s) => s.postKeys.length)) request = { count: ss.filter((s) => s.postKeys.length).length, shape: { t: "object", k: Object.fromEntries(Array.from(new Set(ss.flatMap((s) => s.postKeys))).slice(0, 60).map((k) => [k, { t: "string", f: "word", len: 0, n: 1 }])), n: 1 }, mime: ss.find((s) => s.postKeys.length).reqMime || "application/x-www-form-urlencoded", keysOnly: true };
+    const queryCount = new Map();
+    for (const s of ss) for (const q of s.query) queryCount.set(q, (queryCount.get(q) || 0) + 1);
+    const customHeaders = Array.from(new Set(ss.flatMap((s) => s.reqHeaderNames.filter((h) => /^x-/.test(h) && !/^x-(requested-with|client-data|forwarded)/.test(h))))).slice(0, 12);
+    out.push({
+      key: op.key, method: op.method, host: op.host, scheme: op.scheme, template: op.template, firstParty: op.firstParty, codeOnly: !!op.codeOnly, tags: op.tags || undefined,
+      count: op.count, states: Array.from(new Set(ss.map((s) => s.state))),
+      statusByState: ss.reduce((m, s) => { (m[s.state] = m[s.state] || []).includes(s.status) || m[s.state].push(s.status); return m; }, {}),
+      styles, responses, request,
+      query: Array.from(queryCount.entries()).map(([name, count]) => ({ name, count })),
+      headers: customHeaders,
+      auth: C.authOf(ss), pagination: C.paginationOf(ss), rateLimit: C.rateLimitOf(ss), errors: C.errorModelOf(ss), versioning: C.versioningOf(ss), caching: C.cachingOf(ss),
+      merged: Array.from(new Set(ss.map((s) => s.path))).length > 1 ? Array.from(new Set(ss.map((s) => s.path))).length : undefined,
+      confidence: op.codeOnly ? "INFERRED (referenced in first-party code, never called)" : "CONFIRMED (observed " + op.count + " time(s))",
+      evidence: ss.slice(0, 5).map((s) => ({ t: "req", pass: s.pass, id: s.requestId })),
+    });
+  }
+  out.sort((a, b) => (a.codeOnly - b.codeOnly) || (b.firstParty - a.firstParty) || a.key.localeCompare(b.key));
+
+  // Knowledge-graph claims: contract attributes of each endpoint.
+  const graph = { nodes: [], edges: [], attrs: [] };
+  for (const o of out) {
+    const node = { type: "Endpoint", key: o.key };
+    if (o.codeOnly) { graph.nodes.push({ type: "Endpoint", key: o.key, attrs: { method: o.method, host: o.host, template: o.template, observed: false }, claims: [{ signal: "code-reference", w: 3, family: "endpoint" }] }); continue; }
+    graph.attrs.push({ node, name: "style", value: o.styles.join("+"), claim: { signal: "api-style", w: 3, ev: o.evidence.slice(0, 2) } });
+    if (o.pagination) graph.attrs.push({ node, name: "pagination", value: o.pagination.style, claim: { signal: "pagination", w: 3 } });
+    const enf = (o.auth || []).find((a) => a.scheme === "enforcement");
+    if (enf && enf.enforcement.required != null) graph.attrs.push({ node, name: "authRequired", value: enf.enforcement.required, claim: { signal: "guest-vs-session-status", w: enf.enforcement.label === "CONFIRMED" ? 8 : 3, ev: o.evidence.slice(0, 2) } });
+    for (const a of o.auth || []) if (a.scheme === "cookie") for (const c of a.cookies.slice(0, 4)) graph.edges.push({ type: "authBy", from: node, to: { type: "AuthScheme", key: "cookie:" + c }, claims: [{ signal: "session-cookie-sent", w: 3 }] });
+  }
+  const opsForFacts = out.map((o) => Object.assign({}, o));
+  return {
+    findings: [],
+    facts: { api: { operations: opsForFacts, stats: { operations: out.filter((o) => !o.codeOnly).length, codeOnly: out.filter((o) => o.codeOnly).length, samples: samples.length, mergedBySchema: merges.size, droppedOps, caps: { operations: MAX_OPS, samplesPerOp: MAX_SAMPLES_PER_OP } }, graph } },
+  };
+}
+
+module.exports = { run, sampleOf };

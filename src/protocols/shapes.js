@@ -86,7 +86,7 @@ function shapeOf(value, opts) {
     if (++budget.nodes > MAX_NODES || depth > MAX_DEPTH) { budget.truncated = true; return { t: "truncated", n: 1 }; }
     if (v === null || v === undefined) return { t: "null", n: 1 };
     if (typeof v === "boolean") return { t: "bool", n: 1 };
-    if (typeof v === "number") return { t: "number", int: Number.isInteger(v), mag: magBucket(v), n: 1 };
+    if (typeof v === "number") return Number.isInteger(v) && !Number.isSafeInteger(v) ? { t: "number", int: true, big: true, mag: magBucket(v), n: 1 } : { t: "number", int: Number.isInteger(v), mag: magBucket(v), n: 1 };
     if (typeof v === "string") {
       const f = stringFormat(v);
       const node = { t: "string", f, len: lenBucket(v.length), n: 1 };

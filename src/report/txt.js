@@ -429,6 +429,9 @@ function buildReportModel(data) {
     failedReqs.slice(0, 15).forEach((r) => push("    * " + (r.method || "GET") + " " + hostPath(parseUrl(r.url) || r.url) + "  " + [r.failed.errorText, r.failed.blockedReason && "blocked=" + r.failed.blockedReason, r.failed.corsError && "cors=" + r.failed.corsError].filter(Boolean).join("  ")));
   }
   SS.renderStaticEndpoints(push, data.static);
+  push("");
+  push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
+  require("./api-section").renderApiSection(push, data.api);
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");

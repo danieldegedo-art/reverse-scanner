@@ -305,6 +305,13 @@ async function performScan(targetUrl, emit, opts) {
       ctx.scanDir.writeText("report.html", renderHtml(model, bundle, { diff, diffText: diff ? diffLines(diff).join("\n") : null })); outputs.html = "report.html";
       ctx.scanDir.writeText("report.md", renderMarkdown(bundle, { diffSummary: diff ? diffLines(diff).slice(0, 12) : null })); outputs.md = "report.md";
       ctx.scanDir.writeJson("findings.sarif", renderSarif(bundle, o.appVersion)); outputs.sarif = "findings.sarif";
+      // Decoded API contract (value-free; reconstructed, not official).
+      if (bundle.facts.api) {
+        const OA = require("../api/openapi");
+        const ops = bundle.facts.api.operations || [];
+        ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: { host: target.hostname, authorization: "operator acknowledged" }, generatedAt: new Date().toISOString() })); outputs.openapi = "openapi.json";
+        ctx.scanDir.writeText("api.d.ts", OA.toTypeScript(ops.filter((x) => !x.codeOnly))); outputs.dts = "api.d.ts";
+      }
       for (const p of bundle.passes) { const n = "har/" + p.label + ".har"; require("fs").mkdirSync(require("path").join(ctx.scanDir.dir, "har"), { recursive: true }); ctx.scanDir.writeJson(n, renderHar(p, bundle)); (outputs.har = outputs.har || []).push(n); }
     } catch (e) { ctx.progress("Some report formats failed: " + e.message, "warn"); }
     // Retention: last 10 scans per target, 2 GB total (pinned baselines kept).

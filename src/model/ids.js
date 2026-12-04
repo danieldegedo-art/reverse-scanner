@@ -111,6 +111,34 @@ function templatizeObserved(obs, opts) {
       }
     }
   }
+  // Propagation: a value that was generalized under a path prefix is the same
+  // parameter wherever it appears under that prefix (one call to
+  // /articles/<slug>/comments is a {article_slug} once /articles/<slug> was
+  // generalized from three different slugs). Host-level, any method.
+  const known = new Map(); // host + prefix (segments before i) -> { name, values }
+  for (const x of obs) {
+    const merged = out.get(keyOf(x)); if (!merged) continue;
+    const mpath = merged.slice(merged.indexOf("/"));
+    const ms = mpath.split("/"), os = x.path.split("/");
+    if (ms.length !== os.length) continue;
+    for (let i = 1; i < ms.length; i++) {
+      const pm = /^\{([a-z0-9_]+)\}$/i.exec(ms[i]);
+      if (!pm || /^\{/.test(os[i])) continue;
+      const pk = x.host + " " + os.slice(0, i).join("/");
+      const e = known.get(pk) || { name: pm[1], values: new Set() };
+      e.values.add(os[i]); known.set(pk, e);
+    }
+  }
+  if (known.size) for (const x of obs) {
+    const segs = (out.has(keyOf(x)) ? out.get(keyOf(x)).slice(out.get(keyOf(x)).indexOf("/")) : x.path).split("/");
+    let changed = false;
+    for (let i = 1; i < segs.length; i++) {
+      const pk = x.host + " " + x.path.split("/").slice(0, i).join("/");
+      const e = known.get(pk);
+      if (e && e.values.has(segs[i]) && !attested.has(segs[i])) { segs[i] = "{" + e.name + "}"; changed = true; }
+    }
+    if (changed) out.set(keyOf(x), x.method + " " + x.host + segs.join("/"));
+  }
   return out;
 }
 

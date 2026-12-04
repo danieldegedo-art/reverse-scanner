@@ -172,6 +172,12 @@ Verify every finding before acting on it.
     1 distinct, 0 never observed on the network in this scan
     * GET?  /api/config  (observed)
 
+  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):
+  Decoded operations: 1 observed. Exports: openapi.json (OpenAPI 3.1, reconstructed, not official), api.d.ts.
+    [1P] GET    news.rsfix.test:<PORT>/api/config   [rest-json]  x1
+          status guest=200; auth none seen - not required [CONFIRMED: a guest request succeeded]
+          200: theme:string(code), features:array, features[]:string(code)
+
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   No payment/billing-relevant endpoints were observed on this page load.

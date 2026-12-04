@@ -1,6 +1,6 @@
 # Magic Backend Decoder — v3 plan
 
-Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint); M1 done (Electron 43.8.13); M2 done (spine: ids, shapes, publish policy, knowledge graph + fusion, analyzer DAG, rs.bundle/2, summary.json, perf). Moved to M9: the pass.js split and removing toLegacyData (the report is rebuilt on the graph there); the decoder plugin registry opens M4.
+Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint); M1 done (Electron 43.8.13); M3 done (API contract decoder + Conduit bench); M2 done (spine: ids, shapes, publish policy, knowledge graph + fusion, analyzer DAG, rs.bundle/2, summary.json, perf). Moved to M9: the pass.js split and removing toLegacyData (the report is rebuilt on the graph there); the decoder plugin registry opens M4.
 
 Based on 10 research reports in `docs/research/v3/` (about 4,400 lines). Agents wrote them in
 parallel, read the code at file:line, ran prototypes, and checked web sources:
