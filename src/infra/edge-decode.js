@@ -64,7 +64,8 @@ function skewS(idMs, respMs) {
 }
 
 // ---- Server-Timing (W3C): metric names + durations; desc only when it is a
-// short enum-like token (never cfL4: client connection statistics).
+// cache-status enum (HIT / MISS / ...); never cfL4 (client connection
+// statistics) and never free text.
 const ST_SAFE_DESC = /^[A-Za-z][A-Za-z0-9 _.:-]{0,39}$/;
 function parseServerTiming(v, max) {
   const out = [];
@@ -80,7 +81,7 @@ function parseServerTiming(v, max) {
       let val = p.slice(i + 1).trim();
       if (/^".*"$/.test(val)) val = val.slice(1, -1);
       if (k === "dur" && /^\d{1,9}(\.\d{1,6})?$/.test(val)) m.dur = Math.round(parseFloat(val) * 10) / 10;
-      else if (k === "desc" && name !== "cfL4" && ST_SAFE_DESC.test(val) && !/\d{5,}/.test(val) && !/[0-9a-f]{12,}/i.test(val)) m.desc = val;
+      else if (k === "desc" && name !== "cfL4" && ST_SAFE_DESC.test(val)) { const c = normCache(val); if (c) m.desc = c; } // free text (could be a name) is never kept
     }
     out.push(m);
     if (out.length >= (max || 16)) break;
@@ -281,7 +282,7 @@ function decodeEdge(headers, opts) {
   if (h["x-amz-apigw-id"] != null || h["x-amzn-errortype"] != null || names.some((n) => /^x-amzn-remapped-/.test(n))) gateways.add("aws-api-gateway");
   if (h["x-amzn-requestid"] != null) { hints.add("aws-request-id"); ids.push({ h: "x-amzn-requestid", shape: idShape(h["x-amzn-requestid"]) }); }
   if (h["x-apigw-request-id"] != null || names.some((n) => /^x-apim-/.test(n))) gateways.add("azure-apim");
-  if (h["x-runtime"] != null) { const v = num(h["x-runtime"], 3600); if (v != null && /\./.test(h["x-runtime"])) { timing.runtimeMs = Math.round(v * 100000) / 100; hints.add("x-runtime"); } else unmatched++; }
+  if (h["x-runtime"] != null) { const m = /^\s*(\d{1,4}\.\d{1,9})\s*$/.exec(h["x-runtime"]); if (m) { timing.runtimeMs = Math.round(parseFloat(m[1]) * 100000) / 100; hints.add("x-runtime"); } else unmatched++; }
   if (h["x-response-time"] != null) { const v = num(h["x-response-time"]); if (v != null) timing.responseTimeMs = v; else unmatched++; }
   if (h["x-process-time"] != null) { const v = num(h["x-process-time"], 3600); if (v != null) { timing.processTime = v; hints.add("x-process-time"); } else unmatched++; }
   if (h["server-timing"] != null) {

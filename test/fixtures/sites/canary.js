@@ -65,7 +65,9 @@ module.exports = {
     if (p === "/frame") return html(res, `<!doctype html><html><head><title>${authed ? C.personName : "frame"}</title></head><body>${authed ? C.shortEmail : ""}</body></html>`);
     if (/^\/api\/u\/[^/]+\/profile$/.test(p)) {
       if (!authed) return json(res, { error: "login_required" }, 401);
-      return json(res, { id: C.uuid7, oid: C.objectId, email: C.email, name: C.personName, phone: C.phone, iban: C.iban, handle: C.handle, bio: C.article, contacts: { [C.email]: { since: 2020 }, [C.shortEmail]: { since: 2021 } } }, 200, { "x-user": C.email, "cache-control": "private, no-store" });
+      return json(res, { id: C.uuid7, oid: C.objectId, email: C.email, name: C.personName, phone: C.phone, iban: C.iban, handle: C.handle, bio: C.article, contacts: { [C.email]: { since: 2020 }, [C.shortEmail]: { since: 2021 } } }, 200, { "x-user": C.email, "cache-control": "private, no-store",
+        // M7 edge-header channel: ids and free text in edge / trace headers are decoded to shapes only.
+        "x-request-id": C.uuid7, traceparent: "00-" + C.objectId + "00000000-00f067aa0ba902b7-01", "server-timing": "app;dur=3;desc=\"" + C.email + "\", db;desc=\"" + C.personName + "\"", etag: "\"" + C.objectId + "\"" });
     }
     if (p === "/api/user.js") return js(res, "cb(" + JSON.stringify({ email: authed ? C.email : null, name: authed ? C.personName : null }) + ");", { "cache-control": "private" });
     if (p === "/graphql") return json(res, { data: { me: authed ? { email: C.email, name: C.personName } : null } });
