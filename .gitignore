@@ -6,3 +6,6 @@ out/
 # generated test output
 test/*.out.txt
 smoke-report.txt
+
+# Agent worktrees (parallel milestone work; merged into the branch)
+.claude/worktrees/
