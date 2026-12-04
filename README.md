@@ -7,6 +7,43 @@ by captured evidence; nothing is guessed, fuzzed or bypassed.
 
 Use it only on sites you are authorized to test.
 
+## Magic Backend Decoder (v3)
+
+From what a browser observes while you use a site, the decoder reconstructs
+how its backend works, and says how sure it is of every statement
+(CONFIRMED, INFERRED, CONTRADICTED or NOT DETERMINED, with evidence):
+
+- **Part 0, "Decoded backend"**: a cited summary at the top of every report,
+  a trust table (labels per claim family and the measured bench precision),
+  and *what to observe next* to answer the open questions (the tool never
+  clicks or requests on its own).
+- **API contract**: operations with schema-gated path templates, request and
+  response schemas per status, auth and its enforcement, pagination, rate
+  limits, error envelopes; operations referenced only in client code (from
+  an AST of the scripts) are listed as INFERRED and never requested.
+- **Protocols**: GraphQL (operations and a partial SDL), real-time framings
+  (Socket.IO, graphql-ws, Phoenix / Supabase, SignalR, STOMP, MQTT, SSE...),
+  PostgREST, tRPC, JSON-RPC, Firestore, React Server Components, AI streams.
+- **Data model**: entities, foreign keys and cardinality, ID formats
+  (snowflakes, UUIDv7, ULID, vendor prefixes...) with creation months only
+  under the publication policy, DB / ORM fingerprints.
+- **Infrastructure**: CDN / edge and POPs, provider ranges, tech stack (two
+  independent signal classes for CONFIRMED), service boundaries.
+- **Access**: an authorization matrix per operation and state with gate types
+  (public, personalized, login, plan / role, server redaction, client-side
+  only, inconsistent), bot-management / WAF / CAPTCHA / rate-limit posture,
+  and multi-session Record Flow aligned step by step.
+- **Outputs**: `atlas.html` (an offline, CSP-locked explorer with an "Ask"
+  box answering questions deterministically), OpenAPI 3.1, `.d.ts`, Postman,
+  AsyncAPI 3.0, GraphQL SDL, Mermaid ERD and DBML, CycloneDX 1.7 (libraries +
+  third-party services), the knowledge graph, a change radar against the
+  previous scan, and a disclosure draft the tool never sends.
+
+Everything stays value-free: shapes, types, templates and counts, never the
+observed values. Third-party APIs keep integration facts only. The Decoder
+Bench (`npm run bench`) scores every decoder against fixtures with ground
+truth; CI fails when a score drops below `test/bench/thresholds.json`.
+
 ## Run
 
 ```sh
