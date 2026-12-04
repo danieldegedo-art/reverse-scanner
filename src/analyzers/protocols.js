@@ -545,7 +545,8 @@ function run(view) {
             if (!isName(c.name)) continue;
             if (!c.rel) { add(t.columns, c.name, 200); tableField(tk, c.name, ref, "postgrest-select", W.direct, true); }
           }
-          for (const c of x.respColumns || []) if (isName(c) && !t.embeds.has(c)) { add(t.columns, c, 200); }
+          const relNames = new Set([].concat((x.embeds || []).map((e) => e.alias || e.name), (x.columns || []).map((c) => c.rel), (x.respNested || []).map((n) => n.rel)).filter(Boolean));
+          for (const c of x.respColumns || []) if (isName(c) && !relNames.has(c)) add(t.columns, c, 200);
           for (const e of x.embeds || []) {
             if (!isName(e.name)) continue;
             const em = t.embeds.get(e.name) || { name: e.name, hints: new Set(), aliases: new Set(), join: new Set() };
