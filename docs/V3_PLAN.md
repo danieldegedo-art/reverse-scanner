@@ -1,6 +1,6 @@
 # Magic Backend Decoder — v3 plan
 
-Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint); M1 done (Electron 43.8.13); M3 done (API contract decoder + Conduit bench); M2 done (spine: ids, shapes, publish policy, knowledge graph + fusion, analyzer DAG, rs.bundle/2, summary.json, perf). Moved to M9: the pass.js split and removing toLegacyData (the report is rebuilt on the graph there); the decoder plugin registry opens M4.
+Status: **CONFIRMED and in progress.** Progress: M0 done (safety & honesty sprint); M1 done (Electron 43.8.13); M2 done (spine: ids, shapes, publish policy, knowledge graph + fusion, analyzer DAG, rs.bundle/2, summary.json, perf); M3 done (API contract decoder + Conduit bench). M4-M7 in progress (protocols, JS intelligence, data model, infra). M8 part 1 done (authorization matrix + gates G0-G6, bot / WAF / rate-limit posture); VPG, flags, prices and meter rules wait for the M4 capture hooks. M9 core done except the pass.js split / toLegacyData removal (Part 0, trust table, authorization v2 + scope lock + first-party suggestions, exports hub: OpenAPI, .d.ts, Postman, AsyncAPI, CycloneDX + SaaS BOM, bkg.json; change radar + release cadence). M10: Backend Atlas and observation planner done; app graph views and multi-session Record Flow next. M11: scorer, judge, runner, CI ratchet and calibrate tool done; more fixtures arrive with M4-M7.
 
 Based on 10 research reports in `docs/research/v3/` (about 4,400 lines). Agents wrote them in
 parallel, read the code at file:line, ran prototypes, and checked web sources:
