@@ -39,6 +39,7 @@ const ANALYZERS_DECL = [
   { id: "posture", version: 1, inputs: ["secrets", "static", "paywall"], outputs: ["posture"], run: posture.run },
   { id: "coverage", version: 1, inputs: [], outputs: [], run: coverage.run },
   { id: "api", version: 1, inputs: ["static"], outputs: ["api"], run: (view) => require("./api").run(view) },
+  { id: "decoded", version: 1, inputs: ["api", "bkg", "paywall"], outputs: ["decoded"], run: (view) => require("./decoded").run(view) },
   { id: "bkg", version: 1, inputs: ["static", "paywall", "posture", "summary", "loginVerdicts"].concat(GRAPH_SOURCES), outputs: ["bkg"], run: (view) => require("./bkg").run(view, GRAPH_SOURCES) },
 ];
 

@@ -19,6 +19,11 @@ passive observations (no brute force, fuzzing, or endpoint guessing was used).
 Sensitive values (secrets, tokens, query values, credentials) are redacted.
 Verify every finding before acting on it.
 
+0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)
+------------------------------------------------------------------------------
+  NOT DETERMINED: the backend summary was not produced for this scan.
+
+
 1. SCAN SUMMARY
 ------------------------------------------------------------------------------
   - Target reachable with session: YES (HTTP 200)

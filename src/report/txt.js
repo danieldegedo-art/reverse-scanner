@@ -115,6 +115,22 @@ function buildReportModel(data) {
   push("Sensitive values (secrets, tokens, query values, credentials) are redacted.");
   push("Verify every finding before acting on it.");
 
+  // One evidence index for the whole report: Part 0 sentences first, then
+  // findings (the same E-numbers are used in Part 0 and the appendices).
+  const { buildEvidenceIndex } = require("./evidence-index");
+  const decodedPart = data.decoded || null;
+  const EV = buildEvidenceIndex({ passes: (data.passes || []).map((e) => ({ label: e.label, evidence: e })), findings: (decodedPart ? decodedPart.sentences.map((s) => ({ id: s.id, evidence: s.evidence })) : []).concat(data.findings || []) });
+
+  // ---------------------------------------------- 0. Decoded backend (Part 0)
+  section("0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)");
+  if (!decodedPart) push("  NOT DETERMINED: the backend summary was not produced for this scan.");
+  else {
+    const TAG = { CONFIRMED: "CONFIRMED", INFERRED: "INFERRED", CONTRADICTED: "CONTRADICTED", UNKNOWN: "NOT DETERMINED" };
+    for (const s of decodedPart.sentences) push("  [" + (TAG[s.status] || s.status) + "] " + s.text + (s.evidence.length ? "  " + EV.cite(s.id) : ""));
+    push("  Reconstructed from what the browser observed (observe-only); not the site's own documentation.");
+  }
+  push("");
+
   // ------------------------------------------------------------ 1. Summary
   section("1. SCAN SUMMARY");
   const fails = secrets.filter((s) => s.confidence === "confirmed" && !s.publicByDesign);
@@ -730,13 +746,11 @@ function buildReportModel(data) {
     require("../model/diff").diffLines(data.diff).forEach((l) => push("  " + l));
   }
   {
-    const { buildEvidenceIndex } = require("./evidence-index");
-    const pseudo = { passes: (data.passes || []).map((e) => ({ label: e.label, evidence: e })), findings: data.findings || [] };
-    const ev = buildEvidenceIndex(pseudo);
-    section("APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (" + pseudo.findings.length + ")");
-    pseudo.findings.forEach((f) => push("  [" + String(f.severity).toUpperCase() + "/" + f.confidence + "] " + f.title + "  " + ev.cite(f.id)));
-    section("APPENDIX C - EVIDENCE INDEX (" + ev.index.length + ")");
-    ev.index.forEach((e) => push("  E" + e.n + "  [" + (e.pass || "scan") + "] " + e.what + (e.note ? "  (" + e.note + ")" : "")));
+    const findingsList = data.findings || [];
+    section("APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (" + findingsList.length + ")");
+    findingsList.forEach((f) => push("  [" + String(f.severity).toUpperCase() + "/" + f.confidence + "] " + f.title + "  " + EV.cite(f.id)));
+    section("APPENDIX C - EVIDENCE INDEX (" + EV.index.length + ")");
+    EV.index.forEach((e) => push("  E" + e.n + "  [" + (e.pass || "scan") + "] " + e.what + (e.note ? "  (" + e.note + ")" : "")));
   }
   push("");
   footer();

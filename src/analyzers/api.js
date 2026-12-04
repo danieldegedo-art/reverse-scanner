@@ -80,17 +80,33 @@ function run(view) {
     if (op.samples.length < MAX_SAMPLES_PER_OP) op.samples.push(s);
   }
 
-  // Endpoints in first-party code that were never called.
-  const observedPaths = new Set(Array.from(ops.values()).map((o) => o.template.replace(/\{[^}]+\}/g, "{x}")));
-  const codeOnly = [];
+  // Endpoints in first-party code that were never called. Code paths are
+  // often fragments or relative to an API base ("/api" + "/articles"), so a
+  // code path counts as observed when an observed template ends with it, or
+  // contains it, on whole segments; a bare base ("/api") or the tail of
+  // another code path ("/follow" of "/profiles/{x}/follow") is not an
+  // operation of its own.
+  const normT = (t) => String(t).replace(/\{[^}]+\}/g, "{x}").replace(/\/+$/, "") || "/";
+  const observedT = Array.from(ops.values()).map((o) => normT(o.template));
+  const codePaths = [];
   for (const e of st.endpoints || []) {
-    if (e.observed || e.thirdParty) continue;
+    if (e.thirdParty) continue;
     let url = e.url;
     if (!/^(https?:)?\/\//.test(url)) url = (target ? target.origin : "https://unknown.invalid") + (url.startsWith("/") ? "" : "/") + url;
     const u = parseUrl(url.replace(/\{EXPR\}/g, "x"));
     if (!u) continue;
-    const tpl = templatePath(u.pathname);
-    if (observedPaths.has(tpl.replace(/\{[^}]+\}/g, "{x}"))) continue;
+    codePaths.push({ e, u, tpl: templatePath(u.pathname), n: normT(templatePath(u.pathname.replace(/\/x(?=\/|$)/g, "/{x}"))) });
+  }
+  const segSuffix = (a, b) => a === b || a.endsWith(b) && a[a.length - b.length] === "/" || a.endsWith(b) && b.startsWith("/");
+  const codeOnly = [];
+  for (const c of codePaths) {
+    if (c.e.observed) continue;
+    const n = c.n;
+    if (n === "/" || n.split("/").length < 2) continue;
+    if (observedT.some((o) => segSuffix(o, n) || o.includes(n + "/") || o.startsWith(n + "/"))) continue;
+    if (codePaths.some((x) => x !== c && x.n !== n && segSuffix(x.n, n) && x.n.length > n.length)) continue;
+    if (codeOnly.some((x) => normT(x.template) === n)) continue;
+    const e = c.e, u = c.u, tpl = c.tpl;
     if (codeOnly.length < 200) codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
   }
 

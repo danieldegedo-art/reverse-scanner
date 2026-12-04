@@ -60,6 +60,9 @@ test("API contract decoded from a Conduit-style app matches the ground truth", {
     assert.ok(Object.keys(oa.paths).some((p) => /^\/api\/articles\/\{articleSlug\}$/.test(p)), Object.keys(oa.paths).join(", "));
     for (const [p, item] of Object.entries(oa.paths)) for (const [m, op] of Object.entries(item)) assert.ok(op.responses && Object.keys(op.responses).length, p + " " + m + " has responses");
     assert.match(res.report, /DECODED API CONTRACT/);
+    // Part 0 states the confirmed auth requirement with an evidence citation.
+    assert.match(res.report, /0\. DECODED BACKEND/);
+    assert.match(res.report, /\[CONFIRMED\] \d+ operations? requires? authentication[^\n]*\[E\d+/);
     // Nothing personal anywhere.
     const hits = sweep({ canaries: { email: site.USERS.jake.email, username: site.USERS.jake.username, bio: site.USERS.jake.bio, body: site.BODY_TEXT }, dirs: [path.join(res.userData, "reverse-scanner")], texts: { stdout: res.stdout } });
     assert.deepStrictEqual(hits.slice(0, 10), [], hits.slice(0, 10).map((h) => h.canary + " in " + h.where).join("\n"));
