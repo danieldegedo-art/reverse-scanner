@@ -228,9 +228,9 @@ Verify every finding before acting on it.
   Tech stack (rs.techrules/1; CONFIRMED needs two independent signal classes, one of them network-observed):
     NOT DETERMINED: no technology reached INFERRED.
   Service boundaries (endpoint clustering, average linkage at tau=0.55; membership INFERRED):
-    S1 news.rsfix.test/api  (1 endpoint(s); stable 5/5)
+    S1 news.rsfix.test/api  (1 endpoint(s); boundary uncertain 3/5)
         origin: NOT DETERMINED
-    S2 news.rsfix.test/article  (1 endpoint(s); stable 5/5)
+    S2 news.rsfix.test/article  (1 endpoint(s); boundary uncertain 3/5)
         origin: NOT DETERMINED
   Observe-only: decoded from responses the page itself received; ids, tokens and trace ids are never kept (shapes only).
 

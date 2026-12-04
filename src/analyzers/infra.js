@@ -178,7 +178,9 @@ function run(view) {
       const kc = keyConvention(r.respSampleKeys); if (kc) V("V8")["keys:" + kc] = 1;
       const tm = r.timing || {};
       const st = Number.isFinite(tm.receiveHeadersStart) && Number.isFinite(tm.sendEnd) ? tm.receiveHeadersStart - tm.sendEnd : Number.isFinite(tm.receiveHeadersEnd) && Number.isFinite(tm.sendEnd) ? tm.receiveHeadersEnd - tm.sendEnd : null;
-      if (st != null && st > 0) V("V9")["lat:" + Math.round(Math.log2(st))] = 1;
+      // Wide latency classes (x4 apart): millisecond jitter must not flip a
+      // feature, or the clustering (and its stability check) is not reproducible.
+      if (st != null && st > 0) V("V9")["lat:" + (st <= 16 ? "a" : st <= 64 ? "b" : st <= 256 ? "c" : st <= 1024 ? "d" : "e")] = 1;
       for (const m of (edge && edge.serverTiming) || []) V("V9")["st:" + m.name] = 1;
       for (const c of cookieNamesSet(rh)) V("V10")["c:" + c.toLowerCase()] = 1;
       const acao = rh["access-control-allow-origin"];
