@@ -49,7 +49,7 @@ async function main() {
       try { j = score(site, res.bundle, spec); } catch (e) { failed = true; results.push({ bench: name, error: "scoring failed: " + (e && e.message) }); console.log("bench " + name + ": SCORING FAILED " + (e && e.message)); continue; }
       const fails = ratchet ? checkThresholds(j.metrics, thresholds) : [];
       if (fails.length) failed = true;
-      results.push({ bench: name, format: j.format, seconds: Math.round((Date.now() - t0) / 1000), metrics: j.metrics, families: j.families, ratchetFailures: fails });
+      results.push({ bench: name, format: j.format, seconds: Math.round((Date.now() - t0) / 1000), metrics: j.metrics, families: j.families, calItems: j.calItems || [], ratchetFailures: fails });
       console.log("bench " + name + ": " + (fails.length ? "FAIL " + fails.join("; ") : "ok") + "  " + JSON.stringify(j.metrics));
     } finally { await server.stop(); }
   }

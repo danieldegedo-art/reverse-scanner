@@ -23,7 +23,7 @@ function trustTable(graph, calibration) {
   for (const r of rows.values()) {
     const c = cal[r.family];
     const n = c ? (c.tp || 0) + (c.fp || 0) : null;
-    out.push(Object.assign(r, c ? { bench: { tp: c.tp, fp: c.fp, n, wilsonLB: n ? Math.round(wilsonLower(c.tp, n) * 1000) / 1000 : null, allowConfirmed: !!c.allowConfirmed, note: c.note || null } } : { bench: null }));
+    out.push(Object.assign(r, c ? { bench: { tp: c.tp, fp: c.fp, n, wilsonLB: n ? Math.round(wilsonLower(c.tp, n) * 1000) / 1000 : null, allowConfirmed: !!c.allowConfirmed, note: c.note || null, calibration: c.calibration || null } } : { bench: null }));
   }
   return out.sort((a, b) => a.family.localeCompare(b.family));
 }

@@ -114,6 +114,15 @@ function judge(bundle, truth, opts) {
   // Graph-level families.
   const nodes = (bundle.graph && bundle.graph.nodes) || [];
   const keysOf = (type) => nodes.filter((n) => n.type === type && n.label !== "UNKNOWN").map((n) => String(n.key).toLowerCase());
+  // Calibration items: the fused belief of each judged graph claim and
+  // whether it was right (expected calibration error, pooled by the
+  // calibrate tool).
+  const calItems = [];
+  const calOf = (type, family, truthSet) => {
+    const T2 = new Set(truthSet.map((x) => String(x).toLowerCase()));
+    for (const n of nodes.filter((x) => x.type === type && x.label !== "UNKNOWN" && typeof x.b === "number")) calItems.push({ family, p: x2(n.b), correct: T2.has(String(n.key).toLowerCase()) });
+  };
+  const x2 = (v) => Math.round(v * 1000) / 1000;
   const setPR = (pred, truthSet, family) => {
     const P = new Set(pred), Tt = new Set(truthSet.map((x) => String(x).toLowerCase()));
     const tp = Array.from(P).filter((x) => Tt.has(x)).length;
@@ -121,8 +130,8 @@ function judge(bundle, truth, opts) {
     const precision = P.size ? tp / P.size : 1, recall = Tt.size ? tp / Tt.size : 1;
     return { precision, recall, f1: precision + recall ? 2 * precision * recall / (precision + recall) : 0 };
   };
-  if (T.entities) metrics.entities = setPR(keysOf("Entity"), T.entities, "entity");
-  if (T.technologies) metrics.technologies = setPR(keysOf("Technology"), T.technologies, "technology");
+  if (T.entities) { metrics.entities = setPR(keysOf("Entity"), T.entities, "entity"); calOf("Entity", "entity", T.entities); }
+  if (T.technologies) { metrics.technologies = setPR(keysOf("Technology"), T.technologies, "technology"); calOf("Technology", "technology", T.technologies); }
   if (T.protocols) metrics.protocols = setPR(nodes.filter((n) => n.type === "Channel" || n.type === "Endpoint").flatMap((n) => [].concat((n.attrs && (n.attrs.protocol || n.attrs.style)) || [])).map((x) => String(x).toLowerCase()), T.protocols, "protocol");
   if (T.relations) {
     // Relations: Relation nodes ("A->B") or refersTo edges between Entity nodes (M6).
@@ -147,7 +156,8 @@ function judge(bundle, truth, opts) {
       pl.forEach((c, k) => { if (c === "(none)") return; if (maj.get(c) === tl[k]) F("service").tp++; else F("service").fp++; });
     }
   }
-  return { metrics, families };
+  if (calItems.length) metrics.calibration = { n: calItems.length, ece: x2(S.expectedCalibrationError(calItems)), meanBelief: x2(calItems.reduce((a, c) => a + c.p, 0) / calItems.length), accuracy: x2(calItems.filter((c) => c.correct).length / calItems.length) };
+  return { metrics, families, calItems };
 }
 
 // thresholds: { "endpoints.f1": 0.95, "fields.recall": 0.9, ... } -> failures

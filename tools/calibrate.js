@@ -28,10 +28,17 @@ function main() {
   const results = [];
   for (const f of files) { const d = JSON.parse(fs.readFileSync(f, "utf-8")); for (const r of d.results || []) if (!r.error) results.push(r); }
   const pooled = pool(results);
+  // Expected calibration error of the fused beliefs, per family (reported;
+  // the fusion is deliberately conservative, so under-confidence shows here).
+  const S = require("../test/bench/score");
+  const items = {};
+  for (const r of results) for (const c of r.calItems || []) (items[c.family] || (items[c.family] = [])).push(c);
   const families = {};
   for (const name of Array.from(new Set(KNOWN.concat(Object.keys(pooled))))) {
     const x = pooled[name];
     families[name] = x ? { tp: x.tp, fp: x.fp, benches: x.benches.sort(), wilsonLower: x.wilsonLower, allowConfirmed: x.allowConfirmed, note: x.note } : { tp: 0, fp: 0, benches: [], allowConfirmed: false, note: "not yet benchmarked" };
+    const it = items[name];
+    if (it && it.length) families[name].calibration = { n: it.length, ece: Math.round(S.expectedCalibrationError(it) * 1000) / 1000, meanBelief: Math.round(it.reduce((a, c) => a + c.p, 0) / it.length * 1000) / 1000, accuracy: Math.round(it.filter((c) => c.correct).length / it.length * 1000) / 1000 };
   }
   const prev = JSON.parse(fs.readFileSync(CAL, "utf-8"));
   // Keep per-family policy (corroboration) across regenerations.

@@ -50,7 +50,26 @@ function realtime(bundle, T) {
     for (const dir of ["sent", "received"]) for (const n of t[dir] || []) { msgWant++; if ((s.messages || []).some((m) => m.dir === dir && m.name === n)) msgGot++; }
   }
   const n = Object.keys(T.sockets || {}).length;
-  return { metrics: { realtime: { socketRecall: n ? found / n : 1, protocolAccuracy: found ? protoOk / found : 0, messageRecall: msgWant ? msgGot / msgWant : 1 } }, families };
+  // BaaS / RPC / Next.js / AI-stream protocol claims the fixture also lists.
+  let other = 0, otherOk = 0;
+  const judgeOne = (ok) => { other++; if (ok) { otherOk++; fam(families, "protocol").tp++; } else fam(families, "protocol").fp++; };
+  const baas = pr.baas || {};
+  if (T.postgrest) {
+    const pg = baas.postgrest || { tables: [], rpc: [] };
+    for (const tb of T.postgrest.tables || []) judgeOne((pg.tables || []).some((x) => x.table === tb));
+    if (T.postgrest.rpc) judgeOne((pg.rpc || []).some((x) => x.fn === T.postgrest.rpc));
+    const msgs = (pg.tables || []).find((x) => x.table === (T.postgrest.tables || [])[0]);
+    for (const e of T.postgrest.embeds || []) judgeOne(!!msgs && (msgs.embeds || []).some((x) => x.name === e));
+  }
+  if (T.trpc) { const procs = new Map((baas.trpc || []).map((x) => [x.proc, x])); for (const [proc, type] of Object.entries(T.trpc)) judgeOne(!!procs.get(proc) && procs.get(proc).type === type); }
+  if (T.next) {
+    const nx = pr.next || {};
+    if (T.next.action) judgeOne((nx.actions || []).some((a) => a.id === T.next.action));
+    if (T.next.route) judgeOne((nx.routerRoutes || []).includes(T.next.route));
+    if (T.next.component) judgeOne(!!(nx.flight && (nx.flight.components || []).some((c) => c.name === T.next.component)));
+  }
+  if (T.ai) { const ai = (pr.ai || []).find((a) => stripPort(a.endpoint) === T.ai.endpoint); judgeOne(!!ai && (ai.providers || []).includes(T.ai.provider)); for (const tool of T.ai.tools || []) judgeOne(!!ai && (ai.tools || []).some((x) => x.name === tool)); }
+  return { metrics: { realtime: { socketRecall: n ? found / n : 1, protocolAccuracy: found ? protoOk / found : 0, messageRecall: msgWant ? msgGot / msgWant : 1, otherProtocolAccuracy: other ? otherOk / other : 1 } }, families };
 }
 
 // Data model and ID forensics (M6).
