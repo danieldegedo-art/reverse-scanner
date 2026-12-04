@@ -38,7 +38,7 @@ const ANALYZERS_DECL = [
   { id: "paywall", version: 1, inputs: [], outputs: ["paywall"], run: paywall.run },
   { id: "posture", version: 1, inputs: ["secrets", "static", "paywall"], outputs: ["posture"], run: posture.run },
   { id: "coverage", version: 1, inputs: [], outputs: [], run: coverage.run },
-  { id: "api", version: 1, inputs: ["static"], outputs: ["api"], run: (view) => require("./api").run(view) },
+  { id: "api", version: 1, inputs: ["static", "jsintel"], outputs: ["api"], run: (view) => require("./api").run(view) },
   { id: "authz", version: 1, inputs: ["api", "paywall"], outputs: ["authz"], run: (view) => require("./authz").run(view) },
   { id: "botwall", version: 1, inputs: [], outputs: ["botwall"], run: (view) => require("./botwall").run(view) },
   { id: "flows", version: 1, inputs: ["api"], outputs: ["flows"], run: (view) => require("./flows").run(view) },

@@ -5,13 +5,14 @@
   "rule": "A claim family may be labelled CONFIRMED only when its bench precision has a Wilson-95% lower bound >= 0.95 over >= 73 judged claims (test/bench/score.js allowConfirmed). Families not listed here are direct observations and are not gated. A family may instead declare corroboration: N - then a claim backed by at least N distinct signal classes, one of them a direct observation, may be CONFIRMED without bench data (the rule the technology fingerprints use: two independent signal classes).",
   "families": {
     "template-merge": {
-      "tp": 7,
+      "tp": 1,
       "fp": 0,
       "benches": [
         "bench-conduit"
       ],
+      "wilsonLower": 0.207,
       "allowConfirmed": false,
-      "note": "insufficient calibration data (n=7)"
+      "note": "insufficient calibration data (n=1)"
     },
     "auth-enforcement": {
       "tp": 1,
@@ -19,17 +20,20 @@
       "benches": [
         "bench-conduit"
       ],
+      "wilsonLower": 0.207,
       "allowConfirmed": false,
       "note": "insufficient calibration data (n=1)"
     },
     "schema-field": {
-      "tp": 8,
+      "tp": 20,
       "fp": 0,
       "benches": [
-        "bench-conduit"
+        "bench-conduit",
+        "bench-graphql"
       ],
+      "wilsonLower": 0.839,
       "allowConfirmed": false,
-      "note": "insufficient calibration data (n=8)"
+      "note": "insufficient calibration data (n=20)"
     },
     "pagination": {
       "tp": 1,
@@ -37,6 +41,7 @@
       "benches": [
         "bench-conduit"
       ],
+      "wilsonLower": 0.207,
       "allowConfirmed": false,
       "note": "insufficient calibration data (n=1)"
     },
@@ -46,22 +51,40 @@
       "benches": [
         "bench-conduit"
       ],
+      "wilsonLower": 0.646,
       "allowConfirmed": false,
       "note": "insufficient calibration data (n=7)"
     },
-    "entity": {
-      "tp": 0,
+    "code-endpoint": {
+      "tp": 12,
       "fp": 0,
-      "benches": [],
+      "benches": [
+        "bench-conduit",
+        "bench-jsclient"
+      ],
+      "wilsonLower": 0.757,
       "allowConfirmed": false,
-      "note": "not yet benchmarked"
+      "note": "insufficient calibration data (n=12)"
+    },
+    "entity": {
+      "tp": 11,
+      "fp": 0,
+      "benches": [
+        "bench-ids"
+      ],
+      "wilsonLower": 0.741,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=11)"
     },
     "relation": {
-      "tp": 0,
+      "tp": 8,
       "fp": 0,
-      "benches": [],
+      "benches": [
+        "bench-ids"
+      ],
+      "wilsonLower": 0.676,
       "allowConfirmed": false,
-      "note": "not yet benchmarked"
+      "note": "insufficient calibration data (n=8)"
     },
     "service": {
       "tp": 0,
@@ -71,12 +94,26 @@
       "note": "not yet benchmarked"
     },
     "technology": {
-      "tp": 0,
+      "tp": 16,
       "fp": 0,
-      "benches": [],
+      "benches": [
+        "bench-infra"
+      ],
+      "wilsonLower": 0.806,
       "allowConfirmed": false,
-      "note": "not yet benchmarked at n>=73; CONFIRMED only by corroboration (2 independent signal classes, one direct)",
+      "note": "insufficient calibration data (n=16); CONFIRMED only by corroboration (2 independent signal classes, one direct)",
       "corroboration": 2
+    },
+    "protocol": {
+      "tp": 7,
+      "fp": 0,
+      "benches": [
+        "bench-graphql",
+        "bench-realtime"
+      ],
+      "wilsonLower": 0.646,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=7)"
     }
   }
 }

@@ -35,7 +35,10 @@ function main() {
   }
   const prev = JSON.parse(fs.readFileSync(CAL, "utf-8"));
   // Keep per-family policy (corroboration) across regenerations.
-  for (const [name, f] of Object.entries(families)) { const old = prev.families && prev.families[name]; if (old && old.corroboration) f.corroboration = old.corroboration; }
+  for (const [name, f] of Object.entries(families)) {
+    const old = prev.families && prev.families[name];
+    if (old && old.corroboration) { f.corroboration = old.corroboration; if (!f.allowConfirmed) f.note += "; CONFIRMED only by corroboration (" + old.corroboration + " independent signal classes, one direct)"; }
+  }
   const doc = Object.assign({}, prev, { generated: new Date().toISOString().slice(0, 10), families });
   const text = JSON.stringify(doc, null, 2) + "\n";
   for (const [k, v] of Object.entries(families)) console.log(k.padEnd(18) + " tp=" + v.tp + " fp=" + v.fp + (v.wilsonLower != null ? " wilsonLB=" + v.wilsonLower : "") + " -> " + (v.allowConfirmed ? "CONFIRMED allowed" : "capped at INFERRED") + " (" + v.note + ")");

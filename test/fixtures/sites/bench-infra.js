@@ -50,6 +50,8 @@ const TRUTH = {
 };
 
 module.exports = {
+  // How test/bench/run.js scans it (one load is enough; e2e uses the same).
+  BENCH: { host: "www.rsinfra.test", path: "/", env: { RS_SMOKE_LOADS: "1" } },
   hosts: ["www.rsinfra.test", "api.rsinfra.test", "cat.rsinfra.test", "app.rsinfra.test"],
   TRUTH,
   handle(req, res, ctx) {

@@ -1,5 +1,5 @@
 {
-  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. underGeneralized is a maximum.",
+  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. Metrics named underGeneralized, rejectedTyped or decoyFalseDecodes are maximums.",
   "endpoints.f1": 0.95,
   "endpoints.precision": 0.95,
   "endpoints.recallExercised": 0.95,
@@ -11,5 +11,23 @@
   "relations.f1": 0.7,
   "services.ari": 0.8,
   "technologies.precision": 0.9,
-  "protocols.f1": 0.9
+  "protocols.f1": 0.9,
+  "graphql.opsRecall": 1,
+  "graphql.opKindAccuracy": 1,
+  "graphql.fieldLabelAccuracy": 0.95,
+  "graphql.rejectedTyped": 0,
+  "realtime.socketRecall": 1,
+  "realtime.protocolAccuracy": 1,
+  "realtime.messageRecall": 0.95,
+  "datamodel.entityF1": 0.95,
+  "datamodel.relationF1": 0.9,
+  "datamodel.idKindAccuracy": 0.95,
+  "datamodel.decoyFalseDecodes": 0,
+  "infra.techPrecision": 0.8,
+  "infra.techRecall": 0.9,
+  "infra.serviceAri": 0.9,
+  "infra.edgeAccuracy": 1,
+  "jsclient.precision": 0.9,
+  "jsclient.recall": 0.9,
+  "jsclient.graphqlOpsRecall": 1
 }

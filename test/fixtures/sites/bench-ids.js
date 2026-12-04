@@ -104,6 +104,8 @@ INVOICES.forEach((v, i) => { addC("inv" + i, v.id); addC("cus" + i, v.customer);
 addC("cursor", ORDERS_CURSOR); addC("badUser", BAD_USER);
 
 module.exports = {
+  // How test/bench/run.js scans it (the volume estimate is opt-in; e2e uses the same).
+  BENCH: { host: "ids.rsbench.test", path: "/", env: { RS_CAPS_JSON: JSON.stringify({ idVolumeEstimate: true }) } },
   hosts: ["ids.rsbench.test"],
   CANARIES, ROUTES, GRAPHQL, FK_ERROR,
   // Ground truth (rs.bench-truth/1 subset).

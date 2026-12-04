@@ -16,7 +16,8 @@ const fs = require("fs");
 const path = require("path");
 const { createFixtureServer } = require("../fixtures/server");
 const { runScan, e2eAvailable, tmpDir } = require("../e2e/harness");
-const { judge, checkThresholds, pool } = require("./judge");
+const { checkThresholds, pool } = require("./judge");
+const { score } = require("./adapters");
 
 function arg(name, def) { const i = process.argv.indexOf(name); return i >= 0 ? process.argv[i + 1] : def; }
 
@@ -35,7 +36,7 @@ async function main() {
     const site = require(path.join(dir, f));
     if (!site.TRUTH) continue;
     const name = f.replace(/\.js$/, "");
-    const spec = Object.assign({ host: site.hosts[0], path: "/", env: {} }, site.BENCH || {});
+    const spec = Object.assign({ host: (site.TRUTH && typeof site.TRUTH.host === "string" && site.TRUTH.host) || site.hosts[0], path: "/", env: {} }, site.BENCH || {});
     const server = createFixtureServer({ sites: [site], tls: spec.tls });
     await server.start();
     const t0 = Date.now();
@@ -44,10 +45,11 @@ async function main() {
       if (typeof site.sessionState === "function") { const d = tmpDir("rs-bench-"); fs.writeFileSync(path.join(d, "s.json"), JSON.stringify(site.sessionState())); opts.seedStatePath = path.join(d, "s.json"); }
       const res = await runScan(opts);
       if (res.code !== 0 || !res.bundle) { failed = true; results.push({ bench: name, error: "scan failed (exit " + res.code + ")", tail: (res.stderr || "").slice(-600) }); continue; }
-      const j = judge(res.bundle, site.TRUTH, { host: spec.host });
+      let j;
+      try { j = score(site, res.bundle, spec); } catch (e) { failed = true; results.push({ bench: name, error: "scoring failed: " + (e && e.message) }); console.log("bench " + name + ": SCORING FAILED " + (e && e.message)); continue; }
       const fails = ratchet ? checkThresholds(j.metrics, thresholds) : [];
       if (fails.length) failed = true;
-      results.push({ bench: name, seconds: Math.round((Date.now() - t0) / 1000), metrics: j.metrics, families: j.families, ratchetFailures: fails });
+      results.push({ bench: name, format: j.format, seconds: Math.round((Date.now() - t0) / 1000), metrics: j.metrics, families: j.families, ratchetFailures: fails });
       console.log("bench " + name + ": " + (fails.length ? "FAIL " + fails.join("; ") : "ok") + "  " + JSON.stringify(j.metrics));
     } finally { await server.stop(); }
   }

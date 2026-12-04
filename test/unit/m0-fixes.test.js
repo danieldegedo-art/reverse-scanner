@@ -100,6 +100,10 @@ test("backstop reconciliation matches per request, not per URL", () => {
   const r = reconcile(tap, [{ method: "GET", rawUrl: u }]);
   assert.strictEqual(r.webRequestTotal, 3);
   assert.strictEqual(r.missingFromCdp, 2, "two of the three fetches were not seen by CDP");
+  // Server addresses of backstop-only requests follow the publication policy
+  // (whole only inside a published provider range; else the /24 prefix).
+  const r2 = reconcile({ ok: true, seen: [{ method: "GET", url: u, status: 200, resourceType: "xhr", ip: "203.0.113.77" }], dropped: 0, cap: 5000 }, []);
+  assert.ok(!JSON.stringify(r2).includes("203.0.113.77"), "raw non-provider IP stored");
 });
 
 test("findings dedupe keeps the most specific copy", () => {

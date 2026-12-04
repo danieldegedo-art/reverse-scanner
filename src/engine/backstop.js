@@ -64,7 +64,7 @@ function reconcile(tap, cdpRequests) {
     missingRequests: missing.slice(0, 500).map((m) => {
       const h = {};
       for (const [k, v] of Object.entries(m.responseHeaders || {})) h[k.toLowerCase()] = redactHeaderValue(k, Array.isArray(v) ? v.join("\n") : v);
-      return { method: m.method, url: redactUrl(m.url), resourceType: m.resourceType, status: m.status, fromCache: m.fromCache, error: m.error, respHeaders: h, remoteIPAddress: m.ip };
+      return { method: m.method, url: redactUrl(m.url), resourceType: m.resourceType, status: m.status, fromCache: m.fromCache, error: m.error, respHeaders: h, remoteIPAddress: m.ip ? require("../infra/ipranges").publishServerIp(m.ip) : m.ip };
     }),
   };
 }

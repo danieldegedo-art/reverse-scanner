@@ -89,13 +89,26 @@ function run(view) {
   const normT = (t) => String(t).replace(/\{[^}]+\}/g, "{x}").replace(/\/+$/, "") || "/";
   const observedT = Array.from(ops.values()).map((o) => normT(o.template));
   const codePaths = [];
+  // AST-decoded calls first (M5: base constants resolved, methods read from
+  // the request options), then the tokenizer path; the first wins on a tie.
+  const ast = (facts.jsintel && facts.jsintel.endpoints) || [];
+  for (const e of ast) {
+    if (e.observed || !e.template || e.kind === "graphql") continue;
+    const host = e.host || (target ? target.host : null);
+    if (!host || (target && !fp(host.replace(/:\d+$/, "")))) continue;
+    const u = parseUrl((e.scheme || (target ? target.protocol.replace(":", "") : "https")) + "://" + host + String(e.template).replace(/\{[^}]*\}/g, "x").replace(/\?.*$/, ""));
+    if (!u) continue;
+    const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
+    codePaths.push({ e: { method: e.method && e.methodVia !== "default" ? e.method : "?", tags: ["ast"].concat(e.via ? [String(e.via).slice(0, 30)] : []) }, u, tpl, n: normT(tpl) });
+  }
   for (const e of st.endpoints || []) {
     if (e.thirdParty) continue;
     let url = e.url;
     if (!/^(https?:)?\/\//.test(url)) url = (target ? target.origin : "https://unknown.invalid") + (url.startsWith("/") ? "" : "/") + url;
     const u = parseUrl(url.replace(/\{EXPR\}/g, "x"));
     if (!u) continue;
-    codePaths.push({ e, u, tpl: templatePath(u.pathname), n: normT(templatePath(u.pathname.replace(/\/x(?=\/|$)/g, "/{x}"))) });
+    const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
+    codePaths.push({ e, u, tpl, n: normT(tpl) });
   }
   const segSuffix = (a, b) => a === b || a.endsWith(b) && a[a.length - b.length] === "/" || a.endsWith(b) && b.startsWith("/");
   const codeOnly = [];
