@@ -132,7 +132,8 @@ function registerIpc(app) {
     const url = V.httpUrl(a.url);
     if (!url) return { success: false, error: "invalid start URL" };
     if (!V.bool(a.authorized)) return { success: false, error: "authorization acknowledgement required" };
-    const ids = Array.isArray(a.sessionIds) ? a.sessionIds.slice(0, 1) : [];
+    const multi = a.multi === true;
+    const ids = Array.isArray(a.sessionIds) ? a.sessionIds.slice(0, multi ? 3 : 1) : [];
     const recs = [];
     for (const id of ids) { const sid = V.id(id); const rec = sid && app.sessions.get(sid); if (!rec) return { success: false, error: "unknown session" }; recs.push(rec); }
     if (scanning) return { success: false, error: "a scan is already running" };
@@ -146,7 +147,7 @@ function registerIpc(app) {
         rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         profile: settings.profile, scope: settings.scope, controller, optIns: settings.optIns,
-        record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000 },
+        record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000, multi }, includeGuest: multi && a.includeGuest === true,
         authorization: authorizationV2(a, url),
       });
       if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), decoded: decodedSummary(res.bundle), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }

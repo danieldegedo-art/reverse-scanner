@@ -906,6 +906,11 @@ async function runPass(ctx, spec) {
     let started = false;
     const onNav = (_e, url, isInPlace, isMainFrame) => { if (started && isMainFrame && !isInPlace && /^https?:/i.test(url)) push({ type: "navigation", url }); };
     win.webContents.on("did-start-navigation", onNav);
+    // SPA route changes (history.pushState) become soft steps: they cut the
+    // request attribution but skip the heavy per-step analysis.
+    const onSpa = (_e, url, isMainFrame) => { if (started && isMainFrame && /^https?:/i.test(url)) push({ type: "spa", url }); };
+    win.webContents.on("did-navigate-in-page", onSpa);
+    let lastPath = (() => { try { return new URL(targetUrl).pathname; } catch (e) { return null; } })();
     const onClose = (e) => { if (!stopped) { e.preventDefault(); push({ type: "stop", reason: "recording window closed" }); } };
     let stopped = false;
     win.on("close", onClose);
@@ -935,6 +940,18 @@ async function runPass(ctx, spec) {
       if (!a) continue;
       if (a.type === "stop") { stopReason = a.reason || "stopped by the operator"; break; }
       if (a.type === "navigation") { await new Promise((r) => setTimeout(r, 300)); if (actions.some((x) => x.type === "navigation")) continue; }
+      if (a.type === "spa") {
+        let p = null; try { p = new URL(a.url).pathname; } catch (e) {}
+        // Query / hash-only changes and repeats of the current route are not steps.
+        if (!p || p === lastPath || actions.some((x) => x.type === "spa" || x.type === "navigation")) continue;
+        lastPath = p;
+        i++;
+        emit("rs.load.start", { step: i, soft: true });
+        emit("rs.recordStep", { step: i, via: "spa", soft: true, url: redactUrl(a.url) });
+        loadsDone = i;
+        continue;
+      }
+      try { lastPath = new URL(win.webContents.getURL() || "").pathname; } catch (e) {}
       i++;
       const sfx = "#" + i;
       emit("rs.load.start", { step: i });
@@ -947,7 +964,7 @@ async function runPass(ctx, spec) {
       ctx.phase && ctx.phase(label, i, "step", "done");
     }
     stopped = true;
-    try { win.webContents.removeListener("did-start-navigation", onNav); win.removeListener("close", onClose); } catch (e) {}
+    try { win.webContents.removeListener("did-start-navigation", onNav); win.webContents.removeListener("did-navigate-in-page", onSpa); win.removeListener("close", onClose); } catch (e) {}
     if (ctl && ctl.removeListener) ctl.removeListener("action", push);
     step("recording", "ok", { steps: loadsDone, stoppedBy: stopReason, minutes: Math.round((Date.now() - t0) / 6000) / 10 });
     ctx.progress("Recording stopped (" + stopReason + "): " + loadsDone + " step(s). Analyzing...", "info");

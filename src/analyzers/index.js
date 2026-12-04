@@ -27,7 +27,7 @@ const posture = require("./posture");
 // Fact namespaces whose `.graph` (nodes / edges / attrs with claims) the
 // knowledge-graph builder ingests. A decoder analyzer adds its output name
 // here and its entry to ANALYZERS_DECL; it never edits the builder.
-const GRAPH_SOURCES = ["api", "authz", "botwall"];
+const GRAPH_SOURCES = ["api", "authz", "botwall", "flows"];
 
 const ANALYZERS_DECL = [
   { id: "auth-context", version: 1, inputs: [], outputs: ["authContext"], run: auth.run },
@@ -41,6 +41,7 @@ const ANALYZERS_DECL = [
   { id: "api", version: 1, inputs: ["static"], outputs: ["api"], run: (view) => require("./api").run(view) },
   { id: "authz", version: 1, inputs: ["api", "paywall"], outputs: ["authz"], run: (view) => require("./authz").run(view) },
   { id: "botwall", version: 1, inputs: [], outputs: ["botwall"], run: (view) => require("./botwall").run(view) },
+  { id: "flows", version: 1, inputs: ["api"], outputs: ["flows"], run: (view) => require("./flows").run(view) },
   { id: "decoded", version: 1, inputs: ["api", "bkg", "paywall", "authz", "botwall"], outputs: ["decoded"], run: (view) => require("./decoded").run(view) },
   { id: "bkg", version: 1, inputs: ["static", "paywall", "posture", "summary", "loginVerdicts"].concat(GRAPH_SOURCES), outputs: ["bkg"], run: (view) => require("./bkg").run(view, GRAPH_SOURCES) },
 ];

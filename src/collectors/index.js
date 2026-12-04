@@ -41,7 +41,7 @@ function createPassCollector() {
           if (!p.step || p.step === 1) dom = p.result;
           domSteps.push(summarizeDom(p.step || 1, p.result));
           break;
-        case "rs.recordStep": recordSteps.push({ step: p.step, via: p.via, label: p.label || null, url: p.url || null }); break;
+        case "rs.recordStep": recordSteps.push({ step: p.step, via: p.via, label: p.label || null, url: p.url || null, soft: !!p.soft }); break;
         case "rs.chargeGuard": if (guardBlocks.length < 200) guardBlocks.push({ rule: p.rule, method: p.method, url: p.url, resourceType: p.resourceType || null, evt: ev.seq }); break;
         case "rs.chargeGuardState": guardState = p; break;
         case "rs.pass.end": end = { navOk: !!p.navOk, navTimedOut: !!p.navTimedOut, navError: p.navError || null, navMs: p.navMs, error: p.error || null }; break;

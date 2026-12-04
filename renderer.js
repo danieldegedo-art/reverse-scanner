@@ -8,7 +8,7 @@ const els = {
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
   log: $("log"), history: $("history"), exportFormat: $("exportFormat"), btnAtlas: $("btnAtlas"),
-  btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"),
+  btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"), recordMulti: $("recordMulti"),
   optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), authBasis: $("authBasis"), authProgram: $("authProgram"), authExpires: $("authExpires"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
@@ -204,7 +204,9 @@ els.btnRecord.addEventListener("click", async () => {
   els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
   log("Recording " + url + (els.chargeGuard.checked ? " (charge guard ON)" : " (charge guard OFF - real payments can be confirmed!)"), els.chargeGuard.checked ? "info" : "warn");
   let res;
-  try { res = await window.scanner.runRecord({ url, sessionIds: settings.selectedSessions.slice(0, 1), authorized: true, authorization: authRecord(), chargeGuard: els.chargeGuard.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
+  const multi = !!(els.recordMulti && els.recordMulti.checked);
+  if (multi) log("Multi-session Record Flow: you will record the same flow " + (Math.min(3, settings.selectedSessions.length) || 0) + " time(s) with the selected sessions, then once as a guest. Keep the same pages and order each time.", "info");
+  try { res = await window.scanner.runRecord({ url, sessionIds: settings.selectedSessions.slice(0, multi ? 3 : 1), authorized: true, authorization: authRecord(), chargeGuard: els.chargeGuard.checked, multi, includeGuest: multi, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start recording: " + res.error, "error"); recording = false; setState("IDLE"); }
 });
 els.btnMark.addEventListener("click", () => { window.scanner.recordAction("mark", els.markLabel.value.trim()); log("Step marked" + (els.markLabel.value.trim() ? ": " + els.markLabel.value.trim() : "") + ".", "muted"); els.markLabel.value = ""; });

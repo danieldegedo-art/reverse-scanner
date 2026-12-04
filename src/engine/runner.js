@@ -101,9 +101,12 @@ async function performScan(targetUrl, emit, opts) {
     states.push({ kind: "session", record: sx.record || null, exportState: sx.exportState || null, mode });
   }
   const recordMode = !!o.record;
-  const usable = states.filter((x) => x.mode).slice(0, recordMode ? 1 : 10);
+  // Record Flow records one session; multi-session Record Flow records the
+  // same flow once per selected session (up to 3), then aligns them.
+  const multiRecord = recordMode && !!o.record.multi;
+  const usable = states.filter((x) => x.mode).slice(0, recordMode ? (multiRecord ? 3 : 1) : 10);
   usable.forEach((x, i) => { x.label = usable.length === 1 ? "session" : "session-" + (i + 1) + "-" + slug(x.record && x.record.name); });
-  const includeGuest = recordMode ? !usable.length : (o.includeGuest !== false || !usable.length);
+  const includeGuest = recordMode ? (!usable.length || (multiRecord && o.includeGuest === true)) : (o.includeGuest !== false || !usable.length);
   const first = usable[0] || null;
   const rec = first ? first.record : (states[0] && states[0].record) || null;
   const exportState = first ? first.exportState : null;
@@ -117,7 +120,7 @@ async function performScan(targetUrl, emit, opts) {
     tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox", engineSupport: require("./engine-support").engineSupport(process.versions.electron, startedAt) },
     target: redactUrl(targetUrl), startedAt: startedAt.toISOString(), profile: prof.profile,
     sessionPresent: !!state, sessionInfo: state ? sessionInfoOf(exportState, rec, mode) : null, caps: ctx.caps,
-    config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000) } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
+    config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000), multiSession: multiRecord } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
       optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode, sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession) },
@@ -141,6 +144,7 @@ async function performScan(targetUrl, emit, opts) {
       const live = st.mode === "partition";
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
+      if (multiRecord && usable.length > 1) ctx.progress("Multi-session Record Flow: session " + (usable.indexOf(st) + 1) + " of " + usable.length + (usable.indexOf(st) ? " - repeat the SAME flow as before (same pages, same order), then Stop." : " - record the flow, then Stop; you will repeat it in the next session."), "info");
       const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0] });
       if (pr.error) ctx.progress(st.label + " pass ended early (partial): " + pr.error, "warn");
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
@@ -154,6 +158,7 @@ async function performScan(targetUrl, emit, opts) {
     if (includeGuest && !ctx.signal.aborted) {
       const gl = usable.length ? "guest" : "guest-primary";
       ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
+      if (multiRecord && usable.length) ctx.progress("Multi-session Record Flow: now as a guest - repeat the same flow as far as a guest can, then Stop.", "info");
       try {
         const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });

@@ -393,13 +393,14 @@ function buildReportModel(data) {
   for (const pe of data.passes || []) {
     if (!(pe.recordSteps || []).length) continue;
     push("  Recorded flow (Record Flow mode, " + pe.label + "): " + pe.recordSteps.length + " step(s) - every navigation cut a step; the operator drove the window, the tool never clicked or typed:");
-    pe.recordSteps.forEach((st) => push("    " + st.step + ". [" + st.via + (st.label ? ": " + st.label : "") + "] " + (st.url || "?")));
+    pe.recordSteps.forEach((st) => push("    " + st.step + ". [" + st.via + (st.soft ? " (soft: SPA route)" : "") + (st.label ? ": " + st.label : "") + "] " + (st.url || "?")));
     const cg = pe.chargeGuard;
     if (cg) {
       push("  Charge guard: " + (cg.enabled ? "ON (payment confirmations at known payment-provider endpoints are cancelled)" : cg.off ? "OFF for this recording (turned off by the operator)" : "NOT ACTIVE" + (cg.error ? " (" + cg.error + ")" : "")) + "; blocked requests: " + (cg.blocks || []).length);
       (cg.blocks || []).slice(0, 20).forEach((b) => push("    * BLOCKED " + b.method + " " + b.url + "  (rule " + b.rule + ")"));
     }
   }
+  require("./flows-section").renderFlowsSection(push, data.flows);
   const cr = data.crawl;
   if (cr) {
     if (cr.error) push("  Bounded crawl (opt-in): FAILED - " + cr.error);
