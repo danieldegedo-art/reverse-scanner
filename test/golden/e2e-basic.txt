@@ -215,6 +215,11 @@ Verify every finding before acting on it.
           via fetch; method assumed (request default)
     Richest scripts: news.rsfix.test:<PORT>/static/app.js (1 api, 0 gql)
 
+  DECODED PROTOCOLS (from observed traffic: GraphQL, real-time, BaaS, Next.js RSC, AI streams; value-free):
+  Decoders: infra-signals 1 body(ies) -> 0 record(s)  (requests decoded 0/3, channels decoded 0)
+    No GraphQL, real-time framing, PostgREST / tRPC / JSON-RPC / Firestore, RSC or AI-stream traffic was recognised in the captured bodies and frames.
+    (NOT DETERMINED for traffic whose bodies were not captured.)
+
 7A. INFRASTRUCTURE, EDGE, PROVIDERS & TECH STACK (decoded headers, published ranges, behaviour)
 ------------------------------------------------------------------------------
   Edge / CDN and hosting per host (first-party first):

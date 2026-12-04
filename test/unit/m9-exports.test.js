@@ -101,3 +101,12 @@ test("disclosure draft: only medium+ findings with evidence; never claims it was
   assert.ok(!d.includes("Low thing") && !d.includes(EMAIL));
   assert.ok(buildExports(b).files["disclosure-draft.md"]);
 });
+
+test("exports hub prefers the protocol decoders' AsyncAPI and writes their partial GraphQL SDL", () => {
+  const b = fixture();
+  b.facts.protocols = { realtime: { asyncapi: { asyncapi: "3.0.0", info: { title: "rt", version: "observed" }, channels: { x: { address: "/socket.io/" } } } }, graphql: { sdl: "# schema.partial.graphql\ntype Query {\n  me: User\n}\n" } };
+  const { files } = buildExports(b);
+  assert.strictEqual(files["asyncapi.json"].info.title, "rt");
+  assert.ok(files["asyncapi.json"].info["x-rs-provenance"]);
+  assert.match(files["schema.partial.graphql"], /type Query/);
+});

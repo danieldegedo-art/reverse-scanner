@@ -470,6 +470,7 @@ function buildReportModel(data) {
   require("./authz-section").renderAuthzSection(push, data.authz);
   require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
   require("./jsintel-section").render(push, data.jsintel); // v3 M5
+  require("./protocol-section").renderProtocols(push, data.protocols);
   require("./infra-section").renderInfra(section, push, data.infra);
 
   // ---------------------------- 8. Payment / billing flow map
