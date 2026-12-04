@@ -35,6 +35,8 @@ const PAGE_JS = `
 module.exports = {
   hosts: ["conduit.rsbench.test"],
   USERS, SLUGS, BODY_TEXT,
+  // How test/bench/run.js scans it (a session is seeded from sessionState()).
+  BENCH: { host: "conduit.rsbench.test", path: "/", env: { RS_SEED_NAME: "Bench" } },
   // Ground truth (rs.bench-truth/1 subset): what the page exercises.
   TRUTH: {
     endpoints: [
@@ -46,9 +48,11 @@ module.exports = {
       { method: "GET", template: "/api/articles/{slug}/comments", exercisedBy: "load" },
       { method: "POST", template: "/api/articles", exercisedBy: "load" },
       { method: "GET", template: "/api/articles/feed", exercisedBy: "never" },
+      { method: "POST", template: "/api/profiles/{username}/follow", exercisedBy: "never" },
     ],
     fields: { "GET /api/articles/{slug}": ["$.article.slug", "$.article.title", "$.article.body", "$.article.tagList", "$.article.createdAt", "$.article.favoritesCount", "$.article.author.username", "$.article.author.following"] },
     pagination: { "GET /api/articles": "offset-limit" },
+    apiStyle: "rest-json",
   },
   sessionState() {
     return { version: 2, savedAt: "2026-01-01T00:00:00.000Z", cookies: [{ name: SESSION.name, value: SESSION.value, domain: "conduit.rsbench.test", hostOnly: true, path: "/", expires: Math.round(Date.now() / 1000) + 86400, secure: false, httpOnly: true, sameSite: "lax" }], origins: [] };

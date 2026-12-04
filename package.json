@@ -9,7 +9,9 @@
     "test": "node test/run.js",
     "test:unit": "node test/run.js unit",
     "test:e2e": "node test/run.js e2e",
-    "test:logic": "node test/logic.test.js"
+    "test:logic": "node test/logic.test.js",
+    "bench": "node test/bench/run.js",
+    "calibrate": "node tools/calibrate.js"
   },
   "devDependencies": {
     "electron": "43.8.13"

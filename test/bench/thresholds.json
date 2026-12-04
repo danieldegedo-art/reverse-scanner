@@ -1,0 +1,15 @@
+{
+  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. underGeneralized is a maximum.",
+  "endpoints.f1": 0.95,
+  "endpoints.precision": 0.95,
+  "endpoints.recallExercised": 0.95,
+  "endpoints.underGeneralized": 0,
+  "fields.recall": 0.9,
+  "fields.precision": 0.9,
+  "pagination.accuracy": 1,
+  "entities.f1": 0.8,
+  "relations.f1": 0.7,
+  "services.ari": 0.8,
+  "technologies.precision": 0.9,
+  "protocols.f1": 0.9
+}
