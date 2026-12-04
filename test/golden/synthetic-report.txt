@@ -6,6 +6,7 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Target URL:               https://news.example.com/premium/story
   Authenticated session:    YES (3 of 3 saved cookies applied)
   Authorization:            operator confirmed authorization to test news.example.com (<TS>)
+  AUTHORIZED, OBSERVE-ONLY DECODE of news.example.com. Reconstruction is inferred from client-visible behaviour; it is not a penetration test and contains no observed values.
     Saved session cookies:  3
     Session origins:        https://news.example.com
     Session saved at:       <TS>

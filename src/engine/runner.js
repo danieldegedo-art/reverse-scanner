@@ -83,10 +83,8 @@ async function performScan(targetUrl, emit, opts) {
   if (!target || !/^https?:$/.test(target.protocol)) { say("Invalid target URL.", "error"); return { ok: false, error: "invalid-url" }; }
   // Preflight: the operator must have acknowledged authorization for THIS host.
   const auth = o.authorization || {};
-  if (!auth.acknowledged || String(auth.host || "").toLowerCase() !== target.hostname.toLowerCase()) {
-    say("Scan refused: confirm that you are authorized to test " + target.hostname + ".", "error");
-    return { ok: false, error: "authorization-required" };
-  }
+  const refused = require("./authorization").checkAuthorization(auth, target.hostname);
+  if (refused) { say(refused.message, "error"); return { ok: false, error: refused.error }; }
   const startedAt = new Date();
   resetGuardStats();
   if (o.salt) setFingerprintSalt(o.salt);
@@ -125,7 +123,7 @@ async function performScan(targetUrl, emit, opts) {
       optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode, sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession) },
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
-    authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator" },
+    authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator", basis: auth.basis || null, programUrl: auth.programUrl ? redactUrl(auth.programUrl) : null, expires: auth.expires || null, scope: { registrableDomain: regDomain(target.hostname), hosts: [target.hostname].concat((o.scope && o.scope.extraFirstPartyHosts) || []) } },
     fingerprints: { salt: ctx.saltStable ? "per-install (stable across scans)" : "per-run (not comparable across scans)", rotated: !!o.saltRotated, note: o.saltRotated ? "the per-install salt could not be decrypted and was replaced: every fingerprint (and secret-finding ID) differs from earlier scans, so the diff shows them as new/resolved" : null },
   } });
 
@@ -309,7 +307,7 @@ async function performScan(targetUrl, emit, opts) {
       if (bundle.facts.api) {
         const OA = require("../api/openapi");
         const ops = bundle.facts.api.operations || [];
-        ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: { host: target.hostname, authorization: "operator acknowledged" }, generatedAt: new Date().toISOString() })); outputs.openapi = "openapi.json";
+        ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: bundle.scan.authorization || { host: target.hostname }, generatedAt: new Date().toISOString() })); outputs.openapi = "openapi.json";
         ctx.scanDir.writeText("api.d.ts", OA.toTypeScript(ops.filter((x) => !x.codeOnly))); outputs.dts = "api.d.ts";
       }
       for (const p of bundle.passes) { const n = "har/" + p.label + ".har"; require("fs").mkdirSync(require("path").join(ctx.scanDir.dir, "har"), { recursive: true }); ctx.scanDir.writeJson(n, renderHar(p, bundle)); (outputs.har = outputs.har || []).push(n); }

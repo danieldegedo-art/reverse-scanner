@@ -143,6 +143,15 @@ function run(view) {
       evidence: ss.slice(0, 5).map((s) => ({ t: "req", pass: s.pass, id: s.requestId })),
     });
   }
+  // Third-party APIs (Stripe, Auth0, analytics, ...) are OUT OF SCOPE of the
+  // authorization: integration facts only (method, template, style, counts,
+  // statuses) - their payload schemas are not decoded or kept.
+  for (const o of out) if (!o.firstParty) {
+    o.outOfScope = true;
+    for (const r of Object.values(o.responses)) { r.shape = null; delete r.shapeHash; }
+    if (o.request) o.request = { count: o.request.count, mime: o.request.mime, shape: null, outOfScope: true };
+    o.pagination = null; o.errors = null;
+  }
   out.sort((a, b) => (a.codeOnly - b.codeOnly) || (b.firstParty - a.firstParty) || a.key.localeCompare(b.key));
 
   // Knowledge-graph claims: contract attributes of each endpoint.

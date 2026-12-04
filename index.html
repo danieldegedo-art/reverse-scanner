@@ -59,6 +59,11 @@
         <label class="check"><input id="leakAuthorized" type="checkbox" /> <span id="leakAuthText">I am authorized to run leak-channel checks on this site.</span></label>
       </details>
       <label class="check"><input id="authorized" type="checkbox" /> <span id="authText">I am authorized to test this site.</span></label>
+      <div class="auth-basis small">
+        <label>Basis <select id="authBasis"><option value="owner">I own / operate it</option><option value="written-permission">Written permission</option><option value="bug-bounty">Bug bounty / disclosure program</option><option value="other">Other</option></select></label>
+        <label>Program / permission URL (optional) <input id="authProgram" type="url" placeholder="https://..." /></label>
+        <label>Valid until (optional) <input id="authExpires" type="date" /></label>
+      </div>
       <div class="row">
         <button id="btnStart" class="primary" disabled>Start</button>
         <button id="btnCancel" class="hidden">Cancel</button>

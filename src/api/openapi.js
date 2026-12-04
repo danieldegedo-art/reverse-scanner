@@ -100,10 +100,13 @@ function buildOpenApi(ops, meta) {
     components: { securitySchemes: {} },
     "x-rs-summary": { operations: ops.length },
   };
-  const hosts = Array.from(new Set(ops.map((o) => o.host))).sort((a, b) => (ops.find((o) => o.host === b && o.firstParty) ? 1 : 0) - (ops.find((o) => o.host === a && o.firstParty) ? 1 : 0));
+  const hosts = Array.from(new Set(ops.filter((o) => !o.outOfScope).map((o) => o.host))).sort((a, b) => (ops.find((o) => o.host === b && o.firstParty) ? 1 : 0) - (ops.find((o) => o.host === a && o.firstParty) ? 1 : 0));
   for (const h of hosts) doc.servers.push({ url: (ops.find((o) => o.host === h).scheme || "https") + "://" + h, "x-rs-first-party": !!ops.find((o) => o.host === h && o.firstParty) });
   const multiHost = hosts.length > 1;
+  const outOfScope = ops.filter((o) => o.outOfScope);
+  if (outOfScope.length) doc["x-rs-out-of-scope"] = outOfScope.map((o) => ({ method: o.method, host: o.host, template: o.template, count: o.count, note: "third-party API: integration facts only, not decoded" })).slice(0, 100);
   for (const op of ops) {
+    if (op.outOfScope) continue;
     const p = openapiPath(op.template);
     const key = (multiHost ? "/" + op.host : "") + p.path;
     const item = doc.paths[key] || (doc.paths[key] = {});

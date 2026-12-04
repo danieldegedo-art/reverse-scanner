@@ -96,3 +96,26 @@ test("OpenAPI 3.1 + .d.ts: structure, path params named, examples synthesized (n
   for (const v of [EMAIL, "jake", "statefarm", "9007199254740993"]) assert.ok(!all.includes(v), v + " leaked into an export");
   assert.match(OA.toTypeScript(ops), /export type GET__api_users_By_orders_ByResponse200 = \{/);
 });
+
+test("third-party APIs are out of scope: integration facts only, no schemas, not in OpenAPI paths", () => {
+  const r = api.run({ bundle: bundleOf([{ label: "guest-primary", evidence: { role: { state: "guest", kind: "primary" }, requests: [
+    req("1", "POST", "https://api.stripe.test/v1/payment_intents", 200, { respShape: sh({ id: "pi_x", client_secret: "y", amount: 999 }) }),
+    req("2", "GET", "https://conduit.test/api/tags", 200, { respShape: sh({ tags: ["a"] }) }),
+  ] } }]), facts: {} });
+  const third = r.facts.api.operations.find((o) => o.host === "api.stripe.test");
+  assert.ok(third.outOfScope && third.responses["200"].shape === null);
+  const doc = OA.buildOpenApi(r.facts.api.operations, { host: "conduit.test" });
+  assert.ok(!Object.keys(doc.paths).some((p) => /payment_intents/.test(p)));
+  assert.strictEqual(doc["x-rs-out-of-scope"][0].host, "api.stripe.test");
+  assert.ok(!JSON.stringify(doc).includes("client_secret"));
+});
+
+test("authorization v2: host must match; an expired authorization refuses the scan", () => {
+  const { checkAuthorization } = require("../../src/engine/authorization");
+  const now = Date.parse("2026-06-15T12:00:00Z");
+  assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true }, "conduit.test", now), null);
+  assert.strictEqual(checkAuthorization({ host: "other.test", acknowledged: true }, "conduit.test", now).error, "authorization-required");
+  assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true, expires: "2026-06-14" }, "conduit.test", now).error, "authorization-expired");
+  assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true, expires: "2026-06-15" }, "conduit.test", now), null, "valid through the end of the expiry day");
+  assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true, expires: "junk" }, "conduit.test", now).error, "authorization-required");
+});

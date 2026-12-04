@@ -63,6 +63,16 @@ function summarizeFindings(bundle) {
   return { severities: sev, coverageWarnings: unknown };
 }
 
+// Authorization record v2: host, basis, optional program URL and expiry
+// (validated; stamped into the bundle, the report header and every export).
+function authorizationV2(a, url) {
+  const x = (a && a.authorization) || {};
+  const basis = /^(owner|written-permission|bug-bounty|other)$/.test(x.basis || "") ? x.basis : "other";
+  const programUrl = x.programUrl && V.httpUrl(x.programUrl) ? V.httpUrl(x.programUrl) : null;
+  const expires = /^\d{4}-\d{2}-\d{2}$/.test(String(x.expires || "")) ? x.expires : null;
+  return { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)", basis, programUrl, expires };
+}
+
 function registerIpc(app) {
   let scanning = false;
   let last = null;
@@ -125,7 +135,7 @@ function registerIpc(app) {
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         profile: settings.profile, scope: settings.scope, controller, optIns: settings.optIns,
         record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000 },
-        authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
+        authorization: authorizationV2(a, url),
       });
       if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
       else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
@@ -156,7 +166,7 @@ function registerIpc(app) {
         rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller, optIns: settings.optIns,
-        authorization: { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" },
+        authorization: authorizationV2(a, url),
         // Per-domain attestation for the opt-in leak channels (per scan, never persisted).
         leakChannels: Object.assign({}, settings.leakChannels, { ack: a.leakAuthorized === true ? { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" } : null }),
       });

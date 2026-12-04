@@ -96,7 +96,11 @@ function buildReportModel(data) {
   else if (scan.sessionPresent) sessLine = "NO - a Session State is saved but " + (rs ? "0 of " + rs.total + " cookies" : "no cookies") + " could be applied";
   else sessLine = "NO (no saved Session State)";
   push(kv("Authenticated session", sessLine));
-  if (scan.authorization) push(kv("Authorization", "operator confirmed authorization to test " + scan.authorization.host + " (" + scan.authorization.at + ")"));
+  if (scan.authorization) {
+    const A = scan.authorization;
+    push(kv("Authorization", "operator confirmed authorization to test " + A.host + " (" + A.at + ")" + (A.basis ? "; basis: " + A.basis : "") + (A.programUrl ? "; program: " + A.programUrl : "") + (A.expires ? "; valid until " + A.expires : "")));
+    push("  AUTHORIZED, OBSERVE-ONLY DECODE of " + ((A.scope && A.scope.registrableDomain) || A.host) + ". Reconstruction is inferred from client-visible behaviour; it is not a penetration test and contains no observed values.");
+  }
   if (scan.sessionInfo) {
     push(kv("  Saved session cookies", scan.sessionInfo.cookieCount));
     if (scan.sessionInfo.origins && scan.sessionInfo.origins.length)

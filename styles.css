@@ -194,3 +194,6 @@ input[type="number"] { width: 100%; padding: 6px; font: inherit; font-size: 12px
 details.optins { margin-top: 10px; border: 1px solid var(--line, #3334); border-radius: 6px; padding: 6px 10px; }
 details.optins summary { cursor: pointer; font-size: 12px; }
 .small { font-size: 11px; }
+.auth-basis { display: flex; flex-wrap: wrap; gap: 8px 14px; margin: 6px 0 0 22px; }
+.auth-basis label { display: flex; flex-direction: column; gap: 2px; }
+.auth-basis input, .auth-basis select { font-size: 12px; }

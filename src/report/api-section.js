@@ -14,7 +14,7 @@ function renderApiSection(push, api) {
   push("  Decoded operations: " + seen.length + " observed" + (code.length ? ", " + code.length + " referenced in first-party code but never called" : "") + (st.mergedBySchema ? "; " + st.mergedBySchema + " literal path(s) merged into templates by response shape" : "") + (st.droppedOps ? "; " + st.droppedOps + " beyond the " + st.caps.operations + "-operation cap (NOT DETERMINED)" : "") + ". Exports: openapi.json (OpenAPI 3.1, reconstructed, not official), api.d.ts.");
   if (!seen.length) { push("  No API-like requests were observed in this scan (the page may render server-side; see section 7 for every request)."); }
   for (const o of seen.slice(0, 40)) {
-    push("    " + (o.firstParty ? "[1P] " : "[3P] ") + o.method.padEnd(6) + " " + o.host + o.template + "   [" + o.styles.join("+") + "]  x" + o.count + (o.merged ? "  (" + o.merged + " paths merged)" : ""));
+    push("    " + (o.firstParty ? "[1P] " : "[3P] ") + o.method.padEnd(6) + " " + o.host + o.template + "   [" + o.styles.join("+") + "]  x" + o.count + (o.merged ? "  (" + o.merged + " paths merged)" : "") + (o.outOfScope ? "  OUT OF SCOPE: third-party API, integration facts only" : ""));
     const parts = [];
     parts.push("status " + Object.entries(o.statusByState || {}).map(([s, v]) => s + "=" + v.join("/")).join(" "));
     const enf = (o.auth || []).find((a) => a.scheme === "enforcement");

@@ -6,6 +6,7 @@ REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
   Target URL:               http://news.rsfix.test:<PORT>/article
   Authenticated session:    NO (no saved Session State)
   Authorization:            operator confirmed authorization to test news.rsfix.test (<TS>)
+  AUTHORIZED, OBSERVE-ONLY DECODE of rsfix.test. Reconstruction is inferred from client-visible behaviour; it is not a penetration test and contains no observed values.
   Scan started:             <TS>
   Scan finished:            <TS>
   Duration:                 <DUR>

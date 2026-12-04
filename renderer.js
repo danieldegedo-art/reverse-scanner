@@ -9,7 +9,7 @@ const els = {
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
   log: $("log"), history: $("history"), exportFormat: $("exportFormat"),
   btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"),
-  optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
+  optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), authBasis: $("authBasis"), authProgram: $("authProgram"), authExpires: $("authExpires"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
 let appState = "IDLE"; // IDLE | LOGIN_WAIT | SCANNING
 let settings = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] }, leakChannels: { noJs: false, crawlerUa: false, alternates: false } };
@@ -171,6 +171,8 @@ els.targetUrl.addEventListener("input", () => {
   const h = hostOf(els.targetUrl.value);
   if (authHost && h !== authHost) { els.authorized.checked = false; els.leakAuthorized.checked = false; authHost = null; updateStart(); }
 });
+// Authorization record v2 (basis, program URL, expiry) sent with every scan.
+function authRecord() { return { basis: els.authBasis ? els.authBasis.value : "other", programUrl: els.authProgram && els.authProgram.value ? els.authProgram.value.trim().slice(0, 300) : null, expires: els.authExpires && els.authExpires.value ? els.authExpires.value : null }; }
 function hostOf(v) { const u = normalizeUrl(v); try { return u ? new URL(u).hostname.toLowerCase() : null; } catch (e) { return null; } }
 
 els.btnStart.addEventListener("click", async () => {
@@ -187,7 +189,7 @@ els.btnStart.addEventListener("click", async () => {
   let res;
   const leakOn = settings.leakChannels && (settings.leakChannels.noJs || settings.leakChannels.crawlerUa || settings.leakChannels.alternates);
   if (leakOn && !els.leakAuthorized.checked) log("Leak-channel checks are selected but not authorized for this site - they will be skipped.", "warn");
-  try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, leakAuthorized: !!els.leakAuthorized.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
+  try { res = await window.scanner.runScan({ url, sessionIds: settings.selectedSessions, authorized: true, authorization: authRecord(), leakAuthorized: !!els.leakAuthorized.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start scan: " + res.error, "error"); setState("IDLE"); }
 });
 els.btnRecord.addEventListener("click", async () => {
@@ -199,7 +201,7 @@ els.btnRecord.addEventListener("click", async () => {
   els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
   log("Recording " + url + (els.chargeGuard.checked ? " (charge guard ON)" : " (charge guard OFF - real payments can be confirmed!)"), els.chargeGuard.checked ? "info" : "warn");
   let res;
-  try { res = await window.scanner.runRecord({ url, sessionIds: settings.selectedSessions.slice(0, 1), authorized: true, chargeGuard: els.chargeGuard.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
+  try { res = await window.scanner.runRecord({ url, sessionIds: settings.selectedSessions.slice(0, 1), authorized: true, authorization: authRecord(), chargeGuard: els.chargeGuard.checked, settings }); } catch (e) { res = { success: false, error: e.message }; }
   if (res && res.success === false) { log("Could not start recording: " + res.error, "error"); recording = false; setState("IDLE"); }
 });
 els.btnMark.addEventListener("click", () => { window.scanner.recordAction("mark", els.markLabel.value.trim()); log("Step marked" + (els.markLabel.value.trim() ? ": " + els.markLabel.value.trim() : "") + ".", "muted"); els.markLabel.value = ""; });
