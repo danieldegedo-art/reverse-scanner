@@ -143,6 +143,10 @@ function run(view) {
       evidence: ss.slice(0, 5).map((s) => ({ t: "req", pass: s.pass, id: s.requestId })),
     });
   }
+  // Cross-domain hosts that look first-party: suggested, never added.
+  const codeHosts = new Set();
+  for (const e of st.endpoints || []) { const u = parseUrl(/^(https?:)?\/\//.test(e.url || "") ? e.url : null); if (u) codeHosts.add(u.hostname); }
+  const suggestedFirstParty = require("../api/scope-suggest").suggestFirstParty(samples, target, codeHosts, fp);
   // Third-party APIs (Stripe, Auth0, analytics, ...) are OUT OF SCOPE of the
   // authorization: integration facts only (method, template, style, counts,
   // statuses) - their payload schemas are not decoded or kept.
@@ -168,7 +172,7 @@ function run(view) {
   const opsForFacts = out.map((o) => Object.assign({}, o));
   return {
     findings: [],
-    facts: { api: { operations: opsForFacts, stats: { operations: out.filter((o) => !o.codeOnly).length, codeOnly: out.filter((o) => o.codeOnly).length, samples: samples.length, mergedBySchema: merges.size, droppedOps, caps: { operations: MAX_OPS, samplesPerOp: MAX_SAMPLES_PER_OP } }, graph } },
+    facts: { api: { operations: opsForFacts, suggestedFirstParty, stats: { operations: out.filter((o) => !o.codeOnly).length, codeOnly: out.filter((o) => o.codeOnly).length, samples: samples.length, mergedBySchema: merges.size, droppedOps, caps: { operations: MAX_OPS, samplesPerOp: MAX_SAMPLES_PER_OP } }, graph } },
   };
 }
 

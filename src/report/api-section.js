@@ -11,7 +11,7 @@ function renderApiSection(push, api) {
   const ops = api.operations || [];
   const seen = ops.filter((o) => !o.codeOnly), code = ops.filter((o) => o.codeOnly);
   const st = api.stats || {};
-  push("  Decoded operations: " + seen.length + " observed" + (code.length ? ", " + code.length + " referenced in first-party code but never called" : "") + (st.mergedBySchema ? "; " + st.mergedBySchema + " literal path(s) merged into templates by response shape" : "") + (st.droppedOps ? "; " + st.droppedOps + " beyond the " + st.caps.operations + "-operation cap (NOT DETERMINED)" : "") + ". Exports: openapi.json (OpenAPI 3.1, reconstructed, not official), api.d.ts.");
+  push("  Decoded operations: " + seen.length + " observed" + (code.length ? ", " + code.length + " referenced in first-party code but never called" : "") + (st.mergedBySchema ? "; " + st.mergedBySchema + " literal path(s) merged into templates by response shape" : "") + (st.droppedOps ? "; " + st.droppedOps + " beyond the " + st.caps.operations + "-operation cap (NOT DETERMINED)" : "") + ". Exports: openapi.json (OpenAPI 3.1, reconstructed, not official), api.d.ts, postman.json; plus bom.cdx.json and bkg.json.");
   if (!seen.length) { push("  No API-like requests were observed in this scan (the page may render server-side; see section 7 for every request)."); }
   for (const o of seen.slice(0, 40)) {
     push("    " + (o.firstParty ? "[1P] " : "[3P] ") + o.method.padEnd(6) + " " + o.host + o.template + "   [" + o.styles.join("+") + "]  x" + o.count + (o.merged ? "  (" + o.merged + " paths merged)" : "") + (o.outOfScope ? "  OUT OF SCOPE: third-party API, integration facts only" : ""));
@@ -39,6 +39,11 @@ function renderApiSection(push, api) {
     push("  In first-party code, never called in this scan (INFERRED; the tool did not request them):");
     code.slice(0, 15).forEach((o) => push("    " + o.method.padEnd(6) + " " + o.host + o.template + (o.tags && o.tags.length ? "  [" + o.tags.join(", ") + "]" : "")));
     if (code.length > 15) push("    ... and " + (code.length - 15) + " more.");
+  }
+  const sug = api.suggestedFirstParty || [];
+  if (sug.length) {
+    push("  Hosts on other domains that look first-party (SUGGESTED ONLY, not added to the scope; they are treated as third-party until you add them under Scope):");
+    sug.slice(0, 10).forEach((s) => push("    " + s.host + "  [" + s.strength + ": " + s.signals.join(", ") + "]  x" + s.count));
   }
   void toJsonSchema;
 }

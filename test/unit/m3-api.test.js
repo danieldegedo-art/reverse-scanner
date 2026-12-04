@@ -119,3 +119,25 @@ test("authorization v2: host must match; an expired authorization refuses the sc
   assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true, expires: "2026-06-15" }, "conduit.test", now), null, "valid through the end of the expiry day");
   assert.strictEqual(checkAuthorization({ host: "conduit.test", acknowledged: true, expires: "junk" }, "conduit.test", now).error, "authorization-required");
 });
+
+test("scope lock: cross-domain hosts with first-party evidence are suggested, never added", () => {
+  const { suggestFirstParty } = require("../../src/api/scope-suggest");
+  const target = new URL("https://conduit.test/");
+  const fp = (h) => h === "conduit.test";
+  const s = (host, extra) => Object.assign({ host, state: "session", respHeaders: {}, cookiesSent: [], authScheme: null }, extra || {});
+  const out = suggestFirstParty([
+    s("api.conduitapi.io", { respHeaders: { "access-control-allow-origin": "https://conduit.test", "access-control-allow-credentials": "true" }, authScheme: "Bearer" }),
+    s("edge.conduit-cdn.net", { cookiesSent: ["sid"] }),
+    s("api.stripe.com", { respHeaders: { "access-control-allow-origin": "https://conduit.test", "access-control-allow-credentials": "true" } }),
+    s("random.example", { cookiesSent: ["x"] }),
+    s("conduit.test"),
+  ], target, new Set(), fp);
+  assert.deepStrictEqual(out.map((x) => [x.host, x.strength]), [["api.conduitapi.io", "strong"], ["edge.conduit-cdn.net", "weak"]]);
+  assert.match(out[0].note, /not added to the scope/);
+  // The analyzer keeps them third-party (out of scope) and lists the suggestion.
+  const r = api.run({ bundle: bundleOf([{ label: "session", evidence: { role: { state: "session", kind: "primary" }, requests: [
+    req("1", "GET", "https://api.conduitapi.io/v1/me", 200, { respHeaders: { "access-control-allow-origin": "https://conduit.test", "access-control-allow-credentials": "true" }, reqHeaders: { authorization: "Bearer [REDACTED:jwt:len=10]" }, respShape: sh({ id: 1 }) }),
+  ] } }]), facts: {} });
+  assert.strictEqual(r.facts.api.suggestedFirstParty[0].host, "api.conduitapi.io");
+  assert.ok(r.facts.api.operations[0].outOfScope, "a suggestion does not change the scope");
+});
