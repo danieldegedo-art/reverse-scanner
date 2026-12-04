@@ -63,7 +63,7 @@ class BKG {
     const t = this.get(id);
     if (!t) throw new Error("attr on unknown id " + id);
     const list = t.attrClaims[name] || (t.attrClaims[name] = []);
-    list.push({ value, signal: String((c && c.signal) || "?"), w: Number(c && c.w) || 1, ev: ((c && c.ev) || []).slice(0, 8), by: (c && c.by) || null });
+    list.push({ value, signal: String((c && c.signal) || "?"), w: Number(c && c.w) || 1, ev: ((c && c.ev) || []).slice(0, 8), by: (c && c.by) || null, family: (c && c.family) || null, direct: !!(c && c.direct) });
     return this;
   }
 
@@ -117,7 +117,15 @@ function fuseOne(t, cal) {
       const scored = Array.from(byVal.entries()).map(([v, cs]) => { const w = classWeight(cs).total; return { value: JSON.parse(v), b: round(w / (w + 2)) }; }).sort((a, b) => b.b - a.b);
       const strong = scored.filter((x) => x.b >= 0.35);
       if (strong.length >= 2) t.attrLabels[name] = { label: "CONTRADICTED", values: strong.slice(0, 4) };
-      else { const top = scored[0]; t.attrs[name] = top.value; t.attrLabels[name] = { label: top.b >= 0.8 ? "CONFIRMED" : top.b >= 0.4 ? "INFERRED" : "UNKNOWN", b: top.b }; }
+      else {
+        const top = scored[0]; t.attrs[name] = top.value;
+        // The calibration gate applies to attribute claims of a benchmarked
+        // inference family too (auth-enforcement, pagination, api-style...).
+        const fam = (t.attrClaims[name].find((c) => c.family) || {}).family || null;
+        const gated = fam && cal[fam] && cal[fam].allowConfirmed === false && !(cal[fam].corroboration && new Set(t.attrClaims[name].map((c) => c.signal)).size >= cal[fam].corroboration && t.attrClaims[name].some((c) => c.direct));
+        const label = top.b >= 0.8 ? (gated ? "INFERRED" : "CONFIRMED") : top.b >= 0.4 ? "INFERRED" : "UNKNOWN";
+        t.attrLabels[name] = Object.assign({ label, b: top.b }, fam ? { family: fam } : {}, gated && top.b >= 0.8 ? { capped: "calibration" } : {});
+      }
     }
   }
 }

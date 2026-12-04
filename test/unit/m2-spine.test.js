@@ -180,3 +180,22 @@ test("findOperation: an operation whose template is the path wins over a templat
   assert.strictEqual(findOperation(ops, "GET", "h", "/posts/abc-def").template, "/posts/{post_slug}");
   assert.strictEqual(findOperation(ops, "DELETE", "h", "/orders/{int}"), null, "code-only operations are never matched to traffic");
 });
+
+test("calibration gate applies to attribute claims of a benchmarked family", () => {
+  const { BKG } = require("../../src/model/bkg");
+  const mk = (cal) => {
+    const g = new BKG();
+    const id = g.node("Endpoint", "GET h/api/x");
+    g.claim(id, { signal: "observed-request", w: 8, direct: true });
+    g.attr(id, "authRequired", true, { signal: "guest-vs-session-status", w: 8, direct: true, family: "auth-enforcement" });
+    g.attr(id, "other", 1, { signal: "s", w: 8 });
+    g.fuse(cal);
+    return g.toJSON().nodes[0].attrLabels;
+  };
+  const capped = mk({ "auth-enforcement": { allowConfirmed: false } });
+  assert.strictEqual(capped.authRequired.label, "INFERRED"); assert.strictEqual(capped.authRequired.capped, "calibration");
+  assert.strictEqual(capped.other.label, "CONFIRMED", "families outside the table are not gated");
+  assert.strictEqual(mk({ "auth-enforcement": { allowConfirmed: true } }).authRequired.label, "CONFIRMED");
+  const t = require("../../src/model/trust").trustTable({ nodes: [{ type: "Endpoint", label: "CONFIRMED", attrLabels: mk({}) }], edges: [] }, { families: {} });
+  assert.ok(t.some((r) => r.family === "auth-enforcement" && r.CONFIRMED === 1));
+});

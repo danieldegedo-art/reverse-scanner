@@ -17,7 +17,11 @@ function trustTable(graph, calibration) {
   const cal = (calibration && calibration.families) || {};
   const rows = new Map();
   const bump = (fam, label) => { const r = rows.get(fam) || { family: fam, CONFIRMED: 0, INFERRED: 0, CONTRADICTED: 0, UNKNOWN: 0 }; r[label || "UNKNOWN"] = (r[label || "UNKNOWN"] || 0) + 1; rows.set(fam, r); };
-  for (const n of (graph && graph.nodes) || []) bump(FAMILY_OF_TYPE[n.type] || n.type.toLowerCase(), n.label);
+  for (const n of (graph && graph.nodes) || []) {
+    bump(FAMILY_OF_TYPE[n.type] || n.type.toLowerCase(), n.label);
+    // Attribute claims of a benchmarked family (auth-enforcement, api-style...).
+    for (const a of Object.values(n.attrLabels || {})) if (a && a.family) bump(a.family, a.label);
+  }
   for (const e of (graph && graph.edges) || []) bump(/^(allows|denies)$/.test(e.type) ? "access" : "observation", e.label);
   const out = [];
   for (const r of rows.values()) {

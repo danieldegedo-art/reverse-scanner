@@ -192,10 +192,11 @@ function run(view) {
   for (const o of out) {
     const node = { type: "Endpoint", key: o.key };
     if (o.codeOnly) { graph.nodes.push({ type: "Endpoint", key: o.key, attrs: { method: o.method, host: o.host, template: o.template, observed: false }, claims: [{ signal: "code-reference", w: 3, family: "endpoint" }] }); continue; }
-    graph.attrs.push({ node, name: "style", value: o.styles.join("+"), claim: { signal: "api-style", w: 3, ev: o.evidence.slice(0, 2) } });
-    if (o.pagination) graph.attrs.push({ node, name: "pagination", value: o.pagination.style, claim: { signal: "pagination", w: 3 } });
+    graph.attrs.push({ node, name: "style", value: o.styles.join("+"), claim: { signal: "api-style", w: 3, ev: o.evidence.slice(0, 2), family: "api-style" } });
+    if (o.pagination) graph.attrs.push({ node, name: "pagination", value: o.pagination.style, claim: { signal: "pagination", w: 3, family: "pagination" } });
+    if (o.merged > 1) graph.attrs.push({ node, name: "templateMerged", value: o.merged, claim: { signal: "schema-gated-template", w: 3, ev: o.evidence.slice(0, 2), family: "template-merge" } });
     const enf = (o.auth || []).find((a) => a.scheme === "enforcement");
-    if (enf && enf.enforcement.required != null) graph.attrs.push({ node, name: "authRequired", value: enf.enforcement.required, claim: { signal: "guest-vs-session-status", w: enf.enforcement.label === "CONFIRMED" ? 8 : 3, ev: o.evidence.slice(0, 2) } });
+    if (enf && enf.enforcement.required != null) graph.attrs.push({ node, name: "authRequired", value: enf.enforcement.required, claim: { signal: "guest-vs-session-status", w: enf.enforcement.label === "CONFIRMED" ? 8 : 3, ev: o.evidence.slice(0, 2), family: "auth-enforcement", direct: enf.enforcement.label === "CONFIRMED" } });
     for (const a of o.auth || []) if (a.scheme === "cookie") for (const c of a.cookies.slice(0, 4)) graph.edges.push({ type: "authBy", from: node, to: { type: "AuthScheme", key: "cookie:" + c }, claims: [{ signal: "session-cookie-sent", w: 3 }] });
   }
   const opsForFacts = out.map((o) => Object.assign({}, o));
