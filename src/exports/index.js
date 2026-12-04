@@ -2,8 +2,9 @@
 
 // Exports hub (v3 M9): every value-free export of a decode, by file name.
 // OpenAPI 3.1 and .d.ts are written by the runner (src/api/openapi.js);
-// this hub adds Postman 2.1, AsyncAPI 3.0, CycloneDX 1.7 (SBOM + SaaS BOM)
-// and the knowledge graph. Decoder milestones add their own (GraphQL SDL,
+// this hub adds Postman 2.1, AsyncAPI 3.0, CycloneDX 1.7 (SBOM + SaaS BOM),
+// the knowledge graph and a disclosure draft (never sent by the tool).
+// Decoder milestones add their own (GraphQL SDL,
 // .proto, DBML / Mermaid ERD) through EXPORTERS.
 
 const { provenance } = require("./common");
@@ -13,6 +14,7 @@ const EXPORTERS = [
   { file: "asyncapi.json", when: (b) => (b.passes || []).some((p) => (p.evidence.channels || []).length), build: (b) => require("./asyncapi").buildAsyncApi(b) },
   { file: "bom.cdx.json", when: () => true, build: (b) => require("./cyclonedx").buildCycloneDx(b) },
   { file: "bkg.json", when: (b) => !!b.graph, build: (b) => Object.assign({ "x-rs-provenance": provenance(b) }, b.graph) },
+  { file: "disclosure-draft.md", when: (b) => require("./disclosure").reportable(b).length > 0, build: (b) => require("./disclosure").buildDisclosure(b) },
 ];
 
 // -> { files: { name: object|string }, errors: [{ file, error }] }

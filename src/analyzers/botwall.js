@@ -37,35 +37,39 @@ const CHALLENGE_TITLE = /^(just a moment\.\.\.|attention required!? \| cloudflar
 function run(view) {
   const bundle = view.bundle;
   const found = new Map();
-  const hit = (v, cls, what, pass) => {
-    const x = found.get(v.id) || { id: v.id, name: v.name, kind: v.kind, classes: new Set(), signals: new Set(), passes: new Set() };
+  const hit = (v, cls, what, pass, ref) => {
+    const x = found.get(v.id) || { id: v.id, name: v.name, kind: v.kind, classes: new Set(), signals: new Set(), passes: new Set(), ev: [] };
     x.classes.add(cls); if (x.signals.size < 12) x.signals.add(cls + ": " + what); x.passes.add(pass);
+    if (ref && x.ev.length < 4 && !x.ev.some((e) => e.t === ref.t && e.id === ref.id && e.pass === ref.pass)) x.ev.push(ref);
     found.set(v.id, x);
   };
+  const rlEv = [];
   const challenged = [];
   const rl = { policyHeaders: new Set(), legacyHeaders: new Set(), throttled: 0, retryAfter: 0, operations: new Set() };
   for (const p of bundle.passes || []) {
     const role = passRole(p, bundle);
     const cookieNames = new Set((((p.evidence.storage || {}).cookies) || []).map((c) => c.name));
     for (const r of p.evidence.requests || []) for (const c of r.setCookieNames || []) cookieNames.add(c);
-    for (const v of VENDORS) for (const re of v.cookies) for (const c of cookieNames) if (re.test(c)) hit(v, "cookie", c, p.label);
+    for (const v of VENDORS) for (const re of v.cookies) for (const c of cookieNames) if (re.test(c)) hit(v, "cookie", c, p.label, { t: "cookie", pass: p.label, id: c });
     let mainDoc = null;
     for (const r of p.evidence.requests || []) {
       const u = parseUrl(r.url);
       if (!u) continue;
       if (r.isDocument && !mainDoc) mainDoc = r;
       const names = (r.respHeaderNames || []).map((h) => String(h).toLowerCase());
+      const ref = { t: "req", pass: p.label, id: r.requestId };
       for (const v of VENDORS) {
-        for (const re of v.headers) for (const h of names) if (re.test(h)) hit(v, "header", h, p.label);
+        for (const re of v.headers) for (const h of names) if (re.test(h)) hit(v, "header", h, p.label, ref);
         const hostHit = v.hosts.some((re) => re.test(u.hostname));
         const pathHit = v.paths.some((re) => re.test(u.pathname));
-        if (NEEDS_PATH.has(v.id) ? hostHit && pathHit : hostHit) hit(v, "host", u.hostname, p.label);
-        if (pathHit && !NEEDS_PATH.has(v.id)) hit(v, "path", u.pathname.replace(/[0-9a-f-]{36}/g, "{uuid}").slice(0, 80), p.label);
+        if (NEEDS_PATH.has(v.id) ? hostHit && pathHit : hostHit) hit(v, "host", u.hostname, p.label, ref);
+        if (pathHit && !NEEDS_PATH.has(v.id)) hit(v, "path", u.pathname.replace(/[0-9a-f-]{36}/g, "{uuid}").slice(0, 80), p.label, ref);
       }
       // Rate limits (IETF RateLimit draft and X-RateLimit-*).
       if (names.some((h) => /^ratelimit(-policy)?$/.test(h))) { names.filter((h) => /^ratelimit/.test(h)).forEach((h) => rl.policyHeaders.add(h)); rl.operations.add((r.method || "GET") + " " + u.host + u.pathname.replace(/\/\d+(?=\/|$)/g, "/{int}")); }
       if (names.some((h) => /^x-rate-?limit-/.test(h))) { names.filter((h) => /^x-rate-?limit-/.test(h)).forEach((h) => rl.legacyHeaders.add(h)); rl.operations.add((r.method || "GET") + " " + u.host + u.pathname.replace(/\/\d+(?=\/|$)/g, "/{int}")); }
       if (r.status === 429) { rl.throttled++; if (names.includes("retry-after")) rl.retryAfter++; }
+      if ((r.status === 429 || names.some((h) => /^(ratelimit|x-rate-?limit-)/.test(h))) && rlEv.length < 4) rlEv.push(ref);
     }
     // Was this pass served a challenge instead of the page?
     const title = String(((p.evidence.dom || {}).title) || "").trim();
@@ -76,7 +80,7 @@ function run(view) {
       challenged.push({ pass: p.label, state: role.state, status: st, why: mitigated ? "cf-mitigated: challenge" : wafAction ? "x-amzn-waf-action" : "challenge page title" });
     }
   }
-  const vendors = Array.from(found.values()).map((x) => ({ id: x.id, name: x.name, kind: x.kind, status: x.classes.size >= 2 ? "CONFIRMED" : "INFERRED", signals: Array.from(x.signals), passes: Array.from(x.passes) }));
+  const vendors = Array.from(found.values()).map((x) => ({ id: x.id, name: x.name, kind: x.kind, status: x.classes.size >= 2 ? "CONFIRMED" : "INFERRED", signals: Array.from(x.signals), passes: Array.from(x.passes), evidence: x.ev }));
   vendors.sort((a, b) => (a.status === b.status ? a.name.localeCompare(b.name) : a.status === "CONFIRMED" ? -1 : 1));
   const rateLimit = { ietfDraft: rl.policyHeaders.size ? Array.from(rl.policyHeaders).sort() : null, legacy: rl.legacyHeaders.size ? Array.from(rl.legacyHeaders).sort() : null, throttled: rl.throttled, throttledWithRetryAfter: rl.retryAfter, operations: Array.from(rl.operations).slice(0, 20) };
   const findings = [];
@@ -89,11 +93,13 @@ function run(view) {
     analyzer: "botwall@1", rule: "access.bot-management", category: "access", severity: "info", confidence: vendors.some((v) => v.status === "CONFIRMED") ? "confirmed" : "inferred",
     title: "Bot management / CAPTCHA in use: " + vendors.map((v) => v.name + " [" + v.status + "]").join(", ") + ".",
     detail: vendors.map((v) => v.name + ": " + v.signals.join("; ")).join(" | ").slice(0, 900),
+    evidence: vendors.flatMap((v) => v.evidence).slice(0, 8),
     fingerprint: "botmgmt|" + vendors.map((v) => v.id).join(","),
   }));
   if (rateLimit.ietfDraft || rateLimit.legacy || rateLimit.throttled) findings.push(makeFinding({
     analyzer: "botwall@1", rule: "access.rate-limit", category: "access", severity: "info", confidence: "confirmed",
     title: "The API announces rate limits" + (rateLimit.ietfDraft ? " (IETF RateLimit headers: " + rateLimit.ietfDraft.join(", ") + ")" : "") + (rateLimit.legacy ? " (" + rateLimit.legacy.slice(0, 4).join(", ") + ")" : "") + (rateLimit.throttled ? "; " + rateLimit.throttled + " request(s) were throttled with 429" + (rateLimit.throttledWithRetryAfter ? " and Retry-After" : "") : "") + ".",
+    evidence: rlEv,
     fingerprint: "ratelimit|" + (rateLimit.ietfDraft || []).concat(rateLimit.legacy || []).join(","),
   }));
   const graph = { nodes: vendors.map((v) => ({ type: "Vendor", key: v.id, attrs: { name: v.name, category: v.kind === "captcha" ? "captcha" : "bot-management" }, claims: [{ signal: "bot-vendor-" + (v.status === "CONFIRMED" ? "2-classes" : "1-class"), w: v.status === "CONFIRMED" ? 8 : 3, direct: v.status === "CONFIRMED" }] })), edges: [], attrs: [] };

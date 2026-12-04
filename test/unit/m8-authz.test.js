@@ -87,6 +87,7 @@ test("bot posture: vendors need two signal classes for CONFIRMED; challenged pas
   assert.ok(r.findings.some((f) => f.rule === "coverage.challenged-pass" && f.confidence === "unknown"));
   assert.deepStrictEqual(r.facts.botwall.rateLimit.ietfDraft, ["ratelimit", "ratelimit-policy"]);
   assert.strictEqual(r.facts.botwall.rateLimit.throttledWithRetryAfter, 1);
+  for (const f of r.findings.filter((x) => x.confidence !== "unknown")) assert.ok(f.evidence.length && !f.tags.includes("no-evidence-ref"), f.rule + " carries evidence");
   // A plain google.com request is not reCAPTCHA.
   const r2 = botwall.run({ bundle: { scan: {}, passes: [{ label: "g", evidence: { role: { state: "guest", kind: "primary" }, requests: [req("1", "GET", "https://www.google.com/search", 200, {})] } }] } });
   assert.deepStrictEqual(r2.facts.botwall.vendors, []);

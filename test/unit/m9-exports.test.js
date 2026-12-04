@@ -77,3 +77,27 @@ test("CycloneDX 1.7: libraries with purl + vulnerabilities, technologies, third-
   assert.strictEqual(c.services[0]["x-trust-boundary"], true);
   assert.ok(c.dependencies[0].dependsOn.includes("host:stripe.test"));
 });
+
+test("disclosure draft: only medium+ findings with evidence; never claims it was sent; value-free", () => {
+  const { buildDisclosure, reportable } = require("../../src/exports/disclosure");
+  const { makeFinding } = require("../../src/model/finding");
+  const b = fixture();
+  b.scan.authorization.programUrl = "https://hackerone.example/shop";
+  b.scan.authorization.expires = "2027-01-31";
+  b.facts.posture = { metadata: { files: [{ kind: "security.txt", present: true, contact: true, expires: "2027-06-01", expired: false, policy: true }] } };
+  b.findings = [
+    makeFinding({ analyzer: "x@1", rule: "x.a", category: "cors", severity: "high", confidence: "confirmed", title: "Credentialed CORS reflects any origin on /api/users/{int}", detail: "ACAO mirrors Origin with credentials", evidence: [{ t: "req", pass: "session", id: "1" }], fingerprint: "a" }),
+    makeFinding({ analyzer: "x@1", rule: "x.b", category: "headers", severity: "low", confidence: "confirmed", title: "Low thing", evidence: [{ t: "req", pass: "session", id: "1" }], fingerprint: "b" }),
+    makeFinding({ analyzer: "x@1", rule: "x.c", category: "coverage", severity: "medium", confidence: "unknown", title: "Gap", fingerprint: "c" }),
+  ];
+  assert.deepStrictEqual(reportable(b).map((f) => f.rule), ["x.a"]);
+  const d = buildDisclosure(b);
+  assert.match(d, /DRAFT/); assert.match(d, /The tool never sends it/);
+  assert.match(d, /security\.txt \(RFC 9116\): present with a Contact field, expires 2027-06-01; it links a Policy/);
+  assert.match(d, /hackerone\.example\/shop/);
+  assert.match(d, /\*\*\[HIGH \/ confirmed\]\*\* Credentialed CORS/);
+  assert.match(d, /No request was replayed, modified, fuzzed or guessed/);
+  assert.match(d, /## Evidence\n- E1 \(session\)/);
+  assert.ok(!d.includes("Low thing") && !d.includes(EMAIL));
+  assert.ok(buildExports(b).files["disclosure-draft.md"]);
+});
