@@ -121,10 +121,11 @@ const json = (res, obj, status, headers) => send(res, status || 200, "applicatio
 const js = (res, body, headers) => send(res, 200, "application/javascript", body, headers);
 
 // Minimal WebSocket server side (RFC 6455): handshake, send text, read frames.
-function wsAccept(req, socket, onMessage) {
+// opts.protocol: the subprotocol to echo (Sec-WebSocket-Protocol).
+function wsAccept(req, socket, onMessage, opts) {
   const key = req.headers["sec-websocket-key"];
   const accept = require("crypto").createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
-  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n\r\n");
+  socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + accept + "\r\n" + (opts && opts.protocol ? "Sec-WebSocket-Protocol: " + opts.protocol + "\r\n" : "") + "\r\n");
   let buf = Buffer.alloc(0);
   socket.on("data", (d) => {
     buf = Buffer.concat([buf, d]);
@@ -144,6 +145,11 @@ function wsAccept(req, socket, onMessage) {
     send(text) {
       const p = Buffer.from(text, "utf-8");
       const head = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, p.length >> 8, p.length & 0xff]);
+      try { socket.write(Buffer.concat([head, p])); } catch (e) {}
+    },
+    sendBinary(buf) {
+      const p = Buffer.from(buf);
+      const head = p.length < 126 ? Buffer.from([0x82, p.length]) : Buffer.from([0x82, 126, p.length >> 8, p.length & 0xff]);
       try { socket.write(Buffer.concat([head, p])); } catch (e) {}
     },
   };
