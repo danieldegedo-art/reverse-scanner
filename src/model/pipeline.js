@@ -10,9 +10,15 @@ const { buildReport, buildReportModel } = require("../report/txt");
 function finishBundle(scanReduced, passEvidences, extra) {
   const bundle = assembleBundle(scanReduced, passEvidences, extra);
   bundle.scan.sessionApplied = sessionApplied(bundle);
+  // Every pass carries its role (explicit since v3; inferred for old journals).
+  const { passRole } = require("./evidence");
+  for (const p of bundle.passes) if (!p.evidence.role) p.evidence.role = passRole(p, bundle);
   const r = runAnalyzers(bundle);
   bundle.findings = r.findings;
-  bundle.facts = r.facts;
+  // The knowledge graph lives at bundle.graph (not duplicated in facts).
+  bundle.facts = Object.assign({}, r.facts);
+  bundle.graph = bundle.facts.bkg || null;
+  delete bundle.facts.bkg;
   bundle.runs.analyzers = r.runs;
   return bundle;
 }

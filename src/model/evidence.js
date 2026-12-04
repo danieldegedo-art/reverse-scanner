@@ -224,6 +224,7 @@ function toLegacyData(bundle, facts) {
       passLabels: bundle.passes.map((p) => p.label),
     },
     engineSupport: (bundle.tool && bundle.tool.engineSupport) || null,
+    graphStats: (bundle.graph && bundle.graph.stats) || (f.bkg && f.bkg.stats) || null,
     passes: bundle.passes.map((p) => p.evidence),
     auth: pe,
     guest: guest ? Object.assign({ attempted: true }, guest.evidence) : { attempted: false, skippedReason: bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" },

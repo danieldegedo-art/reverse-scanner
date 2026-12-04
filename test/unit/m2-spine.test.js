@@ -117,3 +117,25 @@ test("knowledge graph builder: endpoints, hosts, schemas, access edges from a bu
   const code = g.nodes.find((n) => /\/api\/export/.test(n.id));
   assert.ok(code && code.label === "INFERRED", "endpoint in code only is INFERRED");
 });
+
+test("rs.bundle/2: old bundles migrate in memory; summary.json; graph diff in diff.json", () => {
+  const { migrate1to2, validateBundle } = require("../../src/model/schema");
+  const { scanSummary } = require("../../src/model/scan-summary");
+  const { diffBundles, diffLines } = require("../../src/model/diff");
+  const old = { schema: "rs.bundle/1", tool: { name: "t", version: "1" }, scan: { id: "a", target: "https://x.test/", startedAt: "2026-01-01T00:00:00Z" }, passes: [{ label: "session", evidence: { requests: [] }, coverage: {}, journal: { events: 1 } }, { label: "guest", evidence: { requests: [] }, coverage: {}, journal: { events: 1 } }], findings: [], runs: { analyzers: [] }, guard: { hits: 0 } };
+  const m = migrate1to2(old);
+  assert.strictEqual(m.schema, "rs.bundle/2");
+  assert.deepStrictEqual(m.passes.map((p) => p.evidence.role.state), ["session", "guest"]);
+  assert.deepStrictEqual(validateBundle(m), []);
+  assert.strictEqual(old.schema, "rs.bundle/1", "the original object is not modified");
+  const cur = Object.assign({}, m, { scan: Object.assign({}, m.scan, { id: "b" }), graph: { schema: "rs.bkg/1", nodes: [{ id: "Endpoint:GET x.test/api/new", type: "Endpoint", label: "CONFIRMED" }], edges: [], stats: { nodes: 1, edges: 0, byType: { Endpoint: 1 }, byLabel: { CONFIRMED: 1 } } }, facts: {} });
+  const d = diffBundles(Object.assign({}, m, { graph: { schema: "rs.bkg/1", nodes: [], edges: [] }, facts: {} }), cur);
+  assert.strictEqual(d.graph.nodes.added[0].id, "Endpoint:GET x.test/api/new");
+  assert.ok(diffLines(d).some((l) => /^Backend graph: \+1 node/.test(l)));
+  const dOld = diffBundles(m, cur);
+  assert.match(dOld.graph.unavailable, /older scan/);
+  const s = scanSummary(cur, d);
+  assert.strictEqual(s.schema, "rs.summary/1");
+  assert.strictEqual(s.graph.nodes, 1);
+  assert.ok(JSON.stringify(s).length < 4096);
+});

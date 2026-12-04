@@ -182,6 +182,8 @@ function buildReportModel(data) {
   }
   const capsOf = (data.passes || []).map((pe) => pe.capabilities).find(Boolean);
   if (capsOf) push("  Capture engine: Electron " + (capsOf.electron || "?") + " / Chromium " + (capsOf.chromium || "?") + "; optional CDP features: " + Object.entries(capsOf.features || {}).map(([k, v]) => k + "=" + v).join(", ") + " (unsupported features are NOT DETERMINED, never \"none\").");
+  const gs = data.graphStats;
+  if (gs) push("  Backend knowledge graph (rs.bkg/1): " + gs.nodes + " node(s), " + gs.edges + " edge(s) - " + Object.entries(gs.byType || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + " " + v).join(", ") + "; labels: " + ["CONFIRMED", "INFERRED", "CONTRADICTED", "UNKNOWN"].filter((k) => (gs.byLabel || {})[k]).map((k) => k + " " + gs.byLabel[k]).join(", ") + (gs.caps && gs.caps.dropped ? " (" + gs.caps.dropped + " item(s) beyond caps not graphed)" : "") + ".");
   const tool = data.activeRequests || [];
   push("  Requests made by the scanner itself (not by the page): " + (tool.length ? tool.length : "none"));
   tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "") + (a.error ? " (sent; failed: " + a.error + ")" : "") + (a.credentials ? " [credentials: " + (a.credentials === "session" ? "session cookies" : "none") + "]" : "") + ((a.redirects || []).length ? " [" + a.redirects.length + " redirect(s)]" : "")));

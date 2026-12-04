@@ -63,6 +63,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
+  Backend knowledge graph (rs.bkg/1): 5 node(s), 5 edge(s) - Endpoint 2, Host 1, Schema 1, State 1; labels: CONFIRMED 10.
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.

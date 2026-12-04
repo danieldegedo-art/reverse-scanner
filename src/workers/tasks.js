@@ -173,9 +173,33 @@ function runTask(t) {
   return runBody(t, bodyText, buf);
 }
 
+// Code bodies are identical across loads and states (the same bundle is
+// fetched by every pass): analysis results are remembered per scan (keyed by
+// store root + sha256) and reused with this request's label. Bounded.
+const codeMemo = new Map();
+const MEMO_MAX = 400;
+
 function runBody(t, text, buf) {
   const code = isCodeKind(t.mime, t.url, t.resourceType);
   const h = Object.assign(bodyHashes(text, buf, code), { hashBasis: buf ? "wire bytes" : "decoded text (UTF-8)" });
+  const memoKey = code && h.sha256 ? String(t.storeRoot || "") + "|" + h.sha256 + "|" + (t.mime || "") : null;
+  if (memoKey && codeMemo.has(memoKey)) {
+    const m = codeMemo.get(memoKey);
+    const out = JSON.parse(JSON.stringify(m));
+    out.hits = (out.hits || []).map((x) => Object.assign(x, { source: t.label }));
+    out.memo = true;
+    return out;
+  }
+  const result = runBodyUncached(t, text, buf, code, h);
+  if (memoKey) {
+    if (codeMemo.size >= MEMO_MAX) codeMemo.delete(codeMemo.keys().next().value);
+    const keep = Object.assign({}, result); delete keep.memChunks; delete keep.mem;
+    codeMemo.set(memoKey, JSON.parse(JSON.stringify(keep)));
+  }
+  return result;
+}
+
+function runBodyUncached(t, text, buf, code, h) {
   const isJs = /javascript|ecmascript/i.test(t.mime || "") || /\.m?js(\?|$)/i.test(t.url || "");
   const isCss = /css/i.test(t.mime || "");
   const isJson = /json/i.test(t.mime || "");

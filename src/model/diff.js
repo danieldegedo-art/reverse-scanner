@@ -67,6 +67,9 @@ function diffBundles(base, cur) {
   const f0 = new Map((base.findings || []).map((f) => [f.id, f])), f1 = new Map((cur.findings || []).map((f) => [f.id, f]));
   const brief = (f) => ({ id: f.id, severity: f.severity, confidence: f.confidence, title: f.title });
   out.findings = { new: Array.from(f1.values()).filter((f) => !f0.has(f.id)).map(brief), resolved: Array.from(f0.values()).filter((f) => !f1.has(f.id)).map(brief), persisting: Array.from(f1.keys()).filter((id) => f0.has(id)).length };
+  // Semantic backend diff (knowledge graph): new / removed / relabeled nodes.
+  if (base.graph && cur.graph) { const { diffGraphs } = require("./bkg"); out.graph = diffGraphs(base.graph, cur.graph); }
+  else out.graph = { unavailable: !base.graph ? "baseline has no knowledge graph (older scan)" : "current scan has no knowledge graph" };
   const pay = !!(cur.facts && cur.facts.posture && cur.facts.posture.pageClass && cur.facts.posture.pageClass.payment.length);
   out.paymentPage = pay;
   if (pay) {
@@ -89,6 +92,13 @@ function diffLines(d) {
   if (d.saltRotated) L.push("NOTE: the fingerprint salt was rotated since the baseline: secret-finding IDs are not comparable (all show as new/resolved).");
   d.endpoints.added.slice(0, 10).forEach((e) => L.push("  + " + redactUrl(e)));
   d.endpoints.removed.slice(0, 10).forEach((e) => L.push("  - " + redactUrl(e)));
+  if (d.graph && d.graph.nodes) {
+    const g = d.graph.nodes;
+    const byType = (arr) => Object.entries(arr.reduce((m, n) => { m[n.type] = (m[n.type] || 0) + 1; return m; }, {})).map(([k, v]) => k + " " + v).join(", ");
+    L.push("Backend graph: +" + g.added.length + " node(s)" + (g.added.length ? " (" + byType(g.added) + ")" : "") + " / -" + g.removed.length + (g.removed.length ? " (" + byType(g.removed) + ")" : "") + " / " + g.relabeled.length + " relabeled");
+    g.added.filter((n) => /^(Endpoint|Schema|Service|Channel|Technology|Vendor)$/.test(n.type)).slice(0, 8).forEach((n) => L.push("  + " + redactUrl(n.id)));
+    g.removed.filter((n) => /^(Endpoint|Schema|Service|Channel|Technology|Vendor)$/.test(n.type)).slice(0, 8).forEach((n) => L.push("  - " + redactUrl(n.id)));
+  } else if (d.graph && d.graph.unavailable) L.push("Backend graph: not compared (" + d.graph.unavailable + ")");
   L.push("Scripts: +" + d.scripts.added.length + " / -" + d.scripts.removed.length + " / changed content " + d.scripts.changed.length);
   d.scripts.changed.slice(0, 10).forEach((s) => L.push("  ~ " + s.script + " (" + s.before + "... -> " + s.after + "...)"));
   L.push("Security headers changed: " + (d.headers.map((h) => h.header).join(", ") || "none"));

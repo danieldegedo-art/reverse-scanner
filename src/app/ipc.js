@@ -41,6 +41,11 @@ function listHistory(stateDir) {
   let names = [];
   try { names = fs.readdirSync(dir).sort().reverse().slice(0, 50); } catch (e) { return []; }
   return names.map((id) => {
+    // summary.json (v3) first: a few KB instead of a full bundle per scan.
+    try {
+      const s = JSON.parse(fs.readFileSync(path.join(dir, id, "summary.json"), "utf-8"));
+      if (s && s.schema === "rs.summary/1") return { id, target: s.target, startedAt: s.startedAt, profile: s.profile, cancelled: s.cancelled, passes: s.passes, severities: s.severities, unknown: s.unknown, pinned: pinned.has(id), grade: s.grade, risk: s.risk, diff: s.diff, graph: s.graph };
+    } catch (e) { /* older scan: fall back to bundle.json */ }
     try {
       const b = JSON.parse(fs.readFileSync(path.join(dir, id, "bundle.json"), "utf-8"));
       const sev = {}; for (const f of b.findings || []) if (f.confidence !== "unknown") sev[f.severity] = (sev[f.severity] || 0) + 1;

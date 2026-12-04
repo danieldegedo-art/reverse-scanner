@@ -44,7 +44,9 @@ function createScanContext(opts) {
     signal: controller.signal,
     pool: (() => {
       // Every worker task carries the fingerprint salt (stable per install).
-      const pool = o.pool || new Pool({ size: 1, timeoutMs: 30000 });
+      // Two workers on a dual-core laptop (CPU count - 1, at most 2): CDP
+      // handling is I/O-bound, body analysis is not.
+      const pool = o.pool || new Pool({ size: Math.max(1, Math.min(2, require("os").cpus().length - 1)), timeoutMs: 30000 });
       const saltHex = o.salt ? Buffer.from(o.salt).toString("hex") : null;
       return { run: (task) => pool.run(saltHex ? Object.assign({ salt: saltHex }, task) : task), close: () => pool.close(), stats: pool.stats };
     })(),

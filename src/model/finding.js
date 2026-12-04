@@ -13,7 +13,9 @@
 const crypto = require("crypto");
 
 const SEVERITIES = ["critical", "high", "medium", "low", "info"];
-const CONFIDENCES = ["confirmed", "inferred", "unverified", "unknown"];
+// "contradicted": two pieces of evidence imply incompatible values (both are
+// cited). "unverified" is kept for compatibility and rendered as INFERRED.
+const CONFIDENCES = ["confirmed", "contradicted", "inferred", "unverified", "unknown"];
 const CATEGORIES = ["paywall", "network", "payment", "secrets", "headers", "cookies", "cors", "csp", "tls", "pci", "privacy", "structure", "coverage", "auth", "access", "scripts"];
 
 function strict() { return process.env.RS_STRICT_FINDINGS === "1"; }
@@ -55,7 +57,7 @@ function makeFinding(f) {
 }
 
 const SEV_RANK = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
-const CONF_RANK = { confirmed: 0, inferred: 1, unverified: 2, unknown: 3 };
+const CONF_RANK = { confirmed: 0, contradicted: 1, inferred: 2, unverified: 3, unknown: 4 };
 function sortFindings(list) {
   return list.slice().sort((a, b) => (SEV_RANK[a.severity] - SEV_RANK[b.severity]) || (CONF_RANK[a.confidence] - CONF_RANK[b.confidence]) || a.id.localeCompare(b.id));
 }

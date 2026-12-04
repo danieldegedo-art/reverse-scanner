@@ -14,6 +14,8 @@ const path = require("path");
 const hostOf = (id) => { const m = /^\d{4}-\d{2}-\d{2}T[\d-]+_(.+)_[0-9a-f]{6}$/.exec(id); return m ? m[1] : null; };
 
 function readJson(p) { try { return JSON.parse(fs.readFileSync(p, "utf-8")); } catch (e) { return null; } }
+// Bundles of older versions are upgraded in memory for diffing.
+function readBundle(p) { const b = readJson(p); return b ? require("../model/schema").migrate1to2(b) : null; }
 function baselines(root) { return readJson(path.join(root, "baselines.json")) || {}; }
 function setBaseline(root, host, id) {
   const b = baselines(root);
@@ -29,9 +31,9 @@ function scanIds(root) { try { return fs.readdirSync(path.join(root, "scans")).f
 // same host (that has a bundle).
 function findBaseline(root, host, currentId) {
   const pinned = baselines(root)[host];
-  if (pinned && pinned !== currentId) { const b = readJson(path.join(root, "scans", pinned, "bundle.json")); if (b) return { id: pinned, pinned: true, bundle: b }; }
+  if (pinned && pinned !== currentId) { const b = readBundle(path.join(root, "scans", pinned, "bundle.json")); if (b) return { id: pinned, pinned: true, bundle: b }; }
   const ids = scanIds(root).filter((d) => hostOf(d) === String(host).replace(/[^a-z0-9.-]/gi, "_") && d !== currentId).reverse();
-  for (const id of ids) { const b = readJson(path.join(root, "scans", id, "bundle.json")); if (b && b.passes && b.passes.length) return { id, pinned: false, bundle: b }; }
+  for (const id of ids) { const b = readBundle(path.join(root, "scans", id, "bundle.json")); if (b && b.passes && b.passes.length) return { id, pinned: false, bundle: b }; }
   return null;
 }
 

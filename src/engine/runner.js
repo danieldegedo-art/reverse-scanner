@@ -297,6 +297,7 @@ async function performScan(targetUrl, emit, opts) {
     const report = renderReport(bundle, { diff });
     const reportPath = ctx.scanDir.writeText("report.txt", report);
     ctx.scanDir.writeText("bundle.json", renderBundleJson(bundle));
+    ctx.scanDir.writeJson("summary.json", require("../model/scan-summary").scanSummary(bundle, diff));
     // Other outputs (all through the leak guard).
     const outputs = { txt: "report.txt", json: "bundle.json" };
     try {

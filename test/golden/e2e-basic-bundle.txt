@@ -17,5 +17,5 @@ finding info/unknown access.server-side-enforcement :: Server-side entitlement/a
 finding info/unknown access.no-session-view :: Authenticated view: NOT AVAILABLE (no saved session), so the access difference could not be measured.
 finding info/unknown access.bypass-not-tested :: Whether any observed endpoint is exploitable for access-without-payment: NOT TESTED (this tool only maps and observes; it does not attempt bypass).
 pass guest-primary status=200 requests=3 loads=1 frames=0 text=true
-schema rs.bundle/1
-analyzers auth-context:ok,secrets:ok,static:ok,summary:ok,session-verdict:ok,paywall:ok,posture:ok,coverage:ok
+schema rs.bundle/2
+analyzers auth-context:ok,secrets:ok,static:ok,summary:ok,session-verdict:ok,paywall:ok,posture:ok,coverage:ok,bkg:ok
