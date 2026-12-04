@@ -7,9 +7,11 @@
 // comments with offsets; every static-analysis extractor and the decoders
 // run on this output. Never evaluates anything.
 //
-// literal: { s, e, q, v, esc, tpl }  s/e = offsets of the content (without
+// literal: { s, e, q, v, esc, tpl, x? }  s/e = offsets of the content (without
 //   quotes), q = quote char, v = raw content (template: ${...} -> {EXPR}),
-//   esc = contains a backslash escape, tpl = template with substitutions.
+//   esc = contains a backslash escape, tpl = template with substitutions,
+//   x = the source text of each ${...} expression (templates only, each cut
+//   at 80 chars) so extractors can name placeholders (`${API_URL}/users`).
 // comment: { s, e, v }
 
 const REGEX_KW = new Set(["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "instanceof", "do", "else", "yield", "await"]);
@@ -26,6 +28,7 @@ function tokenize(src, opts) {
   let prevWord = "";
   let truncated = false;
   const tplStack = []; // brace depth at which each open template's ${ started
+  const exprStart = []; // source offset of each open ${ expression
   let braceDepth = 0;
 
   const isIdStart = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 36 || c === 95 || c > 127;
@@ -71,7 +74,9 @@ function tokenize(src, opts) {
     tpl.parts.push(text.slice(from, ch.end));
     tpl.esc = tpl.esc || ch.esc;
     if (ch.close) {
-      pushLiteral({ s: tpl.s, e: ch.end, q: "`", v: tpl.parts.join("{EXPR}"), esc: tpl.esc, tpl: tpl.hasSub });
+      const lit = { s: tpl.s, e: ch.end, q: "`", v: tpl.parts.join("{EXPR}"), esc: tpl.esc, tpl: tpl.hasSub };
+      if (tpl.exprs) lit.x = tpl.exprs;
+      pushLiteral(lit);
       tpl = null; // back in code (possibly inside an outer ${ } expression)
       prev = "str";
       return ch.end + 1;
@@ -79,6 +84,7 @@ function tokenize(src, opts) {
     // "${": suspend this template until the matching "}"
     tpl.hasSub = true;
     tplStack.push(braceDepth);
+    exprStart.push(ch.end + 2);
     tplOpen.push(tpl);
     tpl = null;
     braceDepth++;
@@ -147,6 +153,9 @@ function tokenize(src, opts) {
       if (tplStack.length && tplStack[tplStack.length - 1] === braceDepth) {
         tplStack.pop();
         tpl = tplOpen.pop();
+        const xs = exprStart.pop();
+        if (!tpl.exprs) tpl.exprs = [];
+        if (tpl.exprs.length < 32) tpl.exprs.push(text.slice(xs, Math.min(i, xs + 80)));
         i = continueTemplate(i + 1);
         continue;
       }

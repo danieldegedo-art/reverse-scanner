@@ -41,6 +41,7 @@ const { VENDOR_SELECTORS, VENDOR_GLOBALS } = require("../analyzers/paywall-vendo
 const { hardenPartition } = require("../app/security");
 const sessionLib = require("../sessions/apply");
 const { scrubSecrets, fingerprint } = require("../analyzers/secrets/patterns");
+const astSched = require("../workers/ast-sched");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
 // Binary API payloads (protobuf / gRPC-web / Connect / MessagePack / CBOR /
@@ -395,17 +396,20 @@ async function runPass(ctx, spec) {
       let text = res.base64Encoded ? null : res.body;
       let b64 = res.base64Encoded ? res.body : null;
       const approx = b64 ? Math.floor(b64.length * 3 / 4) : text.length;
-      if (totalBodyBytes + Math.min(approx, caps.maxBodyBytes) > caps.maxTotalBodyBytesPerPass) { capHit("bytes per pass", caps.maxTotalBodyBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via }); }
+      const maxB = astSched.bodyCap(caps, rec); // scripts: caps.maxJsBodyBytes (v3 M5)
+      if (totalBodyBytes + Math.min(approx, maxB) > caps.maxTotalBodyBytesPerPass) { capHit("bytes per pass", caps.maxTotalBodyBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via }); }
       let truncated = false;
-      if (approx > caps.maxBodyBytes) {
-        truncated = true; capHit("body size", caps.maxBodyBytes);
-        if (b64) b64 = b64.slice(0, Math.floor(caps.maxBodyBytes / 3) * 4); else text = text.slice(0, caps.maxBodyBytes);
+      if (approx > maxB) {
+        truncated = true; capHit(maxB === caps.maxBodyBytes ? "body size" : "script body size", maxB);
+        if (b64) b64 = b64.slice(0, Math.floor(maxB / 3) * 4); else text = text.slice(0, maxB);
       }
-      const took = Math.min(approx, caps.maxBodyBytes);
+      const took = Math.min(approx, maxB);
       totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
       const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, idVolume: !!caps.idVolumeEstimate, method: rawMethod.get(rec.requestId) || rec.method || null, status: rec.status || null, headers: rec.respHeaders || {}, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
+      const astJob = astSched.submitFor(ctx, { rec, text, b64, body: r, truncated }); // v3 M5 AST stage (second worker)
       text = null; b64 = null;
+      if (astJob) pending.push(astJob.then((x) => { if (x) emit("rs.jsintel", Object.assign({ requestId: rec.requestId }, x)); }));
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
       if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }
       if (r.mem) { textMem.bodies.set(rec.requestId, Object.assign(r.mem, { step: rec.step || 1, isDocument: !!rec.isDocument, baseUrl: raw })); delete r.mem; }

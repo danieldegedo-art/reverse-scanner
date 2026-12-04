@@ -12,8 +12,13 @@
 
 const { redactUrl } = require("../../redact/mask");
 const { scrubSecrets } = require("../secrets/util");
+const { unescapeJs } = require("./tokenizer");
+const { parseDocument, isGqlDocStart } = require("./graphql-doc");
+const { chunkUrls } = require("./chunkeval");
 
-const CAP = { endpoints: 300, graphql: 100, routes: 200, config: 120, flags: 120, infra: 120, buckets: 60, emails: 40, comments: 60, debug: 30, admin: 60, gating: 60, libs: 60, chunks: 400 };
+// Per-file caps. Every drop is counted in stats.dropped (disclosed by the
+// report), and duplicates never consume a cap (deduplicated on insertion).
+const CAP = { endpoints: 600, graphql: 600, routes: 200, config: 120, flags: 120, infra: 120, buckets: 60, emails: 40, comments: 60, debug: 30, admin: 60, gating: 60, libs: 60, chunks: 2000 };
 const push = (arr, x, cap) => { if (arr.length < cap) arr.push(x); else arr.dropped = (arr.dropped || 0) + 1; };
 const uniqBy = (arr, k) => { const s = new Set(); return arr.filter((x) => { const v = k(x); if (s.has(v)) return false; s.add(v); return true; }); };
 
@@ -42,6 +47,62 @@ function methodFrom(before) {
   if (/(url|baseURL|endpoint|uri|href|src|action)\s*[:=]\s*$/i.test(before)) return null;
   return null;
 }
+// Method named AFTER the URL inside the same call or object literal:
+//   ff(we("ajax-api/2.0/x"), { method: "POST" })   { url: "api/x", method: "PUT" }
+// Scans at most 200 chars forward, brace-balanced, leaving at most one
+// enclosing call (the URL helper); stops at the call / object end.
+const METHOD_AT = /method\s*:\s*["'`](GET|POST|PUT|PATCH|DELETE|HEAD)["'`]/y;
+function methodAfter(text, from) {
+  const end = Math.min(text.length, from + 200);
+  let depth = 0, unwrapped = 0;
+  for (let i = from; i < end; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 34 || c === 39 || c === 96) { let j = i + 1; while (j < end && text.charCodeAt(j) !== c) { if (text.charCodeAt(j) === 92) j++; j++; } i = j; continue; }
+    if (c === 109 && depth <= 1) { METHOD_AT.lastIndex = i; const m = METHOD_AT.exec(text); if (m) return m[1].toUpperCase(); }
+    if (c === 40 || c === 91 || c === 123) { depth++; continue; }
+    if (c === 41 || c === 93 || c === 125) {
+      if (depth > 0) { depth--; continue; }
+      let k = i + 1; while (k < end && /\s/.test(text[k])) k++;
+      if (unwrapped < 1 && c === 41 && text[k] === ",") { unwrapped++; i = k; continue; }
+      return null;
+    }
+    if (c === 59 && depth === 0) return null; // ;
+  }
+  return null;
+}
+
+// Relative API paths without a leading slash ("ajax-api/2.0/mlflow/runs",
+// "api/sessions"): accepted when a segment is in the API lexicon, or the
+// literal sits in a URL property / the first argument of a request call.
+const RELPATH = /^[a-z][\w-]{0,60}(?:\/[\w{}\-.:%]{1,120}){1,12}\/?(?:\?[^\s"'`<>]{0,200})?$/;
+const API_SEG = /(^|\/)(api|ajax-api|rest|rpc|trpc|graphql|gql|v\d{1,2}(?:\.\d{1,2})?)(\/|$|\?)/i;
+const URL_KEY_CTX = /\b(url|relativeUrl|endpoint|uri|apiPath|apiUrl|requestUrl)\s*[:=]\s*$/;
+const REQ_CALL_CTX = /(?:\bfetch|\baxios(?:\.\w+)?|\.(?:get|post|put|patch|delete|head|request)|\bajax|\$fetch|\bofetch|\bky(?:\.\w+)?|\brequest|\bmakeRequest|\bhttp(?:Client)?\.\w+)\(\s*$/;
+const STATIC_EXT = /\.(m?js|css|png|svg|jpe?g|gif|webp|ico|woff2?|ttf|otf|map|html?|txt|md|xml|scss|less|ts|tsx|jsx|vue)(\?|$)/i;
+function relPathKind(v, before) {
+  if (v.length > 600 || !RELPATH.test(v) || STATIC_EXT.test(v) || MIME.test(v)) return null;
+  if (API_SEG.test(v)) return "relpath";
+  if (URL_KEY_CTX.test(before) || REQ_CALL_CTX.test(before)) return "relpath";
+  return null;
+}
+
+// Template literal with named placeholders: `${API_URL}/users/${u.id}` ->
+// "{API_URL}/users/{id}" (identifier / last member name; anything else {EXPR}).
+function namedTemplate(l) {
+  const parts = l.v.split("{EXPR}");
+  if (parts.length - 1 !== l.x.length) return l.v;
+  let out = parts[0];
+  for (let i = 0; i < l.x.length; i++) {
+    const m = /^\s*[A-Za-z_$][\w$]*(?:\??\.([A-Za-z_$][\w$]*))*\s*$/.exec(l.x[i]);
+    const last = m ? (m[1] || l.x[i].trim()) : null;
+    let name = last && /^[A-Za-z_][\w]{0,40}$/.test(last) && last.length > 2 ? last : null;
+    // camelCase -> snake_case inside paths (canonical path-template names);
+    // a leading base expression keeps its name.
+    if (name && i > 0 || name && parts[0] !== "") name = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+    out += (name ? "{" + name + "}" : "{EXPR}") + parts[i + 1];
+  }
+  return out;
+}
 function tagsFor(v) {
   const t = [];
   if (/graphql/i.test(v)) t.push("graphql");
@@ -54,13 +115,14 @@ function tagsFor(v) {
 // redactUrl() fully redacts anything that is not an absolute URL, so relative
 // paths are redacted against a placeholder origin and returned relative.
 function redactRef(v) {
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return redactUrl(v);
-  if (/^\/\//.test(v)) return redactUrl("https:" + v).replace(/^https:/, "");
+  const ph = (s) => s.replace(/%7B([A-Za-z_][\w]{0,40})%7D/g, "{$1}");
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) return ph(redactUrl(v));
+  if (/^\/\//.test(v)) return ph(redactUrl("https:" + v).replace(/^https:/, ""));
   const base = "https://rs.invalid";
   const r = redactUrl(base + (v.startsWith("/") ? "" : "/") + v);
   let out = r.startsWith(base) ? r.slice(base.length) : r;
   if (!v.startsWith("/")) out = out.replace(/^\//, "");
-  return out.replace(/%7BEXPR%7D/g, "{EXPR}");
+  return out.replace(/%7B([A-Za-z_][\w]{0,40})%7D/g, "{$1}");
 }
 
 function maskEmail(e) { const [l, d] = e.split("@"); return (l[0] || "?") + "***@" + d; }
@@ -71,45 +133,132 @@ function extract(src, tok, opts) {
   const lits = tok.literals || [];
   const out = { endpoints: [], graphql: { ops: [], persisted: 0, persistedSamples: [], introspection: false, operationNames: [] }, routes: [], config: { keys: [], publicEnv: [], dangerous: [], values: [] }, flags: [], infra: { hosts: [], internal: [], ips: [] }, buckets: [], emails: [], comments: [], debug: [], admin: [], gating: { counts: {}, samples: [] }, libs: [], manifest: null, stats: { literals: lits.length, comments: (tok.comments || []).length, truncated: !!tok.truncated } };
 
+  const dropped = {};
+  const dropOne = (fam) => { dropped[fam] = (dropped[fam] || 0) + 1; };
+  const pushD = (fam, arr, x, cap) => { if (arr.length < cap) arr.push(x); else dropOne(fam); };
+  out.stats.dropped = dropped;
+  if (o.bodyTruncated) out.stats.bodyTruncated = true;
+
   // ---- 1 endpoints / 11 admin (string literals; "a"+x+"b" joined) ----
-  for (let i = 0; i < lits.length; i++) {
-    const l = lits[i];
-    let v = l.v;
-    // join "lit" + expr + "lit" (one hop) into a template with {EXPR}
-    const nx = lits[i + 1];
-    if (nx && /[/=?&]$/.test(v) && nx.v.length < 200 && nx.s - l.e < 90 && /^\s*\+\s*[A-Za-z_$][\w$.[\]()]{0,60}\s*\+\s*$/.test(text.slice(l.e + 1, nx.s - 1))) v = v + "{EXPR}" + nx.v;
-    const kind = endpointKind(v);
-    if (!kind) continue;
-    const before = text.slice(Math.max(0, l.s - 41), l.s - 1);
-    const method = methodFrom(before);
-    const ep = { method: method || null, url: redactRef(v.slice(0, 400)), kind, tags: tagsFor(v), call: /fetch\(\s*$|axios|\.(get|post|put|patch|delete)\(\s*$|open\(/.test(before) };
-    push(out.endpoints, ep, CAP.endpoints);
-    if (ADMIN_RE.test(v)) push(out.admin, { url: ep.url, via: "string literal" }, CAP.admin);
+  // axios-style baseURL literals of this file: when exactly one exists, the
+  // relative paths of member calls (.get/.post/...) are joined to it (INFERRED).
+  const bases = new Set();
+  for (const l of lits) {
+    if (l.v.length > 300 || bases.size > 3) continue;
+    if (/\bbaseU(?:RL|rl)\s*:\s*$/.test(text.slice(Math.max(0, l.s - 16), l.s - 1)) && (/^(https?:)?\/\/[A-Za-z0-9.-]{3,}/.test(l.v) || /^\/[\w\-./]{1,200}$/.test(l.v))) bases.add(l.v);
   }
-  out.endpoints = uniqBy(out.endpoints, (e) => (e.method || "") + " " + e.url);
+  const base = bases.size === 1 ? Array.from(bases)[0] : null;
+  // Same-file base constants (`var api = "/api"` ... `fetch(api + "/x")`):
+  // declared once with a URL / path literal and never reassigned in this
+  // file; names of 3+ characters only (minified one-letter names collide
+  // across modules). Joined values are INFERRED (baseVia says so).
+  const consts = new Map();
+  for (const l of lits) {
+    if (l.tpl || l.v.length > 200 || consts.size >= 50) continue;
+    const d = /\b(?:var|let|const)\s{1,4}([A-Za-z_$][\w$]{2,40})\s{0,4}=\s{0,4}$/.exec(text.slice(Math.max(0, l.s - 60), l.s - 1));
+    if (d && (/^(https?:)?\/\/[A-Za-z0-9.-]{3,}(:\d{2,5})?(\/[\w\-./]{0,150})?$/.test(l.v) || /^\/[\w\-./]{1,150}$/.test(l.v)) && !STATIC_EXT.test(l.v)) consts.set(d[1], consts.has(d[1]) ? null : { v: l.v, s: l.s });
+  }
+  if (consts.size) {
+    const assigns = new Map();
+    const asRe = /(^|[^\w$.])([A-Za-z_$][\w$]{2,40})\s{0,8}=(?![=>])/g; let am, k2 = 0;
+    while ((am = asRe.exec(text)) && k2++ < 500000) if (consts.has(am[2])) assigns.set(am[2], (assigns.get(am[2]) || 0) + 1);
+    for (const [k, c] of consts) if (!c || (assigns.get(k) || 0) !== 1) consts.delete(k);
+  }
+  const constDecl = new Map(Array.from(consts.entries()).map(([k, c]) => [c.s, k]));
+  const usedConsts = new Set();
+  const consumed = new Set();
+  const epSeen = new Map();
+  for (let i = 0; i < lits.length; i++) {
+    if (consumed.has(i)) continue;
+    const l = lits[i];
+    let v = l.tpl && l.x ? namedTemplate(l) : l.v;
+    let tplBase = null;
+    const lead = /^\{([A-Za-z_][\w]{0,40})\}(?=\/)/.exec(v);
+    if (lead) { tplBase = lead[1]; v = v.slice(lead[0].length); } // `${API_URL}/users` -> base API_URL, path /users
+    // join "lit" + expr + "lit" (one hop) into a template with {EXPR}; the
+    // second literal is consumed (never an endpoint of its own)
+    const nx = lits[i + 1];
+    let end = l.e;
+    if (nx && /[/=?&]$/.test(v) && nx.v.length < 200 && nx.s - l.e < 90 && /^\s*\+\s*[A-Za-z_$][\w$.[\]()]{0,60}\s*\+\s*$/.test(text.slice(l.e + 1, nx.s - 1))) { v = v + "{EXPR}" + nx.v; consumed.add(i + 1); end = nx.e; }
+    else if (/\/$/.test(v) && /^\s{0,4}\+\s{0,4}[A-Za-z_$][\w$.]{0,60}\s{0,4}[),]/.test(text.slice(l.e + 1, l.e + 80))) v = v + "{EXPR}";
+    let before = text.slice(Math.max(0, l.s - 41), l.s - 1);
+    let constBase = null;
+    const cj = /(?:^|[^\w$.])([A-Za-z_$][\w$]{2,40})\s{0,4}\+\s{0,4}$/.exec(before);
+    if (cj && consts.has(cj[1]) && /^\//.test(v) && !tplBase) {
+      constBase = cj[1]; v = consts.get(cj[1]).v.replace(/\/+$/, "") + v; usedConsts.add(cj[1]);
+      before = text.slice(Math.max(0, l.s - 82), l.s - 1 - (before.length - (cj.index + cj[0].indexOf(cj[1])))).slice(-41); // the call context precedes the constant
+    }
+    let kind = endpointKind(v);
+    if (!kind) kind = relPathKind(v, before);
+    if (!kind) continue;
+    let method = methodFrom(before);
+    if (!method || method === "GET?") method = methodAfter(text, end + 1) || method;
+    const call = REQ_CALL_CTX.test(before) || /open\(/.test(before);
+    const ep = { method: method || null, url: redactRef(v.slice(0, 400)), kind, tags: tagsFor(v), call };
+    if (constDecl.has(l.s)) ep.constDecl = constDecl.get(l.s);
+    if (tplBase) ep.base = "{" + tplBase + "}";
+    else if (constBase) ep.baseVia = "constant " + constBase + " (same file)";
+    else if (base && (kind === "path" || kind === "relpath") && /\.(get|post|put|patch|delete|head|request)\(\s*$/.test(before)) { ep.base = redactRef(base); ep.baseVia = "axios baseURL (same file)"; }
+    const key = (ep.method || "") + " " + ep.url;
+    if (epSeen.has(key)) { epSeen.get(key).n = (epSeen.get(key).n || 1) + 1; continue; }
+    if (out.endpoints.length >= CAP.endpoints) { dropOne("endpoints"); continue; }
+    epSeen.set(key, ep);
+    out.endpoints.push(ep);
+    if (ADMIN_RE.test(v)) pushD("admin", out.admin, { url: ep.url, via: "string literal" }, CAP.admin);
+  }
+  for (const e of out.endpoints) delete e.n;
+  // A base constant's own declaration is not an endpoint once it was joined.
+  if (usedConsts.size) out.endpoints = out.endpoints.filter((e) => !(e.constDecl && usedConsts.has(e.constDecl)));
+  for (const e of out.endpoints) delete e.constDecl;
 
   // ---- 2 GraphQL ----
+  // Documents are matched on the UNESCAPED literal text (a minified
+  // `_taggedTemplateLiteral(["\n  query X {..."])` keeps "\n" as two chars),
+  // parsed (graphql-doc.js), and every definition is recorded once: fragments
+  // repeated across documents are counted as duplicates, never re-added.
+  const opSeen = new Map();
+  let gqlDocs = 0, gqlDup = 0;
   for (const l of lits) {
+    const raw = l.esc ? unescapeJs(l.v) : l.v;
     const before = text.slice(Math.max(0, l.s - 30), l.s);
-    const tagged = /(gql|graphql)\s*\(?\s*`?$|\/\*\s*GraphQL\s*\*\/\s*`?$/i.test(before);
-    const m = /^\s*(query|mutation|subscription|fragment)\s+([A-Za-z_][\w]{0,80})/.exec(l.v);
-    if (!m && !(tagged && /\{/.test(l.v))) continue;
-    const type = m ? m[1] : "query", name = m ? m[2] : "(anonymous)";
-    const body = l.v.slice(l.v.indexOf("{") + 1);
-    const roots = (/^\s*([A-Za-z_][\w]*)/.exec(body) || [])[1];
-    push(out.graphql.ops, { type, name, root: roots || null, entitlement: /(unlock|grant|redeem|entitle|subscribe|purchase|checkout|coupon|trial)/i.test(name + " " + (roots || "")) }, CAP.graphql);
-    if (/__schema/.test(l.v)) out.graphql.introspection = true;
+    const tagged = /(gql|graphql)\s*\(?\s*`?$|\/\*\s*GraphQL\s*\*\/\s*`?$|_taggedTemplateLiteral\w*\(\s*\[\s*["'`]?$/i.test(before);
+    const starts = isGqlDocStart(raw);
+    if (!starts && !(tagged && /\{/.test(raw))) continue;
+    if (/__schema/.test(raw)) out.graphql.introspection = true;
+    let doc = null;
+    try { doc = parseDocument(raw, { maxTokens: 20000 }); } catch (e) { doc = null; }
+    const defs = doc && doc.defs.length ? doc.defs : [];
+    if (!defs.length) {
+      const m = /^\s*(query|mutation|subscription|fragment)\s+([A-Za-z_][\w]{0,80})/.exec(raw);
+      if (!m && !tagged) continue;
+      defs.push({ type: m ? m[1] : "query", name: m ? m[2] : null, root: [], vars: [] });
+    }
+    gqlDocs++;
+    for (const d of defs) {
+      const type = d.type, name = d.name || "(anonymous)";
+      const key = type + " " + name;
+      if (opSeen.has(key)) { gqlDup++; continue; }
+      if (out.graphql.ops.length >= CAP.graphql) { dropOne("graphql"); continue; }
+      const root = (d.root || [])[0] || null;
+      const op = { type, name, root, entitlement: /(unlock|grant|redeem|entitle|subscribe|purchase|checkout|coupon|trial)/i.test(name + " " + (root || "")) };
+      if (d.on) op.on = d.on;
+      if ((d.root || []).length > 1) op.roots = d.root.slice(0, 12);
+      if ((d.vars || []).length) op.vars = d.vars.slice(0, 20).map((x) => x.name + ":" + x.type);
+      opSeen.set(key, op);
+      out.graphql.ops.push(op);
+    }
   }
+  out.graphql.documents = gqlDocs;
+  out.graphql.duplicates = gqlDup;
   let gm; const opRe = /operationName\s*:\s*["'`]([A-Za-z_]\w{0,80})["'`]/g; let n = 0;
   while ((gm = opRe.exec(text)) && n++ < 200) if (out.graphql.operationNames.length < 100 && !out.graphql.operationNames.includes(gm[1])) out.graphql.operationNames.push(gm[1]);
   if (/persistedQuery/.test(text)) { const ph = /sha256Hash\s*:\s*["'`]([0-9a-f]{64})["'`]/g; n = 0; while ((gm = ph.exec(text)) && n++ < 500) { out.graphql.persisted++; if (out.graphql.persistedSamples.length < 10) out.graphql.persistedSamples.push(gm[1].slice(0, 12)); } }
-  out.graphql.ops = uniqBy(out.graphql.ops, (x) => x.type + x.name);
 
   // ---- 3 client routes ----
   const routeRe = /(?:\bpath\s*:\s*|<Route[^>]{0,80}\bpath=)["'`](\/?[A-Za-z0-9_\-/:*?.()[\]{}]{1,200})["'`]/g; n = 0;
-  while ((gm = routeRe.exec(text)) && n++ < 2000) push(out.routes, gm[1], CAP.routes);
+  while ((gm = routeRe.exec(text)) && n++ < 2000) if (!out.routes.includes(gm[1])) pushD("routes", out.routes, gm[1], CAP.routes);
   out.routes = Array.from(new Set(out.routes));
-  for (const r of out.routes) if (ADMIN_RE.test("/" + r.replace(/^\//, ""))) push(out.admin, { url: r, via: "client route" }, CAP.admin);
+  for (const r of out.routes) if (ADMIN_RE.test("/" + r.replace(/^\//, ""))) pushD("admin", out.admin, { url: r, via: "client route" }, CAP.admin);
 
   // ---- 4 config / env ----
   const envRe = /\b((?:NEXT_PUBLIC|VITE|REACT_APP|NUXT_PUBLIC|GATSBY|EXPO_PUBLIC|VUE_APP)_[A-Z0-9_]{2,80})\b(?:["'`]?\s*[:=]\s*(["'`][^"'`\n]{0,300}["'`]|true|false|!0|!1))?/g; n = 0;
@@ -126,7 +275,7 @@ function extract(src, tok, opts) {
 
   // ---- 5 feature flags ----
   const flagRe = /\b(useFlag|variation|isEnabled|getFeatureValue|isOn|isFeatureEnabled|useFeatureFlag|getFlag|useFeatureIsOn|getBooleanValue)\(\s*["'`]([\w.:\-/]{2,80})["'`]/g; n = 0;
-  while ((gm = flagRe.exec(text)) && n++ < 2000) push(out.flags, { name: gm[2], via: gm[1], paywall: PAYWALL_WORDS.test(gm[2]) || /(limit|quota|free|wall)/i.test(gm[2]) }, CAP.flags);
+  while ((gm = flagRe.exec(text)) && n++ < 2000) { if (!out.flags.some((f) => f.name === gm[2])) pushD("flags", out.flags, { name: gm[2], via: gm[1], paywall: PAYWALL_WORDS.test(gm[2]) || /(limit|quota|free|wall)/i.test(gm[2]) }, CAP.flags); }
   out.flags = uniqBy(out.flags, (f) => f.name);
 
   // ---- 6 infrastructure ----
@@ -136,13 +285,13 @@ function extract(src, tok, opts) {
     while ((hm = HOST_IN.exec(l.v)) && k++ < 5) {
       const h = hm[1].toLowerCase();
       if (/^(www\.w3\.org|schema\.org|example\.(com|org|net))$/.test(h) || /\.(js|css|png|svg|jpg|json|map|html)$/i.test(h)) continue;
-      if (out.infra.hosts.length < CAP.infra && !out.infra.hosts.includes(h)) out.infra.hosts.push(h);
-      if (INTERNAL.test(h) && !out.infra.internal.includes(h)) push(out.infra.internal, h, CAP.infra);
+      if (!out.infra.hosts.includes(h)) pushD("infra", out.infra.hosts, h, CAP.infra);
+      if (INTERNAL.test(h) && !out.infra.internal.includes(h)) pushD("infra", out.infra.internal, h, CAP.infra);
     }
     if (/^localhost(:\d+)?$/.test(l.v) && !out.infra.internal.includes("localhost")) out.infra.internal.push("localhost");
   }
   IP_RE.lastIndex = 0; n = 0;
-  while ((gm = IP_RE.exec(text)) && n++ < 2000) { const ip = gm[1] || gm[2]; if (!out.infra.ips.includes(ip)) push(out.infra.ips, ip, CAP.infra); }
+  while ((gm = IP_RE.exec(text)) && n++ < 2000) { const ip = gm[1] || gm[2]; if (!out.infra.ips.includes(ip)) pushD("infra", out.infra.ips, ip, CAP.infra); }
 
   // ---- 7 cloud storage ----
   const bucketRes = [
@@ -153,7 +302,7 @@ function extract(src, tok, opts) {
     [/\b([a-z0-9]{3,24})\.blob\.core\.windows\.net/g, "Azure Blob"], [/firebasestorage\.googleapis\.com\/v0\/b\/([a-z0-9][a-z0-9.-]{1,100})/g, "Firebase Storage"],
     [/\b([a-z0-9][a-z0-9-]{1,61})\.[a-z0-9-]{2,20}\.digitaloceanspaces\.com/g, "DO Spaces"], [/\b(pub-[0-9a-f]{32}|[a-z0-9][a-z0-9-]{1,61})\.r2\.dev/g, "Cloudflare R2"],
   ];
-  for (const [re, prov] of bucketRes) { re.lastIndex = 0; n = 0; while ((gm = re.exec(text)) && n++ < 200) if (!out.buckets.some((b) => b.name === gm[1] && b.provider === prov)) push(out.buckets, { provider: prov, name: gm[1] }, CAP.buckets); }
+  for (const [re, prov] of bucketRes) { re.lastIndex = 0; n = 0; while ((gm = re.exec(text)) && n++ < 200) if (!out.buckets.some((b) => b.name === gm[1] && b.provider === prov)) pushD("buckets", out.buckets, { provider: prov, name: gm[1] }, CAP.buckets); }
 
   // ---- 8 e-mails (masked) ----
   const emRe = /\b([A-Za-z0-9._%+-]{1,64})@([A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,6}\.[A-Za-z]{2,24})\b/g; n = 0;
@@ -161,7 +310,7 @@ function extract(src, tok, opts) {
     const dom = gm[2].toLowerCase();
     if (/^\d+x$/.test(gm[1]) || /^(example|domain|email|test)\.(com|org|net)$/.test(dom) || gm[1] === "git" || /\.(png|jpe?g|svg|webp|gif|js|css)$/i.test(dom)) continue;
     const e = maskEmail(gm[1] + "@" + dom);
-    if (!out.emails.includes(e)) push(out.emails, e, CAP.emails);
+    if (!out.emails.includes(e)) pushD("emails", out.emails, e, CAP.emails);
   }
 
   // ---- 9 developer comments ----
@@ -169,13 +318,13 @@ function extract(src, tok, opts) {
     const m = /\b(TODO|FIXME|HACK|XXX|BUG|SECURITY|password|secret|token|internal|remove before|debug)\b/i.exec(c.v);
     if (!m || /^[!*]?\s*(@license|@preserve|For license information)/i.test(c.v.trim())) continue;
     const t = scrubSecrets(c.v.replace(/\s+/g, " ").trim()).replace(/\b[A-Za-z0-9._%+-]{1,64}@([A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24})\b/g, (x, d) => "***@" + d).slice(0, 120);
-    push(out.comments, { tag: m[1].toUpperCase(), text: t }, CAP.comments);
+    pushD("comments", out.comments, { tag: m[1].toUpperCase(), text: t }, CAP.comments);
   }
 
   // ---- 10 debug indicators ----
   const dbg = [[/\bdebug\s*[:=]\s*(?:true|!0)\b/, "debug flag set to true"], [/NODE_ENV["'`]?\s*[:=]\s*["'`]development["'`]/, "NODE_ENV=development"], [/\breact(?:-dom)?\.development\.js|ReactDOM\.render is no longer supported|Warning: Each child in a list should have a unique "key"/, "React development build"],
     [/Vue\.config\.devtools\s*=\s*(?:true|!0)/, "Vue devtools enabled"], [/__REDUX_DEVTOOLS_EXTENSION_COMPOSE__/, "Redux devtools hook"], [/sourceMappingURL=data:/, "inline source map shipped"]];
-  for (const [re, what] of dbg) if (re.test(text)) push(out.debug, what, CAP.debug);
+  for (const [re, what] of dbg) if (re.test(text)) pushD("debug", out.debug, what, CAP.debug);
   const consoleN = (text.match(/\bconsole\.(?:log|debug|trace)\(/g) || []).length;
   if (consoleN) out.debug.push("console.log/debug/trace calls: " + consoleN + " (" + Math.round((consoleN * 100000) / Math.max(1, text.length)) + " per 100 KB)");
 
@@ -201,7 +350,7 @@ function extract(src, tok, opts) {
 
   // ---- 13 library banners (retire.js matching happens in ./retire.js) ----
   const banRe = /\/\*[!*]?\s*(?:@license\s+)?([A-Za-z][\w.\- ]{1,40}?)\s+v?(\d{1,3}\.\d{1,3}(?:\.\d{1,4})?(?:-[\w.]{1,20})?)\b/g; n = 0;
-  while ((gm = banRe.exec(text)) && n++ < 300) { const name = gm[1].trim().replace(/\s+(JavaScript Library|library|framework)$/i, ""); if (name.length >= 2 && !/^(version|v|copyright|license)$/i.test(name)) push(out.libs, { name: name.toLowerCase(), version: gm[2], via: "banner comment" }, CAP.libs); }
+  while ((gm = banRe.exec(text)) && n++ < 300) { const name = gm[1].trim().replace(/\s+(JavaScript Library|library|framework)$/i, ""); if (name.length >= 2 && !/^(version|v|copyright|license)$/i.test(name)) pushD("libs", out.libs, { name: name.toLowerCase(), version: gm[2], via: "banner comment" }, CAP.libs); }
   out.libs = uniqBy(out.libs, (l) => l.name + "@" + l.version);
 
   // ---- privacy-relevant APIs (counts only) ----
@@ -223,7 +372,16 @@ function bundleManifest(text, o) {
   const pp = /(?:__webpack_require__|\b[a-z]{1,3})\.p\s*=\s*["'`]([^"'`]{1,200})["'`]/.exec(text);
   if (/webpackChunk|__webpack_require__|webpackJsonp/.test(text)) m.kinds.push("webpack");
   if (pp) m.publicPath = pp[1];
-  const u = /["'`]([\w/.-]{0,80}?(?:static\/chunks\/|chunks\/|js\/)?)["'`]\s*\+\s*(?:\(\s*)?\{((?:\s*["']?\d{1,6}["']?\s*:\s*["'][\w.-]{1,60}["']\s*,?){1,800})\}\s*\[\s*\w{1,3}\s*\]\s*(?:\|\|\s*\w{1,3}\s*\)?)?\s*\+\s*["'`]([\w.-]{0,30}\.(?:m?js|css))["'`]/.exec(text);
+  // webpack 5 runtimes: the chunk-filename functions evaluated by the
+  // restricted evaluator (ternary chains, named + hash maps, hash-only maps).
+  const ce = chunkUrls(text, { max: CAP.chunks });
+  if (ce.fns) { m.runtimeFns = ce.fns; for (const c of ce.chunks) add(c); }
+  if (ce.failed) m.runtimeFnsFailed = ce.failed;
+  if (ce.budgetExhausted) m.runtimeBudgetExhausted = true;
+  // Vite / rolldown preload dependency map: __vite__mapDeps(..., m.f = [...])
+  const vd = /__vite__mapDeps\s*=\s*\([^)]{0,80}\)\s*=>[^[]{0,120}\[((?:\s*["'][^"'\s]{1,200}["']\s*,?){1,3000})\]/.exec(text);
+  if (vd) { if (!m.kinds.includes("Vite")) m.kinds.push("Vite"); const re = /["']([^"'\s]{1,200})["']/g; let x, k = 0; while ((x = re.exec(vd[1])) && k++ < 3000) add(x[1]); }
+  const u = ce.fns ? null : /["'`]([\w/.-]{0,80}?(?:static\/chunks\/|chunks\/|js\/)?)["'`]\s*\+\s*(?:\(\s*)?\{((?:\s*["']?\d{1,6}["']?\s*:\s*["'][\w.-]{1,60}["']\s*,?){1,800})\}\s*\[\s*\w{1,3}\s*\]\s*(?:\|\|\s*\w{1,3}\s*\)?)?\s*\+\s*["'`]([\w.-]{0,30}\.(?:m?js|css))["'`]/.exec(text);
   if (u) {
     const pairs = u[2].match(/["']?\d{1,6}["']?\s*:\s*["'][\w.-]{1,60}["']/g) || [];
     for (const p of pairs.slice(0, CAP.chunks)) { const mm = /["']?(\d{1,6})["']?\s*:\s*["']([\w.-]{1,60})["']/.exec(p); add(u[1] + mm[2] + u[3]); }
@@ -252,6 +410,23 @@ function bundleManifest(text, o) {
   if (/loadChildren\s*:/.test(text) && !m.kinds.includes("Angular")) m.kinds.push("Angular");
   if (/ngsw-worker\.js|ngsw\.json/.test(text)) m.manifests.push("/ngsw.json");
   if (/asset-manifest\.json/.test(text)) m.manifests.push("/asset-manifest.json");
+  // Workbox service workers (v3 M5 A9): precache entries (chunk URLs), runtime
+  // caching routes (string / regex patterns as written) and strategies.
+  if (/precacheAndRoute|__WB_MANIFEST|workbox[-.]/.test(text)) {
+    if (!m.kinds.includes("Workbox")) m.kinds.push("Workbox");
+    const wb = { precache: 0, routes: [], strategies: {} };
+    const pi = text.search(/precacheAndRoute\s*\(|__WB_MANIFEST\s*=|precache\s*\(\s*\[/);
+    if (pi >= 0) {
+      const win = text.slice(pi, pi + 1024 * 1024);
+      const pe = /\{\s{0,8}(?:["']?revision["']?\s{0,4}:\s{0,4}(?:["'][^"'\n]{0,80}["']|null)\s{0,4},\s{0,8})?["']?url["']?\s{0,4}:\s{0,4}["']([^"'\s]{1,200})["']/g; n = 0;
+      while ((g = pe.exec(win)) && n++ < 5000) { wb.precache++; add(g[1]); }
+    }
+    const rr = /registerRoute\(\s{0,8}(?:new\s+RegExp\(\s{0,4})?(["'`])([^"'`\n]{1,200})\1|registerRoute\(\s{0,8}\/((?:\\.|[^/\n\\]){1,200})\/[gimsuy]{0,6}/g; n = 0;
+    while ((g = rr.exec(text)) && n++ < 500) { const r = g[2] != null ? redactRef(g[2]) : "regex " + redactRef(g[3].replace(/\\\//g, "/")); if (wb.routes.length < 30 && !wb.routes.includes(r)) wb.routes.push(r); }
+    const st = /new\s+(?:[\w$]{1,40}\.){0,3}(NetworkFirst|CacheFirst|StaleWhileRevalidate|NetworkOnly|CacheOnly)\s*\(/g; n = 0;
+    while ((g = st.exec(text)) && n++ < 500) wb.strategies[g[1]] = (wb.strategies[g[1]] || 0) + 1;
+    m.workbox = wb;
+  }
   if (!m.kinds.length && !m.chunks.length && !m.manifests.length) return null;
   m.kinds = Array.from(new Set(m.kinds));
   return m;

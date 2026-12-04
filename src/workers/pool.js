@@ -20,6 +20,10 @@ class Pool {
     this.size = Math.max(1, o.size || 1);
     this.timeoutMs = o.timeoutMs || 30000;
     this.inline = !!o.inline || !WorkerCtor || process.env.RS_NO_WORKER === "1";
+    // Optional: worker_threads options (e.g. resourceLimits) and unref (an
+    // idle worker never keeps the process alive).
+    this.workerOptions = o.workerOptions || undefined;
+    this.unref = !!o.unref;
     this.workers = [];
     this.queue = [];
     this.nextId = 1;
@@ -28,7 +32,8 @@ class Pool {
   }
 
   _spawn() {
-    const w = new WorkerCtor(path.join(__dirname, "body-worker.js"));
+    const w = new WorkerCtor(path.join(__dirname, "body-worker.js"), this.workerOptions);
+    if (this.unref && typeof w.unref === "function") w.unref();
     w.busy = null;
     w.on("message", (msg) => this._done(w, msg));
     w.on("error", (e) => this._fail(w, String(e && e.message || e)));

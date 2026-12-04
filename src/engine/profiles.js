@@ -17,7 +17,8 @@ const PROFILES = {
     label: "Quick", etaMinutes: 1, loads: 1, betweenLoadsMs: 0,
     caps: { settleMaxMs: 8000, minDwellMs: 1500, maxBodyBytes: 1 * 1024 * 1024, maxTotalBodyBytesPerPass: 15 * 1024 * 1024, maxBodiesPerPass: 200,
       maxSourceMaps: 0, scriptInventory: "metadata", screenshots: false, cssInventory: false, viewportHeight: 900, passDeadlineMs: 60000,
-      cdpTotalBuffer: 48e6, cdpResourceBuffer: 8e6, maxStreamBytes: 256 * 1024, maxStreamBytesPerPass: 2 * 1024 * 1024 },
+      cdpTotalBuffer: 48e6, cdpResourceBuffer: 8e6, maxStreamBytes: 256 * 1024, maxStreamBytesPerPass: 2 * 1024 * 1024,
+      maxJsBodyBytes: 4 * 1024 * 1024, astBudgetMs: 10000 },
   },
   standard: {
     label: "Standard", etaMinutes: 4, loads: 2, betweenLoadsMs: 3000,
@@ -28,7 +29,8 @@ const PROFILES = {
     label: "Deep", etaMinutes: 15, loads: 5, betweenLoadsMs: 3000,
     caps: { settleMaxMs: 20000, minDwellMs: 15000, maxTotalBodyBytesPerPass: 80 * 1024 * 1024, maxBodiesPerPass: 800, maxSourceMaps: 30,
       scriptInventory: "source", screenshots: true, cssInventory: true, viewportHeight: 2400, passDeadlineMs: 360000,
-      cdpTotalBuffer: 200e6, cdpResourceBuffer: 20e6, maxStreamBytes: 1024 * 1024, maxStreamBytesPerPass: 16 * 1024 * 1024 },
+      cdpTotalBuffer: 200e6, cdpResourceBuffer: 20e6, maxStreamBytes: 1024 * 1024, maxStreamBytesPerPass: 16 * 1024 * 1024,
+      astBudgetMs: 90000 },
   },
 };
 

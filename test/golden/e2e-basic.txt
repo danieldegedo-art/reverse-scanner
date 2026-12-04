@@ -29,7 +29,8 @@ Verify every finding before acting on it.
   Reconstructed from what the browser observed (observe-only); not the site's own documentation.
   How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):
     access        CONFIRMED 2, INFERRED 0   not benchmarked
-    observation   CONFIRMED 8, INFERRED 2   direct observation (not inferred)
+    observation   CONFIRMED 8, INFERRED 3   direct observation (not inferred)
+    script        CONFIRMED 1, INFERRED 0   not benchmarked
     service       CONFIRMED 0, INFERRED 2   no bench data yet - capped at INFERRED
 
 
@@ -80,7 +81,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
-  Backend knowledge graph (rs.bkg/1): 7 node(s), 7 edge(s) - Endpoint 2, Service 2, Host 1, Schema 1, State 1; labels: CONFIRMED 10, INFERRED 4.
+  Backend knowledge graph (rs.bkg/1): 8 node(s), 8 edge(s) - Endpoint 2, Service 2, Host 1, Schema 1, Script 1, State 1; labels: CONFIRMED 11, INFERRED 5.
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
@@ -206,6 +207,13 @@ Verify every finding before acting on it.
   Epoch / shift solver: SKIPPED - no response held >= 8 (64-bit ID, created_at) pairs (it runs in the body worker on raw pairs only).
   Volume estimation: OFF (opt-in caps.idVolumeEstimate; decision D5).
   ID creation times: month buckets only, >= 5 IDs, months with < 3 records merged; never for the session user's own account entity; single records are never dated.
+
+  JS code intelligence (AST of client code, acorn 8.19.0 + acorn-walk 8.3.5; endpoints found here were NOT requested by the scanner):
+    Scripts: 1 parsed whole; 0.0 s of AST time (scan budget 25 s), script body cap 12 MB
+    API calls decoded from client code: 1 (1 called in this scan, 0 in code only); 0 with a method, 0 with an operation name, 0 with parameter names
+    * GET    /api/config  (called x1)
+          via fetch; method assumed (request default)
+    Richest scripts: news.rsfix.test:<PORT>/static/app.js (1 api, 0 gql)
 
 7A. INFRASTRUCTURE, EDGE, PROVIDERS & TECH STACK (decoded headers, published ranges, behaviour)
 ------------------------------------------------------------------------------
