@@ -81,6 +81,12 @@ function run(view) {
     const conf = vp.edges.filter((e) => e.label === "CONFIRMED").length;
     add("flows", conf ? "CONFIRMED" : "INFERRED", plural(vp.edges.length, "value flow") + " between operations " + (vp.edges.length === 1 ? "was" : "were") + " traced (a value a response returned and a later request sent back" + (conf ? "; " + conf + " with high-entropy values" : "") + ")" + (vp.patterns.length ? "; patterns: " + Array.from(new Set(vp.patterns.map((p) => p.kind))).join(", ") : "") + ".", vp.edges.slice(0, 2).flatMap((e) => e.ev.slice(0, 1)));
   }
+  const pc = f.pricing;
+  if (pc && pc.plans.length) {
+    add("pricing", pc.plans.some((x) => x.label === "CONFIRMED") ? "CONFIRMED" : "INFERRED", "Plans and prices: " + pc.plans.slice(0, 6).map((x) => x.display + (x.names[0] ? " (" + x.names[0] + ")" : "")).join(", ") + (pc.plans.length > 6 ? ", ..." : "") + ".", pc.plans.slice(0, 2).flatMap((x) => x.ev.slice(0, 1)));
+    for (const c of pc.checkout.filter((x) => x.label === "CONTRADICTED").slice(0, 2)) add("pricing", "CONTRADICTED", "The page displays one price but the checkout asks another: " + c.detail + ".", c.ev);
+    if (pc.stateDiffs.length) add("pricing", "INFERRED", plural(pc.stateDiffs.length, "plan") + " showed different prices in different states (a price test or a personalised price): " + pc.stateDiffs.slice(0, 3).map((d) => d.plan).join(", ") + ".", []);
+  }
   const xp = f.experiments;
   if (xp && xp.vendors.length) {
     const nFlags = xp.vendors.reduce((n, v) => n + v.flagCount, 0), nExp = xp.vendors.reduce((n, v) => n + v.experiments.length, 0);

@@ -189,6 +189,43 @@ const DOMSCAN_SOURCE = `(() => {
     return blocks;
   }, []);
 
+  // --- Prices (v3 M8 price catalog): schema.org offers and visible price
+  // cards. Amounts, ISO currency codes and billing intervals only - prices
+  // are public catalogue data; no names or other text are taken.
+  out.prices = safe(() => {
+    const SYM = { "$": "USD", "\\u20ac": "EUR", "\\u00a3": "GBP", "\\u00a5": "JPY", "\\u20b9": "INR", "\\u20a9": "KRW", "R$": "BRL", "C$": "CAD", "A$": "AUD", "CHF": "CHF" };
+    const IV = (t) => { t = String(t || "").toLowerCase(); return /\\b(mo|month|monthly|mes|monat|mois)\\b/.test(t) ? "month" : /\\b(yr|year|yearly|annual|annually|jahr|an)\\b/.test(t) ? "year" : /\\b(wk|week|weekly)\\b/.test(t) ? "week" : /\\b(day|daily)\\b/.test(t) ? "day" : null; };
+    const num = (x) => { const v = parseFloat(String(x).replace(/[^0-9.,]/g, "").replace(/,(\\d{2})$/, ".$1").replace(/,/g, "")); return Number.isFinite(v) ? v : null; };
+    const offers = [];
+    const visit = (n, depth) => {
+      if (!n || typeof n !== "object" || depth > 6 || offers.length >= 30) return;
+      if (Array.isArray(n)) { n.forEach((x) => visit(x, depth + 1)); return; }
+      const t = [].concat(n["@type"] || []).join(",");
+      if (/Offer/.test(t) && (n.price != null || n.lowPrice != null) && /^[A-Z]{3}$/.test(String(n.priceCurrency || ""))) {
+        const ps = n.priceSpecification || {};
+        offers.push({ amount: num(n.price != null ? n.price : n.lowPrice), currency: n.priceCurrency, interval: IV(ps.billingDuration || ps.unitCode || ps.referenceQuantity && ps.referenceQuantity.unitCode || n.eligibleDuration && n.eligibleDuration.unitCode), aggregate: /AggregateOffer/.test(t) });
+      }
+      for (const k of ["offers", "@graph", "itemListElement", "item", "mainEntity", "hasPart"]) if (n[k]) visit(n[k], depth + 1);
+    };
+    document.querySelectorAll('script[type="application/ld+json"]').forEach((s) => { try { visit(JSON.parse(s.textContent), 0); } catch (e) {} });
+    // Visible price cards: "$9.99 / month", "EUR 12 per year".
+    const cards = [];
+    const re = /(R\\$|C\\$|A\\$|CHF|USD|EUR|GBP|[$\\u20ac\\u00a3\\u00a5\\u20b9\\u20a9])\\s?(\\d{1,5}(?:[.,]\\d{2})?)\\s*(?:\\/|per|a|\\u00e0|pro)?\\s*(mo|month|monthly|yr|year|yearly|annual|wk|week|day)?\\b/gi;
+    const walker = document.createTreeWalker(document.body || document.documentElement, NodeFilter.SHOW_TEXT);
+    let node, seen = 0;
+    while ((node = walker.nextNode()) && seen++ < 20000 && cards.length < 30) {
+      const text = node.nodeValue; if (!text || text.length > 400 || !/\\d/.test(text)) continue;
+      const el = node.parentElement; if (!el || /^(SCRIPT|STYLE|NOSCRIPT)$/.test(el.tagName)) continue;
+      re.lastIndex = 0; let m;
+      while ((m = re.exec(text)) && cards.length < 30) {
+        const cur = SYM[m[1]] || (/^[A-Z]{3}$/.test(m[1].toUpperCase()) ? m[1].toUpperCase() : null);
+        const near = m[3] || (el.parentElement ? (el.parentElement.textContent || "").slice(0, 200) : "");
+        if (cur) cards.push({ amount: num(m[2]), currency: cur, interval: IV(near) });
+      }
+    }
+    return { offers, cards };
+  }, { offers: [], cards: [] });
+
   // --- Paywall indicators (heuristic DOM scan, whole-token matching) ---
   out.paywall = safe(() => {
     const NODE_CAP = 6000;

@@ -470,6 +470,7 @@ function buildReportModel(data) {
   require("./authz-section").renderAuthzSection(push, data.authz);
   require("./provenance-section").renderProvenanceSection(push, data.provenance);
   require("./experiments-section").renderExperimentsSection(push, data.experiments);
+  require("./pricing-section").renderPricingSection(push, data.pricing);
   require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
   require("./jsintel-section").render(push, data.jsintel); // v3 M5
   require("./protocol-section").renderProtocols(push, data.protocols);
