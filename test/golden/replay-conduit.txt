@@ -1,0 +1,45 @@
+# operations
+GET conduit.rsbench.test/api/articles styles=rest-json states={"session":[200],"guest":[200]} pagination=offset-limit auth=CONFIRMED fields=200:$.articles/array,$.articles[]/object,$.articles[].slug/string,$.articles[].title/string,$.articles[].description/string,$.articles[].body/string,$.articles[].tagList/array,$.articles[].tagList[]/string,$.articles[].createdAt/string,$.articles[].updatedAt/string,$.articles[].favorited/boolean,$.articles[].favoritesCount/integer,$.articles[].author/object,$.articles[].author.username/string,$.articles[].author.bio/string,$.articles[].author.image/null,$.articles[].author.following/boolean,$.articlesCount/integer
+GET conduit.rsbench.test/api/articles/feed [code-only] styles= states={} auth=undefined fields=
+GET conduit.rsbench.test/api/articles/{article_slug} styles=rest-json states={"session":[200],"guest":[200]} auth=CONFIRMED fields=200:$.article/object,$.article.slug/string,$.article.title/string,$.article.description/string,$.article.body/string,$.article.tagList/array,$.article.tagList[]/string,$.article.createdAt/string,$.article.updatedAt/string,$.article.favorited/boolean,$.article.favoritesCount/integer,$.article.author/object,$.article.author.username/string,$.article.author.bio/string,$.article.author.image/null,$.article.author.following/boolean
+GET conduit.rsbench.test/api/articles/{article_slug}/comments styles=rest-json states={"session":[200],"guest":[200]} auth=CONFIRMED fields=200:$.comments/array,$.comments[]/object,$.comments[].id/integer,$.comments[].createdAt/string,$.comments[].body/string,$.comments[].author/object,$.comments[].author.username/string,$.comments[].author.following/boolean
+GET conduit.rsbench.test/api/profiles/{handle} styles=rest-json states={"session":[200],"guest":[200]} auth=CONFIRMED fields=200:$.profile/object,$.profile.username/string,$.profile.bio/string,$.profile.image/null,$.profile.following/boolean
+GET conduit.rsbench.test/api/tags styles=rest-json states={"session":[200],"guest":[200]} auth=CONFIRMED fields=200:$.tags/array,$.tags[]/string
+GET conduit.rsbench.test/api/user styles=rest-json states={"session":[200],"guest":[401]} auth=CONFIRMED fields=200:$.user/object,$.user.email/string,$.user.token/string,$.user.username/string,$.user.bio/string,$.user.image/null;401:$.errors/object,$.errors.body/array,$.errors.body[]/string
+POST conduit.rsbench.test/api/articles styles=rest-json states={"session":[422],"guest":[422]} auth=undefined fields=422:$.errors/object,$.errors.title/array,$.errors.title[]/string,$.errors.body/array,$.errors.body[]/string
+POST conduit.rsbench.test/api/profiles/{param}/follow [code-only] styles= states={} auth=undefined fields=
+# authz gates
+GET conduit.rsbench.test/api/articles G0 CONFIRMED
+GET conduit.rsbench.test/api/articles/{article_slug} G0 CONFIRMED
+GET conduit.rsbench.test/api/articles/{article_slug}/comments G0 CONFIRMED
+GET conduit.rsbench.test/api/profiles/{handle} G0 CONFIRMED
+GET conduit.rsbench.test/api/tags G0 CONFIRMED
+GET conduit.rsbench.test/api/user G2 CONFIRMED
+POST conduit.rsbench.test/api/articles - UNKNOWN
+# value flows
+GET conduit.rsbench.test/api/articles $.articles[].author.username -> GET conduit.rsbench.test/api/profiles/{handle} path:3 INFERRED
+GET conduit.rsbench.test/api/articles $.articles[].slug -> GET conduit.rsbench.test/api/articles/{article_slug} path:3 INFERRED
+GET conduit.rsbench.test/api/articles $.articles[].slug -> GET conduit.rsbench.test/api/articles/{article_slug}/comments path:3 INFERRED
+GET conduit.rsbench.test/api/articles/{article_slug} $.article.author.username -> GET conduit.rsbench.test/api/profiles/{handle} path:3 INFERRED
+GET conduit.rsbench.test/api/articles/{article_slug} $.article.slug -> GET conduit.rsbench.test/api/articles/{article_slug}/comments path:3 INFERRED
+GET conduit.rsbench.test/api/articles/{article_slug}/comments $.comments[].author.username -> GET conduit.rsbench.test/api/profiles/{handle} path:3 INFERRED
+GET conduit.rsbench.test/api/user $.user.username -> GET conduit.rsbench.test/api/profiles/{handle} path:3 INFERRED
+# part 0
+CONFIRMED api
+INFERRED api
+CONFIRMED api
+CONFIRMED auth
+INFERRED auth
+INFERRED api
+CONFIRMED api
+CONFIRMED access
+CONFIRMED access
+INFERRED flows
+CONFIRMED data
+INFERRED data
+INFERRED infra
+INFERRED paywall
+UNKNOWN coverage
+# graph
+nodes by type {"AuthScheme":1,"Cookie":1,"Endpoint":19,"Entity":1,"Host":1,"Schema":9,"Script":1,"Service":1,"State":2,"Technology":1}
+labels {"UNKNOWN":4,"CONFIRMED":63,"INFERRED":42}
