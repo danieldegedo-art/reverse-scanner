@@ -84,6 +84,15 @@ function stringFormat(s) {
   return /\s/.test(v) ? "text" : "word";
 }
 
+// Strings a client is likely to send back (value provenance, v3 M8): fields
+// named like slugs / handles / tokens / cursors, and words carrying digits.
+const CONSUMABLE_NAME = /(^|_|-)(slug|handle|username|login|token|cursor|next|after|before|continuation|ref|key|code|uid|sku)$|Id$|Slug$|Token$|Cursor$|Handle$/;
+function consumable(name, v, f) {
+  if (v.length < 6) return false;
+  if (CONSUMABLE_NAME.test(String(name || ""))) return true;
+  return f === "word" && /\d/.test(v) && /[a-z]/i.test(v);
+}
+
 const ID_FORMATS = new Set(["uuid", "ulid", "objectid", "int-string", "int-string-long", "prefixed-id", "hex", "token"]);
 
 // shapeOf(value, { key: hex per-run key for fingerprints, now?: ms (ID
@@ -111,7 +120,7 @@ function shapeOf(value, opts) {
     if (typeof v === "string") {
       const f = stringFormat(v);
       const node = { t: "string", f, len: lenBucket(v.length), n: 1 };
-      if (key && (f === "code" || ID_FORMATS.has(f)) && v.length <= 64) node.fps = [fp(v)];
+      if (key && v.length <= 64 && (f === "code" || ID_FORMATS.has(f) || consumable(name, v, f))) node.fps = [fp(v)];
       col.see(pathOf(), steps, name, v);
       const sf = IDS.stringFacts(name, v); if (sf) Object.assign(node, sf);
       return node;

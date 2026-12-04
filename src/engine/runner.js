@@ -314,7 +314,7 @@ async function performScan(targetUrl, emit, opts) {
       if (bundle.facts.api) {
         const OA = require("../api/openapi");
         const ops = bundle.facts.api.operations || [];
-        ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: bundle.scan.authorization || { host: target.hostname }, generatedAt: new Date().toISOString() })); outputs.openapi = "openapi.json";
+        ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: bundle.scan.authorization || { host: target.hostname }, generatedAt: new Date().toISOString(), links: (bundle.facts.provenance && bundle.facts.provenance.links) || [] })); outputs.openapi = "openapi.json";
         ctx.scanDir.writeText("api.d.ts", OA.toTypeScript(ops.filter((x) => !x.codeOnly))); outputs.dts = "api.d.ts";
       }
       // Exports hub: Postman, AsyncAPI, CycloneDX (SBOM + SaaS BOM), knowledge graph.

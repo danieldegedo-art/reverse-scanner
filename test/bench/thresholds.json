@@ -29,5 +29,6 @@
   "infra.edgeAccuracy": 1,
   "jsclient.precision": 0.9,
   "jsclient.recall": 0.9,
-  "jsclient.graphqlOpsRecall": 1
+  "jsclient.graphqlOpsRecall": 1,
+  "provenance.recall": 1
 }

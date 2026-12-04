@@ -14,6 +14,14 @@ function lowerKeys(h) { const o = {}; for (const k of Object.keys(h || {})) o[k.
 
 function createNetworkCollector() {
   const requests = new Map();
+  // Provenance fingerprints computed before the (redacted) request event is
+  // journaled wait here until their request record exists.
+  const pendingVp = new Map();
+  const addVp = (rec, p) => {
+    const vp = rec.vp || (rec.vp = { consumers: [], producers: [] });
+    for (const c of p.consumers || []) if (vp.consumers.length < 24) vp.consumers.push(c);
+    for (const x of p.producers || []) if (vp.producers.length < 24) vp.producers.push(x);
+  };
   const order = [];
   const redirectChain = [];
   const inflight = new Map(); // requestId -> { started, responded, lastData }
@@ -71,7 +79,7 @@ function createNetworkCollector() {
           isDocument: isDoc, startedAt: t, step: st.step,
         };
         if (r.rsEdge) rec.reqEdge = r.rsEdge;
-        requests.set(key, rec); order.push(key);
+        requests.set(key, rec); order.push(key); if (pendingVp.has(key)) { for (const pv of pendingVp.get(key)) addVp(rec, pv); pendingVp.delete(key); }
         if (!STREAMING_TYPES.test(type)) inflight.set(key, { started: t, responded: false, lastData: 0 });
         break;
       }
@@ -87,7 +95,7 @@ function createNetworkCollector() {
             initiator: null, reqHeaderNames: [], postKeys: [], postBodyType: null, postDataMissing: false, postDataLength: null, reqHeaders: {}, cookiesSent: null, blockedCookies: [], security: null,
             status: null, statusText: null, mimeType: null, respHeaderNames: [], respHeaders: {}, respSampleKeys: [], bodyCaptured: false, bodyStatus: null, sizeBytes: null, redirects: [], failed: null,
             fromCache: false, fromServiceWorker: false, finished: false, isDocument: false, startedAt: t, source: "responseReceived" };
-          requests.set(key, rec); order.push(key);
+          requests.set(key, rec); order.push(key); if (pendingVp.has(key)) { for (const pv of pendingVp.get(key)) addVp(rec, pv); pendingVp.delete(key); }
         }
         rec.status = resp.status; rec.statusText = resp.statusText; rec.mimeType = resp.mimeType;
         if (resp.timing && typeof resp.timing === "object") rec.timing = resp.timing;
@@ -140,6 +148,12 @@ function createNetworkCollector() {
       case "rs.wsKeys": { const c = sockets.get(p.requestId); if (c) for (const k of p.keys || []) if (c.keys.size < 40) c.keys.add(k); break; }
       case "rs.jsintel": { const rec = requests.get(p.requestId); if (rec) rec.jsintel = Object.assign({}, p, { requestId: undefined }); break; }
       case "rs.reqShape": { const rec = requests.get(p.requestId); if (rec) { if (p.shape) rec.reqShape = p.shape; if (p.decoded) rec.reqDecoded = p.decoded; } break; }
+      case "rs.vp": {
+        const rec = requests.get(p.requestId);
+        if (rec) addVp(rec, p);
+        else if (pendingVp.size < 5000) (pendingVp.get(p.requestId) || pendingVp.set(p.requestId, []).get(p.requestId)).push(p);
+        break;
+      }
       case "rs.protoSig": { const c = sockets.get(p.requestId); if (c) { c.decoded = c.decoded || { records: [], stats: {} }; for (const r of p.records || []) if (c.decoded.records.length < 500) c.decoded.records.push(r); for (const [k, v] of Object.entries(p.stats || {})) { const s = c.decoded.stats[k] || (c.decoded.stats[k] = { frames: 0, records: 0 }); s.frames += v.frames || 0; s.records += v.records || 0; if (v.error) s.error = v.error; } } break; }
       case "rs.postData": {
         const rec = requests.get(p.requestId); if (!rec) break;

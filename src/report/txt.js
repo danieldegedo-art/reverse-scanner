@@ -468,6 +468,7 @@ function buildReportModel(data) {
   push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
   require("./api-section").renderApiSection(push, data.api);
   require("./authz-section").renderAuthzSection(push, data.authz);
+  require("./provenance-section").renderProvenanceSection(push, data.provenance);
   require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
   require("./jsintel-section").render(push, data.jsintel); // v3 M5
   require("./protocol-section").renderProtocols(push, data.protocols);

@@ -201,6 +201,9 @@ Verify every finding before acting on it.
     operation        guest          gate
     GET /api/config  allow          UNKNOWN
 
+  VALUE FLOWS (which response produced the value a later request sent; joined on per-run keyed fingerprints, never values):
+    No value flow traced: 3 consumed and 3 produced value(s) did not join.
+
   DECODED DATA MODEL & ID FORENSICS (entities, relations, ID formats, DB/ORM fingerprints):
   Entities: 0, relations: 0 (from 1 JSON response body/ies). Exports: erd.mmd (Mermaid erDiagram), schema.dbml (DBML). A reconstruction from observed traffic, not the real schema; a relation that was not observed is NOT DETERMINED, not absent.
   No records with an identity field (id, _id, uuid, ...) were observed in API responses.

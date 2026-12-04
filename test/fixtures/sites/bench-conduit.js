@@ -53,6 +53,8 @@ module.exports = {
     fields: { "GET /api/articles/{slug}": ["$.article.slug", "$.article.title", "$.article.body", "$.article.tagList", "$.article.createdAt", "$.article.favoritesCount", "$.article.author.username", "$.article.author.following"] },
     pagination: { "GET /api/articles": "offset-limit" },
     apiStyle: "rest-json",
+    // Value flows the page performs (partial list: recall only).
+    provenance: [{ from: "GET /api/articles", field: "$.articles[].author.username", to: "GET /api/profiles/{username}", slot: "path:3" }],
   },
   sessionState() {
     return { version: 2, savedAt: "2026-01-01T00:00:00.000Z", cookies: [{ name: SESSION.name, value: SESSION.value, domain: "conduit.rsbench.test", hostOnly: true, path: "/", expires: Math.round(Date.now() / 1000) + 86400, secure: false, httpOnly: true, sameSite: "lax" }], origins: [] };

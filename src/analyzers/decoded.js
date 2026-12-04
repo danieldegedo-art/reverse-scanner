@@ -76,6 +76,11 @@ function run(view) {
     if (parts.length) add("access", strong ? "CONFIRMED" : "INFERRED", "Access model across " + az.states.join(" / ") + ": of " + plural(az.rows.length, "operation") + ", " + parts.join("; ") + ". Comparable core: " + az.coverage.percent + "% of operations were seen in two or more states.", az.rows.filter((r) => r.gate).slice(0, 3).map((r) => r.evidence[0]));
     else add("access", "UNKNOWN", "NOT DETERMINED: no operation was seen in two comparable states, so the access model is unknown (scan a guest and a session state).", []);
   }
+  const vp = f.provenance;
+  if (vp && vp.edges && vp.edges.length) {
+    const conf = vp.edges.filter((e) => e.label === "CONFIRMED").length;
+    add("flows", conf ? "CONFIRMED" : "INFERRED", plural(vp.edges.length, "value flow") + " between operations " + (vp.edges.length === 1 ? "was" : "were") + " traced (a value a response returned and a later request sent back" + (conf ? "; " + conf + " with high-entropy values" : "") + ")" + (vp.patterns.length ? "; patterns: " + Array.from(new Set(vp.patterns.map((p) => p.kind))).join(", ") : "") + ".", vp.edges.slice(0, 2).flatMap((e) => e.ev.slice(0, 1)));
+  }
   const bw = f.botwall;
   if (bw && bw.vendors && bw.vendors.length) add("defense", weakest(...bw.vendors.map((v) => v.status)) === "CONFIRMED" ? "CONFIRMED" : "INFERRED", "Bot defense in front of the site: " + bw.vendors.map((v) => v.name + (v.status === "CONFIRMED" ? "" : " (likely)")).join(", ") + ".", []);
   if (bw && bw.challenged && bw.challenged.length) add("defense", "UNKNOWN", "NOT DETERMINED: " + plural(bw.challenged.length, "pass") + " (" + bw.challenged.map((c) => c.pass).join(", ") + ") got a bot / WAF challenge instead of the page; nothing from them describes the real backend.", []);

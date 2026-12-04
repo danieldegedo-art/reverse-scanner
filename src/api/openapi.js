@@ -105,6 +105,7 @@ function buildOpenApi(ops, meta) {
   const multiHost = hosts.length > 1;
   const outOfScope = ops.filter((o) => o.outOfScope);
   if (outOfScope.length) doc["x-rs-out-of-scope"] = outOfScope.map((o) => ({ method: o.method, host: o.host, template: o.template, count: o.count, note: "third-party API: integration facts only, not decoded" })).slice(0, 100);
+  const placed = new Map();
   for (const op of ops) {
     if (op.outOfScope) continue;
     const p = openapiPath(op.template);
@@ -137,6 +138,24 @@ function buildOpenApi(ops, meta) {
     }
     if (!Object.keys(o.responses).length) o.responses.default = { description: "no response observed" };
     item[method] = o;
+    placed.set(op.method + " " + op.host + op.template, { key, method, op: o, segs: p.path.split("/") });
+  }
+  // Links (v3 M8 value provenance): a 2xx body field that a later operation
+  // sent back as a path or query parameter.
+  for (const l of m.links || []) {
+    const from = placed.get(l.from), to = placed.get(l.to);
+    if (!from || !to) continue;
+    const resp = Object.entries(from.op.responses).find(([st]) => /^2/.test(st));
+    if (!resp) continue;
+    let param = null;
+    if (/^path:\d+$/.test(l.slot)) { const seg = to.segs[parseInt(l.slot.slice(5), 10)] || ""; const mm = /^\{(.+)\}$/.exec(seg); if (mm) param = mm[1]; }
+    else if (/^query:/.test(l.slot)) param = l.slot.slice(6);
+    if (!param) continue;
+    const linkName = (to.method + "_" + to.key.replace(/[^A-Za-z0-9]+/g, "_")).replace(/_+$/, "").slice(0, 80);
+    const r = resp[1];
+    r.links = r.links || {};
+    if (Object.keys(r.links).length >= 20) continue;
+    r.links[linkName] = { operationRef: "#/paths/" + to.key.replace(/~/g, "~0").replace(/\//g, "~1") + "/" + to.method, parameters: { [param]: "$response.body" + l.pointer }, description: "observed value flow (" + l.label + ")", "x-rs-confidence": l.label };
   }
   const schemes = new Set(ops.flatMap((o) => (o.auth || []).map((a) => a.scheme)));
   if (schemes.has("bearer")) doc.components.securitySchemes.bearer = { type: "http", scheme: "bearer" };

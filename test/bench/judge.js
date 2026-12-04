@@ -96,6 +96,18 @@ function judge(bundle, truth, opts) {
     metrics.pagination = { accuracy: n ? ok / n : 1 };
   }
 
+  // Value provenance (partial truth: recall; matched edges are tp).
+  if (T.provenance) {
+    const edges = (bundle.facts && bundle.facts.provenance && bundle.facts.provenance.edges) || [];
+    const opT = (k) => { const sp = String(k).indexOf(" "); const rest = String(k).slice(sp + 1); return String(k).slice(0, sp) + " " + rest.slice(rest.indexOf("/")); };
+    let hit = 0;
+    for (const t of T.provenance) {
+      const ok = edges.some((e) => S.structuralMatch(norm(...opT(e.from.op).split(" ")), norm(...t.from.split(" "))) && e.from.at === t.field && S.structuralMatch(norm(...opT(e.to.op).split(" ")), norm(...t.to.split(" "))) && (!t.slot || e.to.at === t.slot));
+      if (ok) { hit++; F("provenance").tp++; }
+    }
+    metrics.provenance = { recall: T.provenance.length ? hit / T.provenance.length : 1, edges: edges.length };
+  }
+
   // API style.
   if (T.apiStyle) for (const op of observed) { if ((op.styles || []).includes(T.apiStyle)) F("api-style").tp++; else F("api-style").fp++; }
 

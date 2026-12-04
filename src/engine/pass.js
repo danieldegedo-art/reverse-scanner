@@ -42,6 +42,7 @@ const { hardenPartition } = require("../app/security");
 const sessionLib = require("../sessions/apply");
 const { scrubSecrets, fingerprint } = require("../analyzers/secrets/patterns");
 const astSched = require("../workers/ast-sched");
+const VP = require("../protocols/provenance-fp");
 
 const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-component)/i;
 // Binary API payloads (protobuf / gRPC-web / Connect / MessagePack / CBOR /
@@ -485,6 +486,14 @@ async function runPass(ctx, spec) {
       if (urlNeedsSecretScan(params.request.url)) scanForSecrets(String(params.request.url).slice(0, MAX_URL_SCAN), "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
       if (params.request.postData && /json/i.test(JSON.stringify(params.request.headers || {}))) requestShape(k, params.request.postData, sid);
       if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
+      // Value provenance (v3 M8): keyed fingerprints of what this request
+      // sends back (path / query values, anti-CSRF headers) and of what a
+      // redirect produced (Location query values, cookies it set).
+      try {
+        const vc = VP.consumerFps(params.request.url, params.request.headers || {}, ctx.runKey);
+        const vpp = params.redirectResponse ? VP.producerFps(params.redirectResponse.headers || {}, ctx.runKey) : [];
+        if (vc.length || vpp.length) emit("rs.vp", { requestId: k, consumers: vc, producers: vpp }, sidExtra(sid));
+      } catch (e) { /* provenance is best effort */ }
       const sig = urlSignals(params.request.url, params.request.headers || {}, target);
       if (sig) emit("rs.urlSignals", Object.assign({ requestId: k }, sig), sidExtra(sid));
       const hdrs = params.request.headers || {};
@@ -493,9 +502,13 @@ async function runPass(ctx, spec) {
       }
       // Exactly once per request, and only when the body was not inline (> 64 KB or binary).
       if (params.request.hasPostData && params.request.postData == null && !params.redirectResponse) fetchPostData(mux, sid, cdpSid, params.requestId, params.request);
+    } else if (method === "Network.responseReceivedExtraInfo" && params.headers) {
+      // Set-Cookie values only appear here: fingerprint them (provenance).
+      try { const vpp = VP.producerFps(params.headers, ctx.runKey).filter((x) => /^set-cookie:/.test(x.at)); if (vpp.length) emit("rs.vp", { requestId: keyOf(sid, params.requestId), consumers: [], producers: vpp }, sidExtra(sid)); } catch (e) { /* best effort */ }
     } else if (method === "Network.responseReceived" && params.response) {
       // Responses whose requestWillBeSent never arrived (Chromium 120 OOPIF race).
       const k = keyOf(sid, params.requestId);
+      try { const vpp = VP.producerFps(params.response.headers || {}, ctx.runKey).filter((x) => !/^set-cookie:/.test(x.at)); if (vpp.length) emit("rs.vp", { requestId: k, consumers: [], producers: vpp }, sidExtra(sid)); } catch (e) { /* best effort */ }
       if (!rawUrl.has(k)) { rawUrl.set(k, params.response.url); rawMethod.set(k, null); }
       if (capabilities.streamResourceContent === "ok" && (caps.maxStreamBytes || 0) > 0 && STREAM_MIME.test(params.response.mimeType || "") && !streams.has(k)) {
         const st = { chunks: [], bytes: 0, truncated: false, done: false };
