@@ -302,6 +302,7 @@ async function performScan(targetUrl, emit, opts) {
     try {
       const model = reportModel(bundle, { diff });
       ctx.scanDir.writeText("report.html", renderHtml(model, bundle, { diff, diffText: diff ? diffLines(diff).join("\n") : null })); outputs.html = "report.html";
+      try { ctx.scanDir.writeText("atlas.html", require("../report/atlas").renderAtlas(bundle, { diff })); outputs.atlas = "atlas.html"; } catch (e) { bundle.diagnostics.push("Backend Atlas failed: " + e.message); }
       ctx.scanDir.writeText("report.md", renderMarkdown(bundle, { diffSummary: diff ? diffLines(diff).slice(0, 12) : null })); outputs.md = "report.md";
       ctx.scanDir.writeJson("findings.sarif", renderSarif(bundle, o.appVersion)); outputs.sarif = "findings.sarif";
       // Decoded API contract (value-free; reconstructed, not official).

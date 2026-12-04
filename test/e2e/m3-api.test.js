@@ -64,6 +64,10 @@ test("API contract decoded from a Conduit-style app matches the ground truth", {
     assert.ok(pm.item.length && /v2\.1\.0/.test(pm.info.schema));
     assert.strictEqual(JSON.parse(fs.readFileSync(path.join(res.scanDir, "bom.cdx.json"), "utf-8")).specVersion, "1.7");
     assert.ok(JSON.parse(fs.readFileSync(path.join(res.scanDir, "bkg.json"), "utf-8")).nodes.length);
+    // Backend Atlas (M10): self-contained, with the decoded operations in its data block.
+    const atlas = fs.readFileSync(path.join(res.scanDir, "atlas.html"), "utf-8");
+    assert.match(atlas, /default-src 'none'|default-src &#39;none&#39;/);
+    assert.match(atlas, /"template":"\/api\/articles\/\{article_slug\}"/);
     assert.match(res.report, /DECODED API CONTRACT/);
     // Part 0 states the confirmed auth requirement with an evidence citation.
     assert.match(res.report, /0\. DECODED BACKEND/);
