@@ -1,0 +1,181 @@
+{
+  "schema": "rs.techrules/1",
+  "format": "rs",
+  "source": { "id": "rs", "date": "2026-12-04", "note": "Own rules (reverse-scanner). Header grammars: Cloudflare cf-ray docs, AWS CloudFront / X-Ray docs, Fastly X-Served-By / X-Timer reference, Envoy router docs, Kong constants.lua. ETag grammars: nginx ngx_http_core_module.c, Apache http_etag.c, npm etag@1.8.1. Error envelopes, cookie families and date-format runtimes follow research 04 C4 (several are unverified heuristics and carry low confidence). No GPL fingerprint data was used." },
+  "aliases": { "Vue": "Vue.js", "Nuxt": "Nuxt.js", "Apollo/GraphQL": "Apollo", "Stripe.js": "Stripe", "Google Analytics (gtag)": "Google Analytics", "webpack": "Webpack", "Ember": "Ember.js", "Backbone": "Backbone.js" },
+  "signalKinds": {
+    "edge": "vendor decoded from a CDN / PaaS header grammar (src/infra/edge-decode.js)",
+    "gateway": "gateway / mesh decoded from headers",
+    "hint": "origin hint decoded from headers (x-runtime, varnish, caddy)",
+    "etag": "ETag format family",
+    "error": "JSON error-envelope signature (key set of a >= 400 response the page triggered)",
+    "errorPage": "default HTML / text error page signature (page-triggered only)",
+    "dates": "dominant ISO-8601 date style in JSON bodies",
+    "ipProvider": "remote address inside a published provider range (provider or provider:service)",
+    "hostProvider": "managed-service hostname grammar (provider or provider:service)",
+    "issuer": "certificate issuer class"
+  },
+  "techs": {
+    "Cloudflare": { "cats": ["CDN"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "cloudflare", "conf": 90 },
+      { "class": "B", "on": "cookie", "re": "^__cflb$", "conf": 70 },
+      { "class": "G", "on": "ipProvider", "sig": "cloudflare", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "cloudflare", "conf": 80 },
+      { "class": "F", "on": "errorPage", "sig": "cloudflare-error", "conf": 70 } ] },
+    "Amazon Cloudfront": { "cats": ["CDN"], "layer": "edge", "implies": ["Amazon Web Services"], "signals": [
+      { "class": "A", "on": "edge", "sig": "cloudfront", "conf": 90 },
+      { "class": "G", "on": "ipProvider", "sig": "aws:CLOUDFRONT", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "aws:CLOUDFRONT", "conf": 90 } ] },
+    "Fastly": { "cats": ["CDN"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "fastly", "conf": 90 },
+      { "class": "G", "on": "ipProvider", "sig": "fastly", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "fastly", "conf": 80 } ] },
+    "Akamai": { "cats": ["CDN"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "akamai", "conf": 80 },
+      { "class": "G", "on": "ipProvider", "sig": "akamai", "conf": 60 },
+      { "class": "G", "on": "hostProvider", "sig": "akamai", "conf": 80 } ] },
+    "Vercel": { "cats": ["PaaS"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "vercel", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "vercel", "conf": 85 } ] },
+    "Netlify": { "cats": ["PaaS", "CDN"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "netlify", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "netlify", "conf": 85 } ] },
+    "Fly.io": { "cats": ["PaaS"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "fly", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "fly", "conf": 85 } ] },
+    "Heroku": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "A", "on": "edge", "sig": "heroku", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "heroku", "conf": 85 } ] },
+    "Render": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "A", "on": "edge", "sig": "render", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "render", "conf": 85 } ] },
+    "Railway": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "G", "on": "hostProvider", "sig": "railway", "conf": 85 } ] },
+    "Bunny CDN": { "cats": ["CDN"], "layer": "edge", "signals": [
+      { "class": "A", "on": "edge", "sig": "bunny", "conf": 90 },
+      { "class": "G", "on": "ipProvider", "sig": "bunny", "conf": 60 } ] },
+    "KeyCDN": { "cats": ["CDN"], "layer": "edge", "signals": [ { "class": "A", "on": "edge", "sig": "keycdn", "conf": 90 } ] },
+    "GitHub Pages": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "A", "on": "edge", "sig": "github-pages", "conf": 85 },
+      { "class": "G", "on": "ipProvider", "sig": "github:pages", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "github:pages", "conf": 90 } ] },
+    "Azure Front Door": { "cats": ["CDN"], "layer": "edge", "implies": ["Microsoft Azure"], "signals": [
+      { "class": "A", "on": "edge", "sig": "azure-front-door", "conf": 80 },
+      { "class": "G", "on": "ipProvider", "sig": "azure:AzureFrontDoor.Frontend", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "azure:AzureFrontDoor", "conf": 90 } ] },
+    "Google Cloud": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "A", "on": "edge", "sig": "google-frontend", "conf": 70 },
+      { "class": "A", "on": "edge", "sig": "google-cloud-storage", "conf": 80 },
+      { "class": "G", "on": "ipProvider", "sig": "gcp", "conf": 100 },
+      { "class": "G", "on": "ipProvider", "sig": "google", "conf": 50 },
+      { "class": "G", "on": "hostProvider", "sig": "gcp", "conf": 90 } ] },
+    "Amazon Web Services": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "G", "on": "ipProvider", "sig": "aws", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "aws", "conf": 90 },
+      { "class": "G", "on": "issuer", "sig": "aws", "conf": 60 } ] },
+    "Microsoft Azure": { "cats": ["PaaS"], "layer": "hosting", "signals": [
+      { "class": "G", "on": "ipProvider", "sig": "azure", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "azure", "conf": 90 },
+      { "class": "G", "on": "issuer", "sig": "azure", "conf": 50 },
+      { "class": "A", "on": "edge", "sig": "azure-storage", "conf": 70 } ] },
+    "Azure App Service": { "cats": ["PaaS"], "layer": "hosting", "implies": ["Microsoft Azure"], "signals": [
+      { "class": "B", "on": "cookie", "re": "^ARRAffinity(SameSite)?$", "conf": 85 },
+      { "class": "G", "on": "hostProvider", "sig": "azure:AppService", "conf": 90 } ] },
+    "DigitalOcean": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "digitalocean", "conf": 100 } ] },
+    "Oracle Cloud": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "oracle", "conf": 100 } ] },
+    "Linode": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "linode", "conf": 100 } ] },
+    "Vultr": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "vultr", "conf": 100 } ] },
+    "Hetzner": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "hetzner", "conf": 60 } ] },
+    "OVHcloud": { "cats": ["IaaS"], "layer": "hosting", "signals": [ { "class": "G", "on": "ipProvider", "sig": "ovhcloud", "conf": 60 } ] },
+    "AWS Elastic Load Balancing": { "cats": ["Load balancers"], "layer": "gateway", "implies": ["Amazon Web Services"], "signals": [
+      { "class": "B", "on": "cookie", "re": "^(AWSALB|AWSALBCORS|AWSALBTG|AWSALBTGCORS|AWSELB|AWSELBCORS)$", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "aws:ELB", "conf": 90 } ] },
+    "Amazon API Gateway": { "cats": ["API gateways"], "layer": "gateway", "implies": ["Amazon Web Services"], "signals": [
+      { "class": "A", "on": "gateway", "sig": "aws-api-gateway", "conf": 85 },
+      { "class": "F", "on": "error", "sig": "aws-apigw", "conf": 60 },
+      { "class": "G", "on": "hostProvider", "sig": "aws:API_GATEWAY", "conf": 95 },
+      { "class": "G", "on": "ipProvider", "sig": "aws:API_GATEWAY", "conf": 90 } ] },
+    "Azure API Management": { "cats": ["API gateways"], "layer": "gateway", "implies": ["Microsoft Azure"], "signals": [
+      { "class": "A", "on": "gateway", "sig": "azure-apim", "conf": 80 },
+      { "class": "G", "on": "hostProvider", "sig": "azure:ApiManagement", "conf": 95 } ] },
+    "Azure Application Gateway": { "cats": ["Load balancers"], "layer": "gateway", "implies": ["Microsoft Azure"], "signals": [ { "class": "A", "on": "gateway", "sig": "azure-app-gateway", "conf": 90 } ] },
+    "Envoy": { "cats": ["Reverse proxies"], "layer": "gateway", "signals": [ { "class": "A", "on": "gateway", "sig": "envoy", "conf": 90 } ] },
+    "Istio": { "cats": ["Reverse proxies"], "layer": "gateway", "implies": ["Envoy"], "signals": [ { "class": "A", "on": "header", "name": "server", "re": "^istio-envoy$", "conf": 90 } ] },
+    "Kong": { "cats": ["API gateways"], "layer": "gateway", "signals": [ { "class": "A", "on": "gateway", "sig": "kong", "conf": 90 } ] },
+    "Apache APISIX": { "cats": ["API gateways"], "layer": "gateway", "signals": [ { "class": "A", "on": "gateway", "sig": "apisix", "conf": 80 } ] },
+    "F5 BIG-IP": { "cats": ["Load balancers"], "layer": "gateway", "signals": [ { "class": "B", "on": "cookie", "re": "^(BIGipServer|TS01)[A-Za-z0-9_.~-]{0,80}$", "conf": 90 } ] },
+    "Citrix ADC": { "cats": ["Load balancers"], "layer": "gateway", "signals": [ { "class": "B", "on": "cookie", "re": "^NSC_[A-Za-z0-9_.~-]{1,80}$", "conf": 80 } ] },
+    "Varnish": { "cats": ["Caching"], "layer": "gateway", "signals": [ { "class": "A", "on": "hint", "sig": "varnish", "conf": 70 } ] },
+    "Caddy": { "cats": ["Web servers"], "layer": "gateway", "signals": [ { "class": "A", "on": "hint", "sig": "caddy", "conf": 80 } ] },
+    "Nginx": { "cats": ["Web servers"], "layer": "origin", "signals": [
+      { "class": "F", "on": "etag", "sig": "nginx", "conf": 60 },
+      { "class": "F", "on": "errorPage", "sig": "nginx-default", "conf": 90 } ] },
+    "Apache HTTP Server": { "cats": ["Web servers"], "layer": "origin", "signals": [
+      { "class": "F", "on": "etag", "sig": "apache", "conf": 70 },
+      { "class": "F", "on": "errorPage", "sig": "apache-default", "conf": 85 } ] },
+    "Apache Tomcat": { "cats": ["Web servers"], "layer": "origin", "signals": [ { "class": "F", "on": "errorPage", "sig": "tomcat-default", "conf": 90 } ] },
+    "Microsoft IIS": { "cats": ["Web servers"], "layer": "origin", "signals": [ { "class": "F", "on": "errorPage", "sig": "iis-default", "conf": 85 } ] },
+    "Express": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Node.js"], "signals": [
+      { "class": "B", "on": "cookie", "re": "^connect\\.sid$", "conf": 80 },
+      { "class": "F", "on": "etag", "sig": "express", "conf": 60 },
+      { "class": "F", "on": "errorPage", "sig": "express-cannot", "conf": 85 } ] },
+    "Node.js": { "cats": ["Programming languages"], "layer": "origin", "signals": [
+      { "class": "F", "on": "etag", "sig": "node-etag", "conf": 40 },
+      { "class": "F", "on": "etag", "sig": "node-stat", "conf": 40 },
+      { "class": "F", "on": "dates", "sig": "iso-ms-z", "conf": 30 } ] },
+    "NestJS": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Node.js"], "signals": [ { "class": "F", "on": "error", "sig": "nestjs", "conf": 75 } ] },
+    "Fastify": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Node.js"], "signals": [ { "class": "F", "on": "error", "sig": "fastify", "conf": 75 } ] },
+    "Hono": { "cats": ["Web frameworks"], "layer": "origin", "signals": [ { "class": "A", "on": "header", "name": "x-powered-by", "re": "^Hono$", "conf": 90 } ] },
+    "Spring": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Java"], "signals": [
+      { "class": "F", "on": "error", "sig": "spring-boot", "conf": 85 },
+      { "class": "F", "on": "errorPage", "sig": "spring-whitelabel", "conf": 90 } ] },
+    "Java": { "cats": ["Programming languages"], "layer": "origin", "signals": [ { "class": "B", "on": "cookie", "re": "^jsessionid(\\.[a-z0-9_-]{1,40})?$", "conf": 80 } ] },
+    "FastAPI": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Python"], "signals": [
+      { "class": "F", "on": "error", "sig": "fastapi-validation", "conf": 85 },
+      { "class": "F", "on": "error", "sig": "detail-only", "conf": 40 } ] },
+    "Django": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Python"], "signals": [
+      { "class": "B", "on": "cookie", "re": "^csrftoken$", "conf": 60 },
+      { "class": "F", "on": "errorPage", "sig": "django-default", "conf": 80 },
+      { "class": "F", "on": "error", "sig": "detail-only", "conf": 30 } ] },
+    "Flask": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Python"], "signals": [ { "class": "F", "on": "errorPage", "sig": "werkzeug-default", "conf": 80 } ] },
+    "Python": { "cats": ["Programming languages"], "layer": "origin", "signals": [
+      { "class": "F", "on": "dates", "sig": "iso-us-offset", "conf": 50 },
+      { "class": "F", "on": "dates", "sig": "iso-us-naive", "conf": 45 } ] },
+    "Laravel": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["PHP"], "signals": [ { "class": "F", "on": "error", "sig": "laravel", "conf": 70 } ] },
+    "Ruby on Rails": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["Ruby"], "signals": [
+      { "class": "A", "on": "hint", "sig": "x-runtime", "conf": 60 },
+      { "class": "B", "on": "cookie", "re": "^_[a-z0-9_]{1,40}_session$", "conf": 60 },
+      { "class": "F", "on": "errorPage", "sig": "rails-default", "conf": 80 },
+      { "class": "F", "on": "error", "sig": "rails-api", "conf": 50 } ] },
+    "Microsoft ASP.NET": { "cats": ["Web frameworks"], "layer": "origin", "signals": [
+      { "class": "B", "on": "cookie", "re": "^\\.aspnetcore\\.[a-z0-9_.-]{1,60}$", "conf": 90 },
+      { "class": "F", "on": "error", "sig": "aspnet-problem", "conf": 70 },
+      { "class": "F", "on": "errorPage", "sig": "aspnet-ysod", "conf": 85 },
+      { "class": "F", "on": "dates", "sig": "iso-7", "conf": 50 } ] },
+    "Go": { "cats": ["Programming languages"], "layer": "origin", "signals": [
+      { "class": "F", "on": "errorPage", "sig": "go-default", "conf": 70 },
+      { "class": "F", "on": "dates", "sig": "iso-ns-var", "conf": 45 } ] },
+    "PostgREST": { "cats": ["Web frameworks"], "layer": "origin", "implies": ["PostgreSQL"], "signals": [ { "class": "F", "on": "error", "sig": "postgrest", "conf": 90 } ] },
+    "Supabase": { "cats": ["PaaS"], "layer": "hosting", "implies": ["PostgREST"], "signals": [
+      { "class": "C", "on": "xhr", "re": "\\.supabase\\.co$", "conf": 90 },
+      { "class": "G", "on": "hostProvider", "sig": "supabase", "conf": 95 } ] },
+    "Strapi": { "cats": ["CMS"], "layer": "origin", "implies": ["Node.js"], "signals": [ { "class": "F", "on": "error", "sig": "strapi", "conf": 80 } ] },
+    "GraphQL": { "cats": ["Web frameworks"], "layer": "origin", "signals": [ { "class": "F", "on": "error", "sig": "graphql", "conf": 70 } ] },
+    "Next.js": { "cats": ["Web frameworks"], "layer": "origin", "signals": [
+      { "class": "A", "on": "header", "name": "x-nextjs-cache", "conf": 80 },
+      { "class": "A", "on": "header", "name": "x-nextjs-prerender", "conf": 80 },
+      { "class": "A", "on": "header", "name": "x-matched-path", "conf": 60 },
+      { "class": "F", "on": "errorPage", "sig": "nextjs-404", "conf": 70 } ] },
+    "Amazon S3": { "cats": ["CDN"], "layer": "origin", "implies": ["Amazon Web Services"], "signals": [
+      { "class": "A", "on": "edge", "sig": "aws-s3", "conf": 90 },
+      { "class": "F", "on": "etag", "sig": "s3-multipart", "conf": 60 },
+      { "class": "G", "on": "ipProvider", "sig": "aws:S3", "conf": 100 },
+      { "class": "G", "on": "hostProvider", "sig": "aws:S3", "conf": 90 } ] },
+    "Azure Blob Storage": { "cats": ["CDN"], "layer": "origin", "implies": ["Microsoft Azure"], "signals": [
+      { "class": "F", "on": "etag", "sig": "azure-blob", "conf": 70 },
+      { "class": "G", "on": "hostProvider", "sig": "azure:Storage", "conf": 90 } ] },
+    "Let's Encrypt": { "cats": ["SSL/TLS certificate authorities"], "layer": "edge", "signals": [ { "class": "G", "on": "issuer", "sig": "letsencrypt", "conf": 90 } ] },
+    "Sentry": { "cats": ["Issue trackers"], "layer": "third-party", "signals": [ { "class": "G", "on": "hostProvider", "sig": "sentry", "conf": 90 } ] },
+    "Auth0": { "cats": ["Authentication"], "layer": "third-party", "signals": [ { "class": "G", "on": "hostProvider", "sig": "auth0", "conf": 90 } ] }
+  }
+}

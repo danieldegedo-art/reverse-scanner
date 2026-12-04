@@ -108,7 +108,8 @@ const DISCLOSE = ["server", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-ver
 function disclosure(h) {
   const out = [];
   for (const k of Object.keys(h || {})) {
-    const v = String(h[k] || "");
+    // A value redacted at ingest proves presence only (never print the placeholder).
+    const v = /^\[REDACTED/.test(String(h[k] || "")) ? "(present; value redacted)" : String(h[k] || "");
     if (DISCLOSE.includes(k) && (k !== "server" || /\d/.test(v)) && (k !== "via" || /\d/.test(v))) out.push({ header: k, value: v.slice(0, 80), severity: "low" });
     else if (/^x-envoy-/.test(k)) out.push({ header: k, value: v.slice(0, 40), severity: "low" });
     else if (k === "x-debug-token-link" || k === "x-debug-token") out.push({ header: k, value: "(present)", severity: "medium" });

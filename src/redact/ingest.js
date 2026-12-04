@@ -21,6 +21,8 @@ const { extractPostKeys } = require("../shared/capture-helpers");
 const { redactFreeText } = require("./mask");
 const { guardValue } = require("./guard");
 const { scrubSecrets } = require("../analyzers/secrets/patterns");
+const { decodeEdge, reduceServerTiming } = require("../infra/edge-decode");
+const { publishServerIp } = require("../infra/ipranges");
 
 const KEEP_HEADER_VALUES = new Set([
   "content-type", "content-length", "content-encoding", "content-language", "content-disposition",
@@ -82,6 +84,7 @@ function redactHeaderValue(name, value) {
   }
   if (URL_HEADER_VALUES.has(n)) return v.split("\n").map((x) => (n === "refresh" ? x.replace(/url=(.*)$/i, (mm, u) => "url=" + redactUrl(u.trim())) : redactUrl(x.trim()))).join("\n");
   if (n === "link") return redactLinkHeader(v);
+  if (n === "server-timing") return guardValue(reduceServerTiming(v)); // names + durations only (M7)
   if (KEEP_HEADER_VALUES.has(n)) return guardValue(v.slice(0, 4000));
   if (GUARDED_HEADER.test(n) && safeHeaderValue(v)) return guardValue(v.slice(0, 200));
   return redactedTag(v);
@@ -132,6 +135,7 @@ function redactRequest(r) {
   const out = Object.assign({}, r);
   out.url = redactUrl(r.url);
   if (r.urlFragment) out.urlFragment = redactedTag(r.urlFragment);
+  try { const ed = decodeEdge(r.headers, { dir: "request" }); if (ed) out.rsEdge = ed; } catch (e) { /* decode is best effort */ }
   out.headers = redactHeaders(r.headers);
   if (r.postData != null || r.hasPostData) {
     const ct = r.headers && (r.headers["Content-Type"] || r.headers["content-type"]);
@@ -157,6 +161,10 @@ function redactResponse(resp) {
   // time); service-worker routing info is enums. Neither carries values.
   if (resp.timing && typeof resp.timing === "object") { const t = {}; for (const [k, v] of Object.entries(resp.timing)) if (typeof v === "number" && Number.isFinite(v)) t[k] = v; out.timing = t; } else delete out.timing;
   if (resp.serviceWorkerRouterInfo && typeof resp.serviceWorkerRouterInfo === "object") { const sw = {}; for (const [k, v] of Object.entries(resp.serviceWorkerRouterInfo)) if (typeof v === "number" || (typeof v === "string" && /^[A-Za-z-]{1,40}$/.test(v))) sw[k] = v; out.serviceWorkerRouterInfo = sw; } else delete out.serviceWorkerRouterInfo;
+  // M7: decoded edge facts (value-free) before the raw values are redacted;
+  // the server address is kept whole only inside a published provider range.
+  try { const ed = decodeEdge(resp.headers, { responseTime: resp.responseTime }); if (ed) out.rsEdge = ed; } catch (e) { /* decode is best effort */ }
+  if (resp.remoteIPAddress) out.remoteIPAddress = publishServerIp(resp.remoteIPAddress);
   out.headers = redactHeaders(resp.headers);
   if (resp.requestHeaders) out.requestHeaders = redactHeaders(resp.requestHeaders);
   delete out.headersText; delete out.requestHeadersText;
