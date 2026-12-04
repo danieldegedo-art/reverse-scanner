@@ -19,6 +19,7 @@
 
 const { loadParser } = require("./vendor-acorn");
 const { analyzeAst } = require("./decode");
+const OBF = require("./obfuscator");
 const { mayPublishIdentifier } = require("../../../redact/publish");
 const { redactRef } = require("../extractors");
 
@@ -162,6 +163,14 @@ function analyzeText(text, opts) {
     if (src.length <= o.maxBytes && !o.truncated) {
       const w = parseWhole(P.acorn, src, deadline);
       if (w.ast) { asts = [w.ast]; mode = w.mode; } else parseError = w.error;
+      // obfuscator.io string arrays (D12): analyze the decoded shadow source.
+      if (w.ast && OBF.looksObfuscated(src)) {
+        const d = OBF.deobfuscate(src, w.ast, P.walk, { deadline: Math.min(deadline, Date.now() + Math.max(1000, budgetMs / 3)) });
+        if (d) {
+          base.deobfuscated = { status: d.status, variant: d.variant, rotation: d.rotation || null, strings: d.strings, replaced: d.replaced };
+          if (d.text) { const w2 = parseWhole(P.acorn, d.text, deadline); if (w2.ast) asts = [w2.ast]; else base.deobfuscated.status = "reparse-failed"; }
+        }
+      }
     }
     if (!asts.length) {
       const isl = parseIslands(P.acorn, src, deadline, o);

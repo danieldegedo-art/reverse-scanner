@@ -197,7 +197,7 @@ function run(view) {
   }
 
   // ---- facts --------------------------------------------------------------
-  const pubScript = (s) => ({ url: s.url, firstParty: s.firstParty, sha256: s.sha256, status: s.status, mode: s.mode, reason: s.reason, bytes: s.bytes, ms: s.ms, islands: s.islands, api: (s.result.api || []).length, gql: (s.result.gql || []).length, stats: s.result.stats || null, loads: s.refs.length, ref: s.refs[0] });
+  const pubScript = (s) => ({ url: s.url, firstParty: s.firstParty, sha256: s.sha256, status: s.status, mode: s.mode, reason: s.reason, bytes: s.bytes, ms: s.ms, islands: s.islands, api: (s.result.api || []).length, gql: (s.result.gql || []).length, stats: s.result.stats || null, deobfuscated: s.result.deobfuscated || null, loads: s.refs.length, ref: s.refs[0] });
   const pubEp = (e) => Object.assign({}, e, { scripts: e.scripts.length, scriptRefs: e.scripts.slice(0, 3).map((s) => s.refs[0]), observedRefs: e.observedRefs.map((o) => o.ref) });
   const opList = Array.from(ops.values()).map((x) => Object.assign({}, x, { scripts: x.scripts.length }));
   const ran = stage.counts.parsed + stage.counts.islands + stage.counts.partial;

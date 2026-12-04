@@ -65,6 +65,8 @@ function render(push, ji) {
   const drops = Object.entries(tk.dropped || {}).filter(([, n]) => n > 0);
   if (drops.length || tk.bodyTruncated) push("    Tokenizer-path caps: " + drops.map(([k, n]) => n + " " + k + " over the per-file cap").concat(tk.bodyTruncated ? [tk.bodyTruncated + " script(s) truncated at the capture cap"] : []).join("; ") + ".");
   const top = (ji.scripts || []).slice().sort((a, b) => (b.api + b.gql) - (a.api + a.gql)).filter((s) => s.api + s.gql > 0).slice(0, 5);
+  const obf = (ji.scripts || []).filter((s) => s.deobfuscated);
+  if (obf.length) push("    obfuscator.io string arrays: " + obf.map((s) => redactUrl(s.url).replace(/^https?:\/\//, "").slice(0, 60) + " (" + s.deobfuscated.variant + ", " + (s.deobfuscated.status === "decoded" ? s.deobfuscated.replaced + " of the calls decoded offline from " + s.deobfuscated.strings + " strings" : s.deobfuscated.status) + ")").join("; ") + " - nothing from the site was executed");
   if (top.length) push("    Richest scripts: " + top.map((s) => redactUrl(s.url).replace(/^https?:\/\//, "").slice(0, 70) + " (" + s.api + " api, " + s.gql + " gql" + (s.mode === "islands" ? ", islands" : "") + ")").join("; "));
 }
 
