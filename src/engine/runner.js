@@ -90,6 +90,24 @@ async function performScan(targetUrl, emit, opts) {
   if (o.salt) setFingerprintSalt(o.salt);
   const prof = resolveProfile({ profile: o.profile, loads: o.loads, caps: o.caps });
   const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller, optIns: o.optIns });
+  // "The backend is materializing": what the passes so far revealed (counts
+  // and templates only), sent to the UI after every pass.
+  ctx.materialize = (passesSoFar) => {
+    try {
+      const { templatePath } = require("../model/ids");
+      const ops = new Set(), hosts = new Set(), chans = new Set(), states = new Set();
+      for (const p of passesSoFar) {
+        if (p.evidence.role && p.evidence.role.state) states.add(p.evidence.role.state);
+        for (const r of p.evidence.requests || []) {
+          let u = null; try { u = new URL(r.url); } catch (e) { continue; }
+          hosts.add(u.host);
+          if (/^(fetch|xhr|eventsource|websocket)$/.test(r.resourceType || "") || /json|grpc|graphql/.test(String(r.mimeType || ""))) ops.add((r.method || "GET") + " " + u.host + templatePath(u.pathname));
+        }
+        for (const c of p.evidence.channels || []) chans.add(c.url || c.key);
+      }
+      emit && emit({ kind: "live", text: "Backend materializing: " + ops.size + " operation(s), " + hosts.size + " host(s), " + chans.size + " channel(s), " + states.size + " state(s)", live: { operations: ops.size, hosts: hosts.size, channels: chans.size, states: Array.from(states), passes: passesSoFar.length, sample: Array.from(ops).slice(0, 8) } });
+    } catch (e) { /* progress only */ }
+  };
   ctx.phase = (pass, stepNo, phase, status) => { try { emit && emit({ kind: "phase", pass, step: stepNo, phase, status, text: pass + " load " + stepNo + ": " + phase + " (" + status + ")" }); } catch (e) {} };
   const emitScan = (m, p) => ctx.scanJournal.append({ t: Date.now(), m, p });
 
@@ -149,7 +167,7 @@ async function performScan(targetUrl, emit, opts) {
       if (pr.error) ctx.progress(st.label + " pass ended early (partial): " + pr.error, "warn");
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
       const evp = passEvidence(pr.label, pr.collectors, pr.journal);
-      passes.push(evp); raws.push(pr);
+      passes.push(evp); raws.push(pr); ctx.materialize(passes);
       const rs0 = evp.evidence.sessionRestore;
       if (rs0 && rs0.mode === "partition") ctx.progress("Live session partition: " + rs0.total + " cookie(s) present.", rs0.total ? "ok" : "warn");
       else if (rs0) ctx.progress("Session cookies applied: " + rs0.applied + " of " + rs0.total + (rs0.failed.length ? " (" + rs0.failed.length + " failed: " + rs0.failed.map((f) => f.name).slice(0, 6).join(", ") + ")" : "") + (rs0.skipped.length ? " (" + rs0.skipped.length + " skipped)" : ""), rs0.failed.length || !rs0.applied ? "warn" : "ok");
@@ -163,7 +181,7 @@ async function performScan(targetUrl, emit, opts) {
         const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
         const evg = passEvidence(pg.label, pg.collectors, pg.journal);
-        passes.push(evg); raws.push(pg);
+        passes.push(evg); raws.push(pg); ctx.materialize(passes);
         ctx.progress(gl + " pass: HTTP " + (evg.evidence.status || "?") + " | " + evg.evidence.requests.length + " requests", evg.evidence.reachable ? "ok" : "warn");
       } catch (e) { emitScan("rs.diag", { text: "Guest pass failed: " + e.message }); }
     }

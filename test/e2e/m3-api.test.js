@@ -69,6 +69,10 @@ test("API contract decoded from a Conduit-style app matches the ground truth", {
     assert.match(atlas, /default-src 'none'|default-src &#39;none&#39;/);
     assert.match(atlas, /"template":"\/api\/articles\/\{article_slug\}"/);
     assert.match(res.report, /DECODED API CONTRACT/);
+    // M10: live "backend materializing" progress after each pass.
+    const live = res.stdout.split("\n").filter((l) => /\[smoke\] live: Backend materializing/.test(l));
+    assert.ok(live.length >= 2, "one live update per pass:\n" + live.join("\n"));
+    assert.match(live[live.length - 1], /states?/);
     // Part 0 states the confirmed auth requirement with an evidence citation.
     assert.match(res.report, /0\. DECODED BACKEND/);
     assert.match(res.report, /\[CONFIRMED\] \d+ operations? requires? authentication[^\n]*\[E\d+/);

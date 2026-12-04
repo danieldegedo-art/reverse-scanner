@@ -61,7 +61,7 @@ function decodedSummary(bundle) {
   const f = (bundle && bundle.facts) || {};
   const d = f.decoded || {};
   return {
-    sentences: (d.sentences || []).slice(0, 10).map((s) => ({ status: s.status, text: s.text })),
+    sentences: (d.sentences || []).slice(0, 10).map((s) => ({ status: s.status, text: s.text, evidence: (s.evidence || []).slice(0, 4).map((r) => r && ({ t: r.t, pass: r.pass || null, id: String(r.id) })).filter(Boolean) })),
     plan: ((d.plan && d.plan.suggestions) || []).slice(0, 5).map((s) => ({ priority: s.priority, action: s.action, why: s.why })),
     suggestedHosts: ((f.api && f.api.suggestedFirstParty) || []).slice(0, 5).map((s) => ({ host: s.host, strength: s.strength, signals: s.signals })),
     gates: (f.authz && f.authz.gates) || null,
@@ -201,6 +201,14 @@ function registerIpc(app) {
     const host = typeof id === "string" ? history.hostOf(id) : null; if (!host) return { success: false, error: "invalid scan id" };
     history.setBaseline(app.stateDir, host, null);
     return { success: true };
+  });
+  // Evidence pane: the redacted journal records behind a statement.
+  handle("evidence-lines", async (arg) => {
+    const a = arg || {};
+    if (typeof a.scanId !== "string" || !/^[\w.-]{10,120}$/.test(a.scanId)) return { success: false, error: "invalid scan id" };
+    const dir = path.join(app.stateDir, "scans", a.scanId);
+    if (!dir.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(dir)) return { success: false, error: "unknown scan" };
+    return { success: true, items: require("../store/evidence-lines").evidenceLines(dir, a.refs) };
   });
   handle("open-atlas", async (id) => {
     if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };

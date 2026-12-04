@@ -186,7 +186,7 @@ els.btnStart.addEventListener("click", async () => {
   await persistSettings();
   els.results.classList.add("hidden"); els.results.textContent = "";
   for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas]) b.classList.add("hidden");
-  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
+  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden"); { const lv = document.getElementById("liveDecode"); if (lv) lv.remove(); }
   setState("SCANNING");
   log("Starting scan of " + url, "info");
   let res;
@@ -201,7 +201,7 @@ els.btnRecord.addEventListener("click", async () => {
   if (!url || !els.authorized.checked) { log("Enter the start URL and confirm authorization first.", "error"); return; }
   await persistSettings();
   recording = true; setState("SCANNING");
-  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
+  els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden"); { const lv = document.getElementById("liveDecode"); if (lv) lv.remove(); }
   log("Recording " + url + (els.chargeGuard.checked ? " (charge guard ON)" : " (charge guard OFF - real payments can be confirmed!)"), els.chargeGuard.checked ? "info" : "warn");
   let res;
   const multi = !!(els.recordMulti && els.recordMulti.checked);
@@ -232,7 +232,23 @@ function renderDecoded(d) {
   const box = el("div", "decoded");
   box.appendChild(el("h3", null, "Decoded backend"));
   const ul = el("ul", "sentences");
-  for (const s of d.sentences || []) { const li = el("li"); li.appendChild(el("span", "chip s-" + String(s.status).toLowerCase(), s.status === "UNKNOWN" ? "NOT DETERMINED" : s.status)); li.appendChild(document.createTextNode(" " + s.text.replace(/^NOT DETERMINED:\s*/, ""))); ul.appendChild(li); }
+  for (const s of d.sentences || []) {
+    const li = el("li"); li.appendChild(el("span", "chip s-" + String(s.status).toLowerCase(), s.status === "UNKNOWN" ? "NOT DETERMINED" : s.status)); li.appendChild(document.createTextNode(" " + s.text.replace(/^NOT DETERMINED:\s*/, "")));
+    if ((s.evidence || []).length) {
+      // Evidence pane: the redacted journal records behind the statement.
+      const b = el("button", "ghost evidence-btn", "evidence (" + s.evidence.length + ")");
+      const pane = el("pre", "evidence-pane hidden");
+      b.addEventListener("click", async () => {
+        if (!pane.classList.contains("hidden")) { pane.classList.add("hidden"); return; }
+        pane.textContent = "loading...";
+        pane.classList.remove("hidden");
+        let r = null; try { r = await window.scanner.evidenceLines(lastScanId, s.evidence); } catch (e) { r = { success: false, error: e.message }; }
+        pane.textContent = r && r.success ? r.items.map((it) => "[" + it.ref.t + " " + (it.ref.pass || "") + " " + it.ref.id + "]\n" + (it.lines.length ? it.lines.join("\n") : "  (" + (it.error || "no journal record") + ")")).join("\n\n") : "evidence unavailable: " + ((r && r.error) || "?");
+      });
+      li.appendChild(document.createTextNode(" ")); li.appendChild(b); li.appendChild(pane);
+    }
+    ul.appendChild(li);
+  }
   box.appendChild(ul);
   if (d.gates && Object.keys(d.gates).length) box.appendChild(el("div", "muted", "Access gates: " + Object.entries(d.gates).map(([k, v]) => v + " " + (GATE_LABEL[k] || k)).join(", ")));
   if ((d.plan || []).length) {
@@ -262,7 +278,20 @@ function renderDecoded(d) {
   els.results.appendChild(box);
 }
 
+// "The backend is materializing": a live count of what the passes revealed.
+function renderLive(x) {
+  let box = document.getElementById("liveDecode");
+  if (!box) { box = el("div", "live-decode"); box.id = "liveDecode"; els.progressTree.parentNode.insertBefore(box, els.progressTree); }
+  box.textContent = "";
+  box.appendChild(el("strong", null, "Backend materializing "));
+  box.appendChild(el("span", null, (x.operations || 0) + " operations \u00b7 " + (x.hosts || 0) + " hosts \u00b7 " + (x.channels || 0) + " real-time channels \u00b7 states: " + ((x.states || []).join(", ") || "-")));
+  const ul = el("ul", "live-sample");
+  for (const s of (x.sample || []).slice(0, 8)) ul.appendChild(el("li", null, s));
+  box.appendChild(ul);
+}
+
 window.scanner.onScanProgress((d) => {
+  if (d && d.kind === "live") { renderLive(d.live || {}); return; }
   if (d && d.kind === "phase") {
     if (!tree.has(d.pass)) tree.set(d.pass, new Map());
     tree.get(d.pass).set(d.step, { phase: d.phase, status: d.status });
