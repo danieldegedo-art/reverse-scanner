@@ -173,7 +173,9 @@ function decodeGithubNext(s) {
     else if (c === 0xcf && i + 8 < b.length) { vals.push(String(b.readBigUInt64BE(i + 1))); i += 9; }
     else return null;
   }
-  if (vals.length < 2 || i !== b.length) return null;
+  // Real next-gen IDs are msgpack [0, id, ...] under a known type prefix
+  // ("U_kgDOAB2BzA"); a random base64url string rarely is both.
+  if (vals.length < 2 || i !== b.length || vals[0] !== 0 || !GITHUB_TYPES[m[1]]) return null;
   return { kind: "github-node-id", type: GITHUB_TYPES[m[1]] || null, typePrefix: m[1], inner: String(vals[1]) };
 }
 function decodeEsScroll(s) {
@@ -214,6 +216,12 @@ function decodePrefixed(s, now) {
   const em = /^(.+)_(test|live)$/.exec(prefix); if (em) { prefix = em[1]; env = em[2]; }
   const typeid = sep === "_" && !env ? decodeTypeIdSuffix(suffix, now) : null;
   const rows = (cat.byPrefix.get(sep + "|" + prefix) || []).filter((r) => SUFFIX[r.suffix] && SUFFIX[r.suffix](suffix));
+  // An unverified row with only the loose base62 class cannot decide from one
+  // value (a random base64url string starting "run_" would match): it stays
+  // a candidate, like an unknown prefix, and the field decides.
+  if (rows.length && rows.every((r) => !r.verified && r.suffix === "base62")) {
+    return { kind: "unknown", prefixCand: prefix, sep, vendorCand: rows[0].vendor, typeCand: rows[0].type };
+  }
   if (rows.length) {
     // Several vendors share a prefix (sub_, txn_): the suffix class decides;
     // the first matching row wins and the others are listed.
