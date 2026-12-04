@@ -248,6 +248,7 @@ function toLegacyData(bundle, facts) {
     chunks: bundle.chunks || null,
     posture: f.posture || null,
     crawl: bundle.crawl || null,
+    infra: f.infra || null,
   };
 }
 

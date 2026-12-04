@@ -70,6 +70,7 @@ function createNetworkCollector() {
           fromCache: false, fromServiceWorker: false, finished: false,
           isDocument: isDoc, startedAt: t, step: st.step,
         };
+        if (r.rsEdge) rec.reqEdge = r.rsEdge;
         requests.set(key, rec); order.push(key);
         if (!STREAMING_TYPES.test(type)) inflight.set(key, { started: t, responded: false, lastData: 0 });
         break;
@@ -97,6 +98,7 @@ function createNetworkCollector() {
         rec.fromServiceWorker = !!resp.fromServiceWorker;
         if (resp.protocol) rec.protocol = resp.protocol;
         if (resp.remoteIPAddress) rec.remoteIPAddress = resp.remoteIPAddress;
+        if (resp.rsEdge) rec.edge = resp.rsEdge;
         if (resp.securityState) rec.securityState = resp.securityState;
         if (resp.securityDetails) rec.security = resp.securityDetails;
         if (rec.isDocument) {

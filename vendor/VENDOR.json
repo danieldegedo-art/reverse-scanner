@@ -30,8 +30,53 @@
     "description": "Per claim family bench precision; gates CONFIRMED for inference families (v3 M11)",
     "source": "generated from the repository's own Decoder Bench",
     "license": "project data",
-    "sha256": "6d86fe83911fd9fe04fe518692d6b2e4c67e792217e89eed76cc877bcae7013b",
+    "sha256": "687e113a11ea045d5097f5190ea4517141407177c23f628a39d2fcc5e0655af0",
     "fetched": "2026-12-04",
     "note": "Regenerate after bench changes and update sha256."
+  },
+  "infra-ipranges": {
+    "file": "vendor/infra/ipranges.json",
+    "description": "Cloud / CDN / hosting provider IP ranges flattened to a disjoint interval table (rs.ipranges/1): AWS (region + service), Google Cloud (region), Google services, Azure (region + selected service tags), Cloudflare, Fastly, Oracle, DigitalOcean, GitHub, Linode, Vultr, plus BGP/ASN-derived hosting networks (ASN-derived matches are INFERRED only)",
+    "source": "AWS: https://ip-ranges.amazonaws.com/ip-ranges.json (official). Others: https://github.com/rezmoss/cloud-provider-ip-addresses (CC0-1.0 daily mirror of the official lists; per-source upstream URLs, mirror dates and checksums are inside the file)",
+    "license": "facts (official lists carry no licence; mirror CC0-1.0)",
+    "note": "Built by tools/update-vendor.js; never refreshed during a scan. Attribution is downgraded one level when a dataset is older than 90 days at scan time.",
+    "sha256": "6aa387c90b4c4659142dd791034df531b680c5f861d5dcfc206f38d3105bf7a9",
+    "fetched": "2026-12-04"
+  },
+  "infra-iata": {
+    "file": "vendor/infra/iata.json",
+    "description": "IATA airport code -> city, country, lat/lon (large airports and medium airports with scheduled service), for decoding CDN POP codes (Cloudflare colos, CloudFront, Fastly, Fly.io and Vercel use IATA-style codes)",
+    "source": "https://ourairports.com/data/ (via https://github.com/davidmegginson/ourairports-data, the maintainer's daily export)",
+    "license": "Public domain (OurAirports)",
+    "note": "Built by tools/update-vendor.js.",
+    "sha256": "88d6a6a3350c87260dbd91b47f99eda6a99b6483d8299574c0e2bd2d27679364",
+    "fetched": "2026-12-04"
+  },
+  "infra-techrules-wappalyzer": {
+    "file": "vendor/infra/techrules-wappalyzer.json",
+    "description": "Technology fingerprint rules converted to rs.techrules/1 (passive signals only: headers, cookies, script URLs, XHR hosts, page URL, meta, certificate issuer; implies / excludes / requires)",
+    "source": "npm wappalyzer@6.10.54 (tarball sha256 998a9f423760ac45344043e61f7669b1147ee6277a9ae0bd1de1880423b21d06)",
+    "license": "MIT (wappalyzer 5.9.33-6.10.54 only; 6.10.55+ is GPL-3.0 and 7.x proprietary - never import those or the GPL forks)",
+    "note": "Stale since 2023-02. Regexes slower than 5 ms on 2 KB adversarial input are dropped at conversion.",
+    "sha256": "5a0f7313fb55e1a4b5df4bfe183bdf0d56e443b84958e6eea3b2817de25f4c9f",
+    "fetched": "2026-12-04"
+  },
+  "infra-techrules-rs": {
+    "file": "vendor/infra/techrules-rs.json",
+    "description": "Own rs.techrules/1 rules: back-end, gateway, CDN and behavioural signals (ETag grammar, error envelopes, date-format runtime, cookie families) written from primary documentation",
+    "source": "reverse-scanner (hand-written; sources noted per rule group in the file)",
+    "license": "same as this repository",
+    "note": "Hand-written; edit and rerun --checksums.",
+    "sha256": "4e4890c8908af4d7b8ef5e3b5f54d81440bd2f281a5ed087019d7acb1d39de5f",
+    "fetched": "2026-12-04"
+  },
+  "infra-cloud-regions": {
+    "file": "vendor/infra/cloud-regions.json",
+    "description": "AWS and Google Cloud region codes -> city / country / approximate lat-lon (for naming regions; hand-written)",
+    "source": "provider region documentation (hand-written)",
+    "license": "facts",
+    "note": "Hand-written; edit and rerun --checksums.",
+    "sha256": "c66d63c74250467ed751fa73e70c614dbe2148b9279d2e280c1146a2e87f2c5b",
+    "fetched": "2026-12-04"
   }
 }

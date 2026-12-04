@@ -136,7 +136,7 @@ function buildReportModel(data) {
   // How much to trust this decode: labels per claim family + bench precision.
   if (data.trust && data.trust.length) {
     push("  How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):");
-    for (const r of data.trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) : "not benchmarked"));
+    for (const r of data.trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench && r.bench.n ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) : r.bench ? "no bench data yet - " + (r.bench.note && /corroboration/.test(r.bench.note) ? r.bench.note : "capped at INFERRED") : "not benchmarked"));
   }
   // What to observe next (coverage-guided Record Flow; never done by the tool).
   const planned = decodedPart && decodedPart.plan && decodedPart.plan.suggestions || [];
@@ -468,6 +468,7 @@ function buildReportModel(data) {
   push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
   require("./api-section").renderApiSection(push, data.api);
   require("./authz-section").renderAuthzSection(push, data.authz);
+  require("./infra-section").renderInfra(section, push, data.infra);
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");

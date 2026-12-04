@@ -19,7 +19,9 @@
 // Labels:
 //   CONTRADICTED  b >= 0.35 and d >= 0.35, or conflicting attribute values
 //   CONFIRMED     b >= 0.8, at least one DIRECT claim, and the claim family is
-//                 allowed CONFIRMED by the calibration table (M11)
+//                 allowed CONFIRMED by the calibration table (M11): by its bench
+//                 precision, or by corroboration (>= N independent signal
+//                 classes) where the table allows that for the family
 //   INFERRED      b >= 0.4
 //   UNKNOWN       otherwise (never printed as "absent")
 
@@ -94,7 +96,11 @@ function fuseOne(t, cal) {
   const r = pos.total, s = neg.total, k = r + s + 2;
   t.b = round(r / k); t.d = round(s / k); t.u = round(2 / k);
   const families = new Set(t.claims.map((c) => c.family || t.type));
-  const allowConfirmed = Array.from(families).every((f) => !cal[f] || cal[f].allowConfirmed !== false);
+  // A gated family is allowed CONFIRMED by its bench precision, or - when
+  // the calibration table says so - by corroboration: at least N distinct
+  // signal classes supporting the claim, one of them a direct observation.
+  const supportClasses = new Set(t.claims.filter((c) => !c.against).map((c) => c.signal)).size;
+  const allowConfirmed = Array.from(families).every((f) => !cal[f] || cal[f].allowConfirmed !== false || (cal[f].corroboration && supportClasses >= cal[f].corroboration && pos.direct));
   if (t.b >= 0.35 && t.d >= 0.35) t.label = "CONTRADICTED";
   else if (t.b >= 0.8 && pos.direct && allowConfirmed) t.label = "CONFIRMED";
   else if (t.b >= 0.4) t.label = "INFERRED";

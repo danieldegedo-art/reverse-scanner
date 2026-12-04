@@ -143,6 +143,10 @@ Verify every finding before acting on it.
   DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):
   NOT DETERMINED: the API decoder did not run.
 
+7A. INFRASTRUCTURE, EDGE, PROVIDERS & TECH STACK (decoded headers, published ranges, behaviour)
+------------------------------------------------------------------------------
+  NOT DETERMINED (the infrastructure analyzer did not run).
+
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   Payment/billing providers contacted:
