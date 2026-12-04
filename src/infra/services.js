@@ -15,7 +15,9 @@
 //      header-name hash + V5 server tokens), computed by the caller;
 //   2. cannot-link: contradicting origin signals - different x-powered-by
 //      family (>= 2 samples each), different error-envelope family (>= 2
-//      samples each), different date-runtime class (>= 5 samples each);
+//      samples each), different date-runtime class (>= 5 samples each), a
+//      Server token on one side and a different one / none on the other
+//      (>= 3 samples each, no overlap);
 //   3. average-linkage (UPGMA) agglomerative clustering, stop when the best
 //      merge has sim < tau (0.55); never across a cannot-link pair;
 //   4. stability: reruns at tau +- 0.1 and three deterministic +-25 % view
@@ -26,7 +28,7 @@ const VIEW_WEIGHTS = { V1: 2, V2: 2, V3: 1.5, V4: 0.5, V5: 2, V6: 3, V7: 1, V8: 
 const VIEWS = Object.keys(VIEW_WEIGHTS);
 const TAU = 0.55;
 const MAX_ENDPOINTS = 400;
-const MIN_SAMPLES = { px: 2, err: 2, dates: 5 };
+const MIN_SAMPLES = { px: 2, err: 2, dates: 5, srv: 3 };
 
 function idfTable(eps) {
   const df = new Map();
@@ -55,7 +57,7 @@ function similarity(a, b, idf, weights) {
 
 // Origin signature counts of a cluster: { px: {fam: n}, err: {fam: n}, dates: {cls: n} }
 function addSig(into, s) {
-  for (const k of ["px", "err", "dates"]) for (const [f, n] of Object.entries((s && s[k]) || {})) { const m = into[k] || (into[k] = {}); m[f] = (m[f] || 0) + n; }
+  for (const k of ["px", "err", "dates", "srv"]) for (const [f, n] of Object.entries((s && s[k]) || {})) { const m = into[k] || (into[k] = {}); m[f] = (m[f] || 0) + n; }
   return into;
 }
 function conflict(a, b) {
@@ -64,6 +66,11 @@ function conflict(a, b) {
     const fa = Object.keys(a[k] || {}).filter((f) => a[k][f] >= min), fb = Object.keys(b[k] || {}).filter((f) => b[k][f] >= min);
     if (fa.length && fb.length && !fa.some((f) => fb.includes(f))) return k;
   }
+  // Server header: one upstream always sends "Server: gunicorn", another never
+  // sends one (>= 3 samples each, no overlap at all) - a gateway rewrites or
+  // strips headers uniformly, so this is a different origin.
+  const sa = Object.keys(a.srv || {}), sb = Object.keys(b.srv || {});
+  if (sa.length === 1 && sb.length === 1 && sa[0] !== sb[0] && a.srv[sa[0]] >= MIN_SAMPLES.srv && b.srv[sb[0]] >= MIN_SAMPLES.srv) return "srv";
   return null;
 }
 

@@ -137,7 +137,15 @@ function judge(bundle, truth, opts) {
     const edges = (bundle.graph && bundle.graph.edges) || [];
     const predSvc = (op) => { const e = edges.find((x) => x.type === "partOf" && x.from && x.from.indexOf(op.key) >= 0); return e ? e.to : "(none)"; };
     const items = observed.filter((op) => svcOf(op.template));
-    if (items.length >= 2) metrics.services = { ari: S.adjustedRandIndex(items.map((op) => svcOf(op.template)), items.map(predSvc)), vMeasure: S.vMeasure(items.map((op) => svcOf(op.template)), items.map(predSvc)) };
+    if (items.length >= 2) {
+      const tl = items.map((op) => svcOf(op.template)), pl = items.map(predSvc);
+      metrics.services = { ari: S.adjustedRandIndex(tl, pl), vMeasure: S.vMeasure(tl, pl), clusters: new Set(pl).size, unassigned: pl.filter((x) => x === "(none)").length };
+      // Judged claims: an endpoint's membership is right when its predicted
+      // cluster's majority truth service is its own.
+      const maj = new Map();
+      for (const c of new Set(pl)) { const cnt = {}; pl.forEach((x, k) => { if (x === c) cnt[tl[k]] = (cnt[tl[k]] || 0) + 1; }); maj.set(c, Object.entries(cnt).sort((a, b) => b[1] - a[1])[0][0]); }
+      pl.forEach((c, k) => { if (c === "(none)") return; if (maj.get(c) === tl[k]) F("service").tp++; else F("service").fp++; });
+    }
   }
   return { metrics, families };
 }

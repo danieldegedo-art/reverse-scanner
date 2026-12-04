@@ -67,6 +67,7 @@ function cookieNamesSet(h) {
 }
 
 function run(view) {
+  const apiOps = ((view.facts || {}).api && view.facts.api.operations) || [];
   const bundle = view.bundle;
   const scanDate = (bundle.scan && bundle.scan.startedAt) || null;
   const target = parseUrl(bundle.scan.target);
@@ -153,12 +154,16 @@ function run(view) {
 
       // Endpoint feature views (first-party API-like requests).
       if (!firstParty || !API_TYPES.test(type)) continue;
-      const key = endpointKey(r.method || "GET", r.url);
+      // The API decoder's schema-gated template when there is one (slugs and
+      // mixed-case IDs stay literal under templatePath alone).
+      const tp0 = templatePath(u.pathname), meth = (r.method || "GET").toUpperCase();
+      const apiOp = require("../model/ids").findOperation(apiOps, meth, u.host.toLowerCase(), tp0);
+      const key = apiOp ? apiOp.key : endpointKey(r.method || "GET", r.url);
       let ep = endpoints.get(key);
       if (!ep) {
-        const tpl = templatePath(u.pathname);
+        const tpl = apiOp ? apiOp.template : tp0;
         const segs = tpl.split("/").filter(Boolean);
-        ep = { key, host, tpl, method: (r.method || "GET").toUpperCase(), samples: 0, ref, views: {}, sig: { px: {}, err: {}, dates: {} }, firstSeg: segs[0] || "" };
+        ep = { key, host, tpl, method: (r.method || "GET").toUpperCase(), samples: 0, ref, views: {}, sig: { px: {}, err: {}, dates: {}, srv: {} }, firstSeg: segs[0] || "" };
         ep.views.V1 = { ["h:" + host]: 1, ["d:" + (regDomain(host) || host)]: 0.5 };
         ep.views.V2 = {}; for (let i = 1; i <= Math.min(3, segs.length); i++) ep.views.V2["/" + segs.slice(0, i).join("/")] = 1;
         if (!segs.length) ep.views.V2["/"] = 1;
@@ -171,6 +176,7 @@ function run(view) {
       for (const n of names) if (!UNIVERSAL_HEADERS.has(n) && !/^(x-request-id|x-correlation-id|request-id|traceparent|tracestate)$/.test(n) && n !== "set-cookie") V("V3")[n] = 1;
       if (Array.isArray(r.respHeaderNames) && r.respHeaderNames.length) V("V4")["o:" + h8(r.respHeaderNames.join(","))] = 1;
       const sv = serverToken(rh.server); if (sv) V("V5")["server:" + sv] = 1;
+      ep.sig.srv[sv || "(none)"] = (ep.sig.srv[sv || "(none)"] || 0) + 1;
       const pb = serverToken(rh["x-powered-by"]); if (pb) { V("V5")["pb:" + pb] = 1; ep.sig.px[pb] = (ep.sig.px[pb] || 0) + 1; }
       for (const g of (edge && edge.gateways) || []) V("V5")["gw:" + g] = 1;
       for (const s of bodySigs.err) { V("V6")[s] = 1; const f = ERR_FAMILY[s]; if (f) ep.sig.err[f] = (ep.sig.err[f] || 0) + 1; }
@@ -248,6 +254,10 @@ function run(view) {
 
   // ---- Services (research 04 C5).
   const eps = Array.from(endpoints.values()).sort((x, y) => x.key.localeCompare(y.key));
+  // An endpoint observed without any non-universal response header is an
+  // observation too (Spring's security headers on one upstream, none on
+  // another), not missing data.
+  for (const e of eps) if (e.samples && (!e.views.V3 || !Object.keys(e.views.V3).length)) e.views.V3 = { "(no-extra-headers)": 1 };
   for (const e of eps) e.mustKey = e.host + "|" + e.firstSeg + "|" + h8(Object.keys(e.views.V3 || {}).sort().join(",")) + "|" + Object.keys(e.views.V5 || {}).sort().join(",");
   const cl = services.cluster(eps);
   const clEps = eps.slice(0, services.MAX_ENDPOINTS);

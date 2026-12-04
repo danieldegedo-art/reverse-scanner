@@ -156,4 +156,20 @@ function paramNameFor(segs, i) {
   return singular.replace(/-/g, "_") + "_slug";
 }
 
-module.exports = { segmentClass, templatePath, endpointKey, endpointId, hostId, templatizeObserved, paramNameFor };
+// The observed operation a request belongs to: an operation whose template IS
+// the request's path wins over a templated sibling that would also match
+// (/posts/recent is its own operation, not /posts/{post_slug}).
+function findOperation(ops, method, host, path) {
+  let wild = null;
+  for (const o of ops || []) {
+    if (o.codeOnly || o.method !== method || o.host !== host) continue;
+    if (o.template === path) return o;
+    if (!wild) {
+      const a = String(o.template).split("/"), b = String(path).split("/");
+      if (a.length === b.length && a.every((x, i) => /^\{[^}]*\}$/.test(x) || x === b[i])) wild = o;
+    }
+  }
+  return wild;
+}
+
+module.exports = { segmentClass, templatePath, endpointKey, endpointId, hostId, templatizeObserved, paramNameFor, findOperation };

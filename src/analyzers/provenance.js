@@ -16,7 +16,6 @@
 // flowchart, OpenAPI link hints and knowledge-graph edges. Pure.
 
 const { sampleOf } = require("./api");
-const { matchesTemplate } = require("./authz");
 const { passRole, isLeakPass } = require("../model/evidence");
 const { templatePath } = require("../model/ids");
 const { mayPublishIdentifier } = require("../redact/publish");
@@ -64,7 +63,7 @@ function run(view) {
   const ops = (facts.api && facts.api.operations) || [];
   const opOf = (p, r) => {
     const s = sampleOf(p, r, bundle);
-    if (s) { const o = ops.find((x) => !x.codeOnly && x.method === s.method && x.host === s.host && matchesTemplate(x.template, s.path)); if (o) return { key: o.method + " " + o.host + o.template, template: o.template, firstParty: !!o.firstParty }; }
+    if (s) { const o = require("../model/ids").findOperation(ops, s.method, s.host, s.path); if (o) return { key: o.method + " " + o.host + o.template, template: o.template, firstParty: !!o.firstParty }; }
     try { const u = new URL(r.url); return { key: (r.method || "GET") + " " + u.host + templatePath(u.pathname), template: templatePath(u.pathname), firstParty: null }; } catch (e) { return null; }
   };
   const edges = new Map(), echoes = new Map(), mints = new Map();

@@ -28,14 +28,7 @@ const API_TYPE = /^(xhr|fetch|eventsource|websocket|other|preflight|ping|documen
 // The API decoder's schema-gated templates generalize slugs and handles that
 // templatePath() alone keeps literal; a literal value must never become an
 // entity name (or the endpoint identity).
-function opTemplateOf(ops, method, host, path) {
-  for (const o of ops) {
-    if (o.codeOnly || o.method !== method || o.host !== host) continue;
-    const a = o.template.split("/"), b = path.split("/");
-    if (a.length === b.length && a.every((s, i) => /^\{[^}]*\}$/.test(s) || s === b[i])) return o;
-  }
-  return null;
-}
+const opTemplateOf = (ops, method, host, path) => require("../model/ids").findOperation(ops, method, host, path);
 
 function samplesOf(bundle, ops) {
   const out = [];

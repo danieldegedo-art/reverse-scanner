@@ -23,7 +23,7 @@ Verify every finding before acting on it.
   [CONFIRMED] API styles in use: rest-json (1).  [E1]
   [NOT DETERMINED] no operation was seen in two comparable states, so the access model is unknown (scan a guest and a session state).
   [CONFIRMED] Responses carry 1 distinct payload schema (3 fields in total); entities and relations are decoded in the data-model section when available.  [E1]
-  [INFERRED] Endpoints group into 2 likely services: S1:news.rsfix.test/api, S2:news.rsfix.test/article.
+  [INFERRED] Endpoints group into 1 likely service: S1:news.rsfix.test/{api,article}.
   [INFERRED] Paywall: no paywall observed; enforcement: no wall observed for the guest; leak: no leak observed for the guest.
   [NOT DETERMINED] 6 capture or analysis gaps (see the coverage findings); statements above are limited to what was observed.
   Reconstructed from what the browser observed (observe-only); not the site's own documentation.
@@ -31,7 +31,7 @@ Verify every finding before acting on it.
     access        CONFIRMED 2, INFERRED 0   not benchmarked
     observation   CONFIRMED 8, INFERRED 3   direct observation (not inferred)
     script        CONFIRMED 1, INFERRED 0   not benchmarked
-    service       CONFIRMED 0, INFERRED 2   no bench data yet - capped at INFERRED
+    service       CONFIRMED 0, INFERRED 1   bench 17/17 (LB 0.816) - CONFIRMED not allowed: insufficient calibration data (n=17)
 
 
 1. SCAN SUMMARY
@@ -81,7 +81,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
-  Backend knowledge graph (rs.bkg/1): 8 node(s), 8 edge(s) - Endpoint 2, Service 2, Host 1, Schema 1, Script 1, State 1; labels: CONFIRMED 11, INFERRED 5.
+  Backend knowledge graph (rs.bkg/1): 7 node(s), 8 edge(s) - Endpoint 2, Host 1, Schema 1, Script 1, Service 1, State 1; labels: CONFIRMED 11, INFERRED 4.
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
@@ -231,9 +231,7 @@ Verify every finding before acting on it.
   Tech stack (rs.techrules/1; CONFIRMED needs two independent signal classes, one of them network-observed):
     NOT DETERMINED: no technology reached INFERRED.
   Service boundaries (endpoint clustering, average linkage at tau=0.55; membership INFERRED):
-    S1 news.rsfix.test/api  (1 endpoint(s); boundary uncertain 3/5)
-        origin: NOT DETERMINED
-    S2 news.rsfix.test/article  (1 endpoint(s); boundary uncertain 3/5)
+    S1 news.rsfix.test/{api,article}  (2 endpoint(s); boundary uncertain 3/5)
         origin: NOT DETERMINED
   Observe-only: decoded from responses the page itself received; ids, tokens and trace ids are never kept (shapes only).
 

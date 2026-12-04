@@ -59,9 +59,13 @@ function run(view) {
   for (const e of st.endpoints || []) {
     const path = (() => { try { return new URL(e.url, "https://x.invalid").pathname; } catch (x) { return null; } })();
     if (!path) continue;
-    for (const seg of path.split("/")) if (seg && !/\{|\}/.test(seg)) attested.add(seg);
+    // Route words only: an ID-shaped literal in code (letters mixed with
+    // digits, e.g. a featured item's id) is still a value.
+    for (const seg of path.split("/")) if (seg && !/\{|\}/.test(seg) && !(/\d/.test(seg) && /[A-Za-z]/.test(seg) && seg.length >= 6 && !/^v\d+$/i.test(seg))) attested.add(seg);
   }
-  const merges = templatizeObserved(samples.map((s) => ({ method: s.method, host: s.host, path: s.path, shapeHash: s.respShapeHash })), { attested });
+  // Only success bodies decide schema-gated merging: error envelopes are
+  // generic (three different routes all answer a guest with the same 401).
+  const merges = templatizeObserved(samples.map((s) => ({ method: s.method, host: s.host, path: s.path, shapeHash: s.status >= 200 && s.status < 300 ? s.respShapeHash : null })), { attested });
 
   // Group into operations.
   const ops = new Map();

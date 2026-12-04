@@ -167,3 +167,16 @@ test("ids: a generalized value is the same parameter under the same prefix elsew
   assert.strictEqual(m.get("GET x.test/api/articles/a-one/comments"), "GET x.test/api/articles/{article_slug}/comments");
   assert.ok(!m.has("GET x.test/api/articles/feed"), "an unrelated literal is not swallowed");
 });
+
+test("findOperation: an operation whose template is the path wins over a templated sibling", () => {
+  const { findOperation } = require("../../src/model/ids");
+  const ops = [
+    { method: "GET", host: "h", template: "/posts/{post_slug}" },
+    { method: "GET", host: "h", template: "/posts/recent" },
+    { method: "GET", host: "h", template: "/orders/{int}" },
+    { method: "DELETE", host: "h", template: "/orders/{int}", codeOnly: true },
+  ];
+  assert.strictEqual(findOperation(ops, "GET", "h", "/posts/recent").template, "/posts/recent");
+  assert.strictEqual(findOperation(ops, "GET", "h", "/posts/abc-def").template, "/posts/{post_slug}");
+  assert.strictEqual(findOperation(ops, "DELETE", "h", "/orders/{int}"), null, "code-only operations are never matched to traffic");
+});

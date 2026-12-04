@@ -95,7 +95,7 @@ function run(view) {
       const s = sampleOf(p, r, bundle);
       if (!s) continue;
       s.location = r.redirectLocation || (r.respHeaders && r.respHeaders.location) || null;
-      const op = ops.find((o) => o.method === s.method && o.host === s.host && matchesTemplate(o.template, s.path));
+      const op = require("../model/ids").findOperation(ops, s.method, s.host, s.path);
       if (!op) continue;
       const cell = per.get(op.key);
       (cell[sk] = cell[sk] || []).push(s);

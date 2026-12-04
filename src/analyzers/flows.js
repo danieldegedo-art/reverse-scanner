@@ -12,7 +12,6 @@
 // stateDiagram-v2. Pure; value-free (templates, labels, statuses).
 
 const { sampleOf } = require("./api");
-const { matchesTemplate } = require("./authz");
 const { passRole } = require("../model/evidence");
 const { templatePath } = require("../model/ids");
 
@@ -60,7 +59,7 @@ function run(view) {
     for (const r of p.evidence.requests || []) {
       const s = sampleOf(p, r, bundle);
       if (!s || !byStep.has(r.step || 1)) continue;
-      const op = ops.find((o) => o.method === s.method && o.host === s.host && matchesTemplate(o.template, s.path));
+      const op = require("../model/ids").findOperation(ops, s.method, s.host, s.path);
       if (op) byStep.get(r.step || 1).push({ op: op.method + " " + op.template, status: s.status || 0, first: !!op.firstParty });
     }
     return { label: p.label, state: passRole(p, bundle).state, steps: steps.map((s) => ({ step: s.step, via: s.via, soft: !!s.soft, sig: signatureOf(s, targetHost), calls: byStep.get(s.step) || [] })) };
