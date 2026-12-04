@@ -61,10 +61,14 @@ function decodeRequest(req, ctx, src, index) {
   const hash = pq && typeof pq.sha256Hash === "string" && /^[0-9a-f]{64}$/i.test(pq.sha256Hash) ? pq.sha256Hash.toLowerCase() : null;
   const docId = typeof req.documentId === "string" ? req.documentId : typeof req.doc_id === "string" ? req.doc_id : typeof req.queryId === "string" ? req.queryId : typeof req.id === "string" && !q ? req.id : null;
   const opName = typeof req.operationName === "string" ? req.operationName : null;
-  if (!q && !hash && !docId) return null;
+  // A GET carrying only operationName (+ variables) on a GraphQL path is a
+  // document-less operation the server resolves by name (allow-listed).
+  const byName = !q && !hash && !docId && src === "get" && !!opName;
+  if (!q && !hash && !docId && !byName) return null;
   const rec = { kind: "graphql.operation", src };
   if (index != null) rec.index = index;
   if (opName) rec.name = C.nameOf(opName);
+  if (byName) { rec.persisted = true; rec.apq = { kind: "operation-name" }; }
   if (hash || docId) {
     rec.persisted = true;
     rec.apq = { fp: C.fp(hash || docId, ctx.fpKey), kind: hash ? "apq-sha256" : req.documentId ? "documentId" : req.doc_id ? "doc_id" : "id" };
@@ -248,7 +252,7 @@ function multipartParts(text, meta) {
 
 function decodeUrl(u, ctx) {
   const sp = u.searchParams;
-  if (!sp.has("query") && !sp.has("extensions") && !sp.has("documentId")) return null;
+  if (!sp.has("query") && !sp.has("extensions") && !sp.has("documentId") && !(sp.has("operationName") && looksGraphqlPath(u))) return null;
   const req = {};
   if (sp.has("query")) req.query = sp.get("query");
   if (sp.has("operationName")) req.operationName = sp.get("operationName");

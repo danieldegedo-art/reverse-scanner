@@ -81,6 +81,13 @@ test("graphql: POST, batch, GET + APQ, errors and responses are decoded value-fr
   assert.ok(gop.persisted && gop.name === "Feed" && /^hmac-sha256:[0-9a-f]{24}$/.test(gop.apq.fp), J(gop));
   assert.ok(get.records.find((x) => x.kind === "graphql.response").persistedNotFound);
   for (const x of [req, batch, res, err, get]) assert.deepStrictEqual(leaks(x), []);
+  // A GET with only operationName on a GraphQL path: a document-less operation
+  // resolved by name (allow-listed); off a GraphQL path it is nothing.
+  const byName = body(J({ data: { me: null } }), { url: url + "?operationName=Me&variables=" + encodeURIComponent(J({ email: K.email })), method: "GET", mime: "application/json", status: 200, dir: "response" });
+  const bn = byName.records.find((x) => x.kind === "graphql.operation");
+  assert.ok(bn && bn.name === "Me" && bn.persisted && bn.apq.kind === "operation-name", J(byName.records));
+  assert.deepStrictEqual(leaks(byName), []);
+  assert.strictEqual(body("[]", { url: "https://x.test/api/search?operationName=Me", method: "GET", mime: "application/json", dir: "response" }).records.length, 0);
   // A ?query= on a non-GraphQL URL is not an operation.
   assert.strictEqual(body("[]", { url: "https://x.test/search?query=" + encodeURIComponent(K.text), method: "GET", mime: "application/json", dir: "response" }).records.filter((x) => x.kind === "graphql.operation").length, 0);
 });
@@ -328,7 +335,7 @@ test("ReDoS: decoder helpers and decoders stay bounded on 1 MB adversarial input
     time("actionId#" + i, () => nh.actionId(s)); time("rsTree#" + i, () => nh.reduceRouterStateTree(s));
     time("parseSelect#" + i, () => postgrest.parseSelect(s, reg.makeBudget()));
     time("procsOf#" + i, () => trpc.procsOf(new URL("https://x.test/api/trpc/" + s.slice(0, 64 * 1024))));
-    time("textFrame#" + i, () => realtime.textFrame ? realtime.textFrame(s, { budget: reg.makeBudget(), fpKey: null, state: {} }, {}, "sent", {}) : null);
+    time("textFrame#" + i, () => realtime.textFrame(s, { budget: reg.makeBudget(), fpKey: null, state: {} }, {}, "sent", {}), 250); // includes JSON.parse of 1 MB
     time("frame#" + i, () => frames([{ dir: "sent", text: s }], { url: "wss://x.test/ws" }), 250);
     time("sse#" + i, () => body("event: " + s + "\ndata: " + s, { url: "https://x.test/s", method: "GET", mime: "text/event-stream", dir: "response" }), 250);
     time("flight#" + i, () => body("0:" + s, { url: "https://x.test/?_rsc=1", method: "GET", mime: "text/x-component", dir: "response" }), 250);

@@ -58,6 +58,11 @@ module.exports = {
   fetch("/api/note", { method: "POST", headers: { "content-type": "text/plain" }, body: ${esc(C.shortEmail)} + " " + ${esc(C.search)} });
   const ws = new WebSocket("ws://" + location.host + "/ws"); ws.onopen = () => ws.send(JSON.stringify({ hello: ${esc(C.email)} }));
   new EventSource("/events");
+  // v3 M4 channels: GraphQL POST literals + variables, PostgREST filter values,
+  // a Next.js router state tree header, an AI SSE stream.
+  fetch("/graphql", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operationName: "UpdateMe", query: "mutation UpdateMe($p: String) { updateMe(email: " + JSON.stringify(${esc(C.email)}) + ", phone: $p) { ok } }", variables: { p: ${esc(C.phone)} } }) });
+  fetch("/rest/v1/profiles?select=id,email&email=eq." + encodeURIComponent(${esc(C.email)}) + "&or=(handle.eq." + ${esc(C.username)} + ",phone.eq." + encodeURIComponent(${esc(C.phone)}) + ")", { headers: { "next-router-state-tree": encodeURIComponent(JSON.stringify(["", { children: ["u", { children: [["handle", ${esc(C.username)}, "d"], { children: ["__PAGE__?" + JSON.stringify({ q: ${esc(C.search)} }), {}] }] }] }, null, null, true])) } });
+  fetch("/api/chat-stream", { method: "POST" }).then((r) => r.text());
 </script>
 <script src="/api/user.js?callback=cb"></script>
 </body></html>`, { "set-cookie": ["prefs=" + Buffer.from(C.email).toString("base64") + "; Path=/", "tok=" + encodeURIComponent(C.email) + "; Path=/; SameSite=None"], "x-user": C.email });
@@ -75,6 +80,8 @@ module.exports = {
       setTimeout(() => { try { res.end(); } catch (e) {} }, 300);
       return;
     }
+    if (p === "/rest/v1/profiles") return json(res, authed ? [{ id: C.uuid7, email: C.email }] : [], 200, { "content-range": "0-0/1" });
+    if (p === "/api/chat-stream") return send(res, 200, "text/event-stream", ['{"type":"start"}', '{"type":"text-delta","id":"t","delta":' + esc(authed ? C.article : "hi") + "}", '{"type":"tool-input-available","toolCallId":"c","toolName":"lookupUser","input":{"email":' + esc(authed ? C.email : "") + "}}", '{"type":"finish"}'].map((d) => "data: " + d + "\n\n").join(""), { "x-vercel-ai-ui-message-stream": "v1" });
     if (p.startsWith("/api/")) return json(res, { ok: true, echo: authed ? C.username : null }, 200, { "cache-control": "no-store" });
     if (p === "/logout" || p === "/login") return html(res, "<!doctype html><title>x</title>");
     return send(res, 404, "text/plain", "not found");
