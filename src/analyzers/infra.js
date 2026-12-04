@@ -132,6 +132,8 @@ function run(view) {
       if (firstParty) {
         const rh = r.respHeaders || {};
         for (const [k, v] of Object.entries(rh)) if (obs.headers.length < 2000 && k !== "set-cookie" && k !== "cookie") obs.headers.push({ name: k, value: v, kept: !isRedacted(v), ref });
+        // Cookie NAMES the server sets (also when the browser does not store them).
+        for (const c of cookieNamesSet(rh)) if (obs.cookies.length < 500 && !obs.cookies.some((x) => x.name === c)) obs.cookies.push({ name: c, ref });
         if (edge) {
           for (const v of edge.vendors || []) addSig("edge", v, ref);
           for (const g of edge.gateways || []) addSig("gateway", g, ref);

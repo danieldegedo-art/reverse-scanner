@@ -37,7 +37,11 @@ function renderInfra(section, push, I) {
   }
   if (hosts.length > 14) push("    ... and " + (hosts.length - 14) + " more host(s)");
   const ds = I.datasets && I.datasets.ipranges;
-  if (ds) push("  Provider data: " + (ds.available ? ds.sources + " published range source(s), fetched " + ds.oldestFetch + (ds.ageDays != null ? " (" + ds.ageDays + " days before this scan" + (ds.stale ? ", STALE: attributions downgraded one level" : "") + ")" : "") : "NOT AVAILABLE (" + ds.note + ")") + ". CONFIRMED needs the address in a published range plus a second class (hostname, edge header or certificate).");
+  // Dataset age is printed only when an attribution rests on it (keeps the
+  // report independent of the day it is generated otherwise).
+  const ranged = hosts.some((h) => h.provider && (h.provider.signals || []).some((x) => x.cls === "ip-range"));
+  if (ds && !ranged) push("  Provider data: no server address fell inside a vendored provider range" + (ds.available ? "" : " (range table NOT AVAILABLE: " + ds.note + ")") + ".");
+  else if (ds) push("  Provider data: " + (ds.available ? ds.sources + " published range source(s), fetched " + ds.oldestFetch + (ds.ageDays != null ? " (" + ds.ageDays + " days before this scan" + (ds.stale ? ", STALE: attributions downgraded one level" : "") + ")" : "") : "NOT AVAILABLE (" + ds.note + ")") + ". CONFIRMED needs the address in a published range plus a second class (hostname, edge header or certificate).");
 
   push("  Tech stack (rs.techrules/1; CONFIRMED needs two independent signal classes, one of them network-observed):");
   const stack = I.stack || [];

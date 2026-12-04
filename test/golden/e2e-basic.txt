@@ -63,7 +63,7 @@ Verify every finding before acting on it.
     navigation 30s; source maps 30 x 15 MB.
   Request coverage (guest-primary): CDP saw 3 of 3 requests the network stack completed.
   Capture engine: Electron <VER> / Chromium <VER>; optional CDP features: streamResourceContent=ok, deviceBoundSessions=ok, preload=ok, storageKey=ok, durableBodies=requested (unsupported features are NOT DETERMINED, never "none").
-  Backend knowledge graph (rs.bkg/1): 5 node(s), 5 edge(s) - Endpoint 2, Host 1, Schema 1, State 1; labels: CONFIRMED 10.
+  Backend knowledge graph (rs.bkg/1): 7 node(s), 7 edge(s) - Endpoint 2, Service 2, Host 1, Schema 1, State 1; labels: CONFIRMED 10, INFERRED 4.
   Requests made by the scanner itself (not by the page): none
   Not captured: response bodies of never-ending streams (SSE/long-poll) until they
   complete, WebTransport payloads, anything that would require interacting with the page.
@@ -171,6 +171,20 @@ Verify every finding before acting on it.
   Endpoints referenced in JavaScript (static analysis of 2 script source(s); NOT requested by the scanner):
     1 distinct, 0 never observed on the network in this scan
     * GET?  /api/config  (observed)
+
+7A. INFRASTRUCTURE, EDGE, PROVIDERS & TECH STACK (decoded headers, published ranges, behaviour)
+------------------------------------------------------------------------------
+  Edge / CDN and hosting per host (first-party first):
+    * news.rsfix.test [1P] 3 req  provider UNKNOWN (private or loopback server address)
+  Provider data: no server address fell inside a vendored provider range.
+  Tech stack (rs.techrules/1; CONFIRMED needs two independent signal classes, one of them network-observed):
+    NOT DETERMINED: no technology reached INFERRED.
+  Service boundaries (endpoint clustering, average linkage at tau=0.55; membership INFERRED):
+    S1 news.rsfix.test/api  (1 endpoint(s); stable 5/5)
+        origin: NOT DETERMINED
+    S2 news.rsfix.test/article  (1 endpoint(s); stable 5/5)
+        origin: NOT DETERMINED
+  Observe-only: decoded from responses the page itself received; ids, tokens and trace ids are never kept (shapes only).
 
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
