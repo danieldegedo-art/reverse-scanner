@@ -7,7 +7,7 @@ const els = {
   loginWait: $("loginWait"), btnConfirm: $("btnConfirm"), targetUrl: $("targetUrl"), authorized: $("authorized"),
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
-  log: $("log"), history: $("history"), exportFormat: $("exportFormat"),
+  log: $("log"), history: $("history"), exportFormat: $("exportFormat"), btnAtlas: $("btnAtlas"),
   btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"),
   optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), authBasis: $("authBasis"), authProgram: $("authProgram"), authExpires: $("authExpires"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
@@ -99,6 +99,9 @@ async function refreshHistory() {
     const b = el("button", "ghost", "Open");
     b.addEventListener("click", () => window.scanner.openScanFolder(h.id));
     row.appendChild(b);
+    const at = el("button", "ghost", "Atlas");
+    at.addEventListener("click", async () => { const r = await window.scanner.openAtlas(h.id); if (!r || !r.success) log("Backend Atlas: " + ((r && r.error) || "could not open"), "warn"); });
+    row.appendChild(at);
     const pin = el("button", "ghost", h.pinned ? "Unpin baseline" : "Pin as baseline");
     pin.addEventListener("click", async () => { await (h.pinned ? window.scanner.unpinBaseline(h.id) : window.scanner.pinBaseline(h.id)); refreshHistory(); });
     row.appendChild(pin);
@@ -182,7 +185,7 @@ els.btnStart.addEventListener("click", async () => {
   if (!els.authorized.checked) { log("Confirm that you are authorized to test this site.", "error"); return; }
   await persistSettings();
   els.results.classList.add("hidden"); els.results.textContent = "";
-  for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat]) b.classList.add("hidden");
+  for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas]) b.classList.add("hidden");
   els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden");
   setState("SCANNING");
   log("Starting scan of " + url, "info");
@@ -216,6 +219,46 @@ els.btnDownload.addEventListener("click", async () => {
   else log("Save failed: " + ((res && res.error) || "unknown"), "error");
 });
 els.btnOpenFolder.addEventListener("click", () => { if (lastScanId) window.scanner.openScanFolder(lastScanId); });
+els.btnAtlas.addEventListener("click", async () => { if (!lastScanId) return; const r = await window.scanner.openAtlas(lastScanId); if (!r || !r.success) log("Backend Atlas: " + ((r && r.error) || "could not open"), "warn"); });
+
+// The decoded backend, right after a scan: Part 0 sentences, the gate
+// summary, what to observe next, and first-party host suggestions (added to
+// the scope only when the operator clicks).
+const GATE_LABEL = { G0: "public", G1: "personalized", G2: "login required", G3: "plan / role gated", G4: "server redaction", G5: "client-side gate", G6: "inconsistent" };
+function renderDecoded(d) {
+  if (!d) return;
+  const box = el("div", "decoded");
+  box.appendChild(el("h3", null, "Decoded backend"));
+  const ul = el("ul", "sentences");
+  for (const s of d.sentences || []) { const li = el("li"); li.appendChild(el("span", "chip s-" + String(s.status).toLowerCase(), s.status === "UNKNOWN" ? "NOT DETERMINED" : s.status)); li.appendChild(document.createTextNode(" " + s.text.replace(/^NOT DETERMINED:\s*/, ""))); ul.appendChild(li); }
+  box.appendChild(ul);
+  if (d.gates && Object.keys(d.gates).length) box.appendChild(el("div", "muted", "Access gates: " + Object.entries(d.gates).map(([k, v]) => v + " " + (GATE_LABEL[k] || k)).join(", ")));
+  if ((d.plan || []).length) {
+    box.appendChild(el("h4", null, "What to observe next (you do it; the tool never does)"));
+    const pl = el("ul", "plan");
+    for (const s of d.plan) pl.appendChild(el("li", null, "[" + s.priority + "] " + s.action + " " + s.why));
+    box.appendChild(pl);
+  }
+  for (const h of d.suggestedHosts || []) {
+    const row = el("div", "suggest");
+    row.appendChild(el("span", null, h.host + " looks first-party (" + h.strength + ": " + h.signals.join(", ") + "). "));
+    const current = ((settings.scope && settings.scope.extraFirstPartyHosts) || []);
+    if (current.includes(h.host)) { row.appendChild(el("span", "muted", "In scope.")); }
+    else {
+      const b = el("button", "ghost", "Add to scope");
+      b.addEventListener("click", async () => {
+        const hosts = els.extraHosts.value.split(/[\s,]+/).filter(Boolean);
+        if (!hosts.includes(h.host)) hosts.push(h.host);
+        els.extraHosts.value = hosts.join(", ");
+        await persistSettings();
+        b.replaceWith(el("span", "muted", "Added: it is first-party from the next scan on."));
+      });
+      row.appendChild(b);
+    }
+    box.appendChild(row);
+  }
+  els.results.appendChild(box);
+}
 
 window.scanner.onScanProgress((d) => {
   if (d && d.kind === "phase") {
@@ -237,8 +280,9 @@ window.scanner.onScanDone((d) => {
     const sev = s.severities || {};
     for (const k of ["critical", "high", "medium", "low", "info"]) els.results.appendChild(el("span", "sev " + k, (sev[k] || 0) + " " + k));
     els.results.appendChild(el("div", "muted", "Coverage warnings (NOT DETERMINED): " + (s.coverageWarnings || 0) + " · requests: " + (s.requests || 0) + " · hosts: " + (s.hosts || 0) + " · secrets: " + (s.confirmedSecrets || 0) + " confirmed, " + (s.suspectedSecrets || 0) + " suspected · session applied: " + (s.sessionApplied ? "yes" : "no")));
+    renderDecoded(d.decoded);
     els.results.classList.remove("hidden");
-    for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat]) b.classList.remove("hidden");
+    for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas]) b.classList.remove("hidden");
     refreshHistory();
   } else log("Scan did not complete" + (d && d.error ? ": " + d.error : "."), "error");
 });

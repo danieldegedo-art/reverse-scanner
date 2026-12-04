@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld("scanner", {
   recordAction: (type, label) => ipcRenderer.invoke("record-action", { type, label }),
   listHistory: () => ipcRenderer.invoke("list-history"),
   openScanFolder: (id) => ipcRenderer.invoke("open-scan-folder", id),
+  openAtlas: (id) => ipcRenderer.invoke("open-atlas", id),
   saveReport: (format) => ipcRenderer.invoke("save-report", format),
   pinBaseline: (id) => ipcRenderer.invoke("pin-baseline", id),
   unpinBaseline: (id) => ipcRenderer.invoke("unpin-baseline", id),

@@ -56,6 +56,18 @@ function listHistory(stateDir) {
   });
 }
 
+// What the UI shows about the decode right after a scan (value-free facts).
+function decodedSummary(bundle) {
+  const f = (bundle && bundle.facts) || {};
+  const d = f.decoded || {};
+  return {
+    sentences: (d.sentences || []).slice(0, 10).map((s) => ({ status: s.status, text: s.text })),
+    plan: ((d.plan && d.plan.suggestions) || []).slice(0, 5).map((s) => ({ priority: s.priority, action: s.action, why: s.why })),
+    suggestedHosts: ((f.api && f.api.suggestedFirstParty) || []).slice(0, 5).map((s) => ({ host: s.host, strength: s.strength, signals: s.signals })),
+    gates: (f.authz && f.authz.gates) || null,
+  };
+}
+
 function summarizeFindings(bundle) {
   const sev = { critical: 0, high: 0, medium: 0, low: 0, info: 0 };
   let unknown = 0;
@@ -137,7 +149,7 @@ function registerIpc(app) {
         record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000 },
         authorization: authorizationV2(a, url),
       });
-      if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
+      if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), decoded: decodedSummary(res.bundle), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
       else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
     } finally { scanning = false; controller = null; recorder = null; }
     return { success: true };
@@ -170,7 +182,7 @@ function registerIpc(app) {
         // Per-domain attestation for the opt-in leak channels (per scan, never persisted).
         leakChannels: Object.assign({}, settings.leakChannels, { ack: a.leakAuthorized === true ? { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" } : null }),
       });
-      if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
+      if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), decoded: decodedSummary(res.bundle), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
       else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
     } finally { scanning = false; controller = null; }
     return { success: true };
@@ -187,6 +199,13 @@ function registerIpc(app) {
   handle("unpin-baseline", (id) => {
     const host = typeof id === "string" ? history.hostOf(id) : null; if (!host) return { success: false, error: "invalid scan id" };
     history.setBaseline(app.stateDir, host, null);
+    return { success: true };
+  });
+  handle("open-atlas", async (id) => {
+    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
+    const file = path.join(app.stateDir, "scans", id, "atlas.html");
+    if (!file.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(file)) return { success: false, error: "this scan has no Backend Atlas (older scan)" };
+    require("./atlas-window").openAtlasWindow(file, id);
     return { success: true };
   });
   handle("open-scan-folder", async (id) => {
@@ -218,4 +237,4 @@ function registerIpc(app) {
   });
 }
 
-module.exports = { registerIpc, cleanSettings, listHistory, summarizeFindings };
+module.exports = { registerIpc, cleanSettings, listHistory, summarizeFindings, decodedSummary };

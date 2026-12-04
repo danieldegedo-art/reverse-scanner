@@ -159,6 +159,30 @@ async function runSmokeTest() {
 
 // Test mode: load the real UI from app://, report what the renderer can
 // see (bridge present, Node absent, sessions listed, navigation blocked), exit.
+// Test mode: open a Backend Atlas file in the in-app viewer, exercise it and
+// report what rendered and what the lockdown blocked.
+async function runAtlasProbe(file) {
+  const win = require("./atlas-window").openAtlasWindow(file, "probe");
+  const wc = win.webContents;
+  const errors = [];
+  wc.on("console-message", (e) => { const lvl = e && e.level; if (lvl === "error" || lvl === 3) errors.push(String(e.message || "").slice(0, 200)); });
+  await new Promise((r) => wc.once("did-finish-load", r));
+  await new Promise((r) => setTimeout(r, 300));
+  const probe = await wc.executeJavaScript(`(async () => {
+    const tabs = Array.from(document.querySelectorAll("nav button")).map((b) => b.textContent);
+    document.querySelector('nav button[data-v="endpoints"]').click();
+    const rows = document.querySelectorAll("#main tbody tr").length;
+    let fetchBlocked = false; try { await fetch("https://example.invalid/x"); } catch (e) { fetchBlocked = true; }
+    return { tabs, rows, fetchBlocked, node: typeof require !== "undefined" || typeof process !== "undefined" };
+  })()`, false);
+  await wc.executeJavaScript("location.href = 'https://example.invalid/'; 1", false).catch(() => {});
+  await new Promise((r) => setTimeout(r, 600));
+  probe.urlAfterNavigationAttempt = wc.getURL();
+  probe.errors = errors;
+  console.log("[atlasprobe] " + JSON.stringify(probe));
+  setTimeout(() => app.exit(0), 100);
+}
+
 async function runUiProbe() {
   createWindow();
   const wc = mainWindow.webContents;
@@ -187,6 +211,7 @@ app.whenReady().then(() => {
   if (process.env.RS_SMOKE_URL && TEST_MODE) { runSmokeTest(); return; }
   if (process.env.RS_SMOKE_URL) console.error("RS_SMOKE_URL ignored: the smoke runner only works in test mode (RS_TEST=1, unpackaged).");
   if (TEST_MODE && process.env.RS_UI_PROBE === "1") { runUiProbe(); return; }
+  if (TEST_MODE && process.env.RS_ATLAS_PROBE) { runAtlasProbe(process.env.RS_ATLAS_PROBE); return; }
   createWindow();
 });
 app.on("activate", () => { if (!(process.env.RS_SMOKE_URL && TEST_MODE) && BrowserWindow.getAllWindows().length === 0) createWindow(); });
