@@ -404,7 +404,7 @@ async function runPass(ctx, spec) {
       const took = Math.min(approx, caps.maxBodyBytes);
       totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
-      const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, method: rawMethod.get(rec.requestId) || rec.method || null, status: rec.status || null, headers: rec.respHeaders || {}, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
+      const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, idVolume: !!caps.idVolumeEstimate, method: rawMethod.get(rec.requestId) || rec.method || null, status: rec.status || null, headers: rec.respHeaders || {}, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
       text = null; b64 = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
       if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }

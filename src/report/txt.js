@@ -468,6 +468,7 @@ function buildReportModel(data) {
   push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
   require("./api-section").renderApiSection(push, data.api);
   require("./authz-section").renderAuthzSection(push, data.authz);
+  require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
   require("./infra-section").renderInfra(section, push, data.infra);
 
   // ---------------------------- 8. Payment / billing flow map

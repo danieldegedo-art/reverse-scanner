@@ -78,5 +78,14 @@
     "note": "Hand-written; edit and rerun --checksums.",
     "sha256": "c66d63c74250467ed751fa73e70c614dbe2148b9279d2e280c1146a2e87f2c5b",
     "fetched": "2026-12-04"
+  },
+  "datamodel-id-prefixes": {
+    "file": "vendor/datamodel/id-prefixes.json",
+    "description": "Vendor ID prefix catalog (Stripe, Clerk, WorkOS, Paddle, OpenAI, Anthropic, Twilio, Okta): prefix -> vendor, object type, suffix class; used by the ID forensics decoder (src/datamodel/id-decode.js)",
+    "source": "own data; every row cites the vendor's public API reference page (rows with verified=false come from secondary knowledge)",
+    "license": "facts (own compilation, no code reused)",
+    "sha256": "32e479f27f3a8e6e669927f1168a460125ae60c335390a2cc35cb2e77508327e",
+    "fetched": "2026-12-04",
+    "note": "Pinned; never updated during a scan. Refresh by re-checking each source URL and updating sha256."
   }
 }

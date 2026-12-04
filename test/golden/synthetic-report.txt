@@ -143,6 +143,9 @@ Verify every finding before acting on it.
   DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):
   NOT DETERMINED: the API decoder did not run.
 
+  DECODED DATA MODEL & ID FORENSICS (entities, relations, ID formats, DB/ORM fingerprints):
+  NOT DETERMINED: the data-model decoder did not run.
+
 7A. INFRASTRUCTURE, EDGE, PROVIDERS & TECH STACK (decoded headers, published ranges, behaviour)
 ------------------------------------------------------------------------------
   NOT DETERMINED (the infrastructure analyzer did not run).

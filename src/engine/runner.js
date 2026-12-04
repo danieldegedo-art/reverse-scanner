@@ -321,6 +321,12 @@ async function performScan(targetUrl, emit, opts) {
       const ex = require("../exports").buildExports(bundle);
       for (const [name, doc] of Object.entries(ex.files)) { if (typeof doc === "string") ctx.scanDir.writeText(name, doc); else ctx.scanDir.writeJson(name, doc); (outputs.exports = outputs.exports || []).push(name); }
       for (const er of ex.errors) bundle.diagnostics.push("Export " + er.file + " failed: " + er.error);
+      // Decoded data model (value-free; a reconstruction, not the real schema).
+      if (bundle.facts.datamodel) {
+        const ER = require("../datamodel/er");
+        ctx.scanDir.writeText("erd.mmd", ER.toMermaid(bundle.facts.datamodel)); outputs.erd = "erd.mmd";
+        ctx.scanDir.writeText("schema.dbml", ER.toDbml(bundle.facts.datamodel)); outputs.dbml = "schema.dbml";
+      }
       for (const p of bundle.passes) { const n = "har/" + p.label + ".har"; require("fs").mkdirSync(require("path").join(ctx.scanDir.dir, "har"), { recursive: true }); ctx.scanDir.writeJson(n, renderHar(p, bundle)); (outputs.har = outputs.har || []).push(n); }
     } catch (e) { ctx.progress("Some report formats failed: " + e.message, "warn"); }
     // Retention: last 10 scans per target, 2 GB total (pinned baselines kept).

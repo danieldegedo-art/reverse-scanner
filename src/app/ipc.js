@@ -221,7 +221,8 @@ function registerIpc(app) {
     if (!last) return { success: false, error: "No report available yet" };
     const F = { txt: ["report.txt", "Text", "txt"], html: ["report.html", "HTML", "html"], md: ["report.md", "Markdown", "md"], sarif: ["findings.sarif", "SARIF", "sarif"], json: ["bundle.json", "JSON", "json"], har: [null, "HAR", "har"],
       openapi: ["openapi.json", "OpenAPI 3.1", "openapi.json"], dts: ["api.d.ts", "TypeScript", "d.ts"], postman: ["postman.json", "Postman collection", "postman_collection.json"],
-      atlas: ["atlas.html", "Backend Atlas", "atlas.html"], asyncapi: ["asyncapi.json", "AsyncAPI 3.0", "asyncapi.json"], bom: ["bom.cdx.json", "CycloneDX BOM", "cdx.json"], bkg: ["bkg.json", "Knowledge graph", "bkg.json"], disclosure: ["disclosure-draft.md", "Disclosure draft", "md"] };
+      atlas: ["atlas.html", "Backend Atlas", "atlas.html"], asyncapi: ["asyncapi.json", "AsyncAPI 3.0", "asyncapi.json"], bom: ["bom.cdx.json", "CycloneDX BOM", "cdx.json"], bkg: ["bkg.json", "Knowledge graph", "bkg.json"], disclosure: ["disclosure-draft.md", "Disclosure draft", "md"],
+      erd: ["erd.mmd", "Mermaid ER diagram", "mmd"], dbml: ["schema.dbml", "DBML schema", "dbml"] };
     const fmt = F[format] ? format : "txt";
     let src = F[fmt][0];
     if (fmt === "har") src = (last.outputs && last.outputs.har && last.outputs.har[0]) || null;
