@@ -172,6 +172,11 @@ Verify every finding before acting on it.
     1 distinct, 0 never observed on the network in this scan
     * GET?  /api/config  (observed)
 
+  ---- 7A. Protocols decoded from observed traffic (GraphQL, real-time, BaaS, Next.js RSC, AI streams; value-free)
+  Decoders: none matched  (requests decoded 0/3, channels decoded 0)
+    No GraphQL, real-time framing, PostgREST / tRPC / JSON-RPC / Firestore, RSC or AI-stream traffic was recognised in the captured bodies and frames.
+    (NOT DETERMINED for traffic whose bodies were not captured.)
+
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   No payment/billing-relevant endpoints were observed on this page load.
