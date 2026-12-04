@@ -51,6 +51,9 @@ function createScanContext(opts) {
     saltStable: !!o.saltStable,
     // Per-run key for content shingles (paywall text accounting). Memory only.
     contentKey: crypto.randomBytes(32).toString("hex"),
+    // Per-run key for value fingerprints inside shapes (equality within this
+    // scan only; never written, discarded with the scan).
+    runKey: crypto.randomBytes(32).toString("hex"),
     scanJournal: new Journal(path.join(scanDir.dir, "scan.ndjson"), { maxBytes: caps.journalMaxBytes }),
     activeRequests: [],
     diagnostics: [],

@@ -143,10 +143,11 @@ function apiEndpoints(net, firstParty) {
   const epMap = new Map();
   (net || []).forEach((r) => {
     const u = parseUrl(r.url); if (!u) return;
-    const hp = hostPath(u);
+    // One canonical identity (src/model/ids.js): /users/1 and /users/2 are one endpoint.
+    const hp = u.host + require("../model/ids").templatePath(parseUrl(redactUrl(u.href)).pathname);
     const key = (r.method || "GET") + " " + hp;
     let e = epMap.get(key);
-    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], refs: [], passes: new Set(), backstopOnly: null }; epMap.set(key, e); }
+    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, id: require("../model/ids").endpointId(r.method || "GET", u.href), count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], refs: [], passes: new Set(), backstopOnly: null }; epMap.set(key, e); }
     e.count++;
     if (e.requestIds.length < 5) e.requestIds.push(r.requestId);
     if (r.__pass) { e.passes.add(r.__pass); if (e.refs.length < 5) e.refs.push({ pass: r.__pass, id: r.requestId }); }

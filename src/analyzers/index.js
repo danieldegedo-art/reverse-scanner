@@ -19,17 +19,44 @@ const paywall = require("./paywall");
 const staticJs = require("./static");
 const posture = require("./posture");
 
-// Static, ordered list. `after` documents dependencies on other analyzers' facts.
-const ANALYZERS = [
-  { id: "auth-context", version: 1, after: [], run: auth.run },
-  { id: "secrets", version: 3, after: [], run: secrets.run },
-  { id: "static", version: 1, after: [], run: staticJs.run },
-  { id: "summary", version: 1, after: ["auth-context", "secrets"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
-  { id: "session-verdict", version: 1, after: [], run: sessionVerdict.run },
-  { id: "paywall", version: 1, after: [], run: paywall.run },
-  { id: "posture", version: 1, after: ["secrets", "static", "paywall"], run: posture.run },
-  { id: "coverage", version: 1, after: [], run: coverage.run },
+// Analyzer DAG (v3 M2.8). Each analyzer declares the fact namespaces it
+// reads (`inputs`) and writes (`outputs`). At load time the registry is
+// sorted topologically; a cycle, a missing producer or two producers of one
+// output is an error (tests load this module). Facts are frozen once written:
+// a later analyzer can read them but never overwrite them.
+const ANALYZERS_DECL = [
+  { id: "auth-context", version: 1, inputs: [], outputs: ["authContext"], run: auth.run },
+  { id: "secrets", version: 3, inputs: [], outputs: ["secrets", "secretStats"], run: secrets.run },
+  { id: "static", version: 1, inputs: [], outputs: ["static"], run: staticJs.run },
+  { id: "summary", version: 1, inputs: ["authContext", "secrets"], outputs: ["summary"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
+  { id: "session-verdict", version: 1, inputs: [], outputs: ["loginVerdicts"], run: sessionVerdict.run },
+  { id: "paywall", version: 1, inputs: [], outputs: ["paywall"], run: paywall.run },
+  { id: "posture", version: 1, inputs: ["secrets", "static", "paywall"], outputs: ["posture"], run: posture.run },
+  { id: "coverage", version: 1, inputs: [], outputs: [], run: coverage.run },
+  { id: "bkg", version: 1, inputs: ["static", "paywall", "posture", "summary", "loginVerdicts"], outputs: ["bkg"], run: (view) => require("./bkg").run(view) },
 ];
+
+function topoSort(decl) {
+  const producer = new Map();
+  for (const a of decl) for (const o of a.outputs) {
+    if (producer.has(o)) throw new Error("analyzer DAG: two producers of facts." + o + " (" + producer.get(o) + ", " + a.id + ")");
+    producer.set(o, a.id);
+  }
+  for (const a of decl) for (const i of a.inputs) if (!producer.has(i)) throw new Error("analyzer DAG: " + a.id + " reads facts." + i + " but nothing produces it");
+  const byId = new Map(decl.map((a) => [a.id, a]));
+  const out = [], state = new Map();
+  const visit = (a, stack) => {
+    if (state.get(a.id) === 2) return;
+    if (state.get(a.id) === 1) throw new Error("analyzer DAG: cycle " + stack.concat(a.id).join(" -> "));
+    state.set(a.id, 1);
+    for (const i of a.inputs) visit(byId.get(producer.get(i)), stack.concat(a.id));
+    state.set(a.id, 2); out.push(a);
+  };
+  for (const a of decl) visit(a, []);
+  return out;
+}
+
+const ANALYZERS = topoSort(ANALYZERS_DECL).map((a) => Object.assign({ after: a.inputs.map((i) => ANALYZERS_DECL.find((x) => x.outputs.includes(i)).id) }, a));
 
 function runAnalyzers(bundle) {
   const facts = {};
@@ -40,7 +67,10 @@ function runAnalyzers(bundle) {
     try {
       const view = { bundle, facts, findingsSoFar: findings.slice(), data: Object.assign(toLegacyData(bundle, facts), { summary: facts.summary }) };
       const r = a.run(view, facts) || {};
-      Object.assign(facts, r.facts || {});
+      for (const [k, v] of Object.entries(r.facts || {})) {
+        if (Object.prototype.hasOwnProperty.call(facts, k)) throw new Error("facts." + k + " already written (by another analyzer)");
+        facts[k] = v && typeof v === "object" ? Object.freeze(v) : v;
+      }
       findings.push(...(r.findings || []));
       runs.push({ id: a.id, version: a.version, status: "ok", durationMs: Date.now() - t0, findings: (r.findings || []).length });
     } catch (e) {
@@ -61,4 +91,4 @@ function runAnalyzers(bundle) {
   return { findings: sortFindings(Array.from(byId.values())), facts, runs };
 }
 
-module.exports = { ANALYZERS, runAnalyzers };
+module.exports = { ANALYZERS, ANALYZERS_DECL, topoSort, runAnalyzers };

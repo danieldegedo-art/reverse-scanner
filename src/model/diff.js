@@ -11,12 +11,12 @@ const { redactUrl } = require("../redact/mask");
 
 const SEC_HEADERS = ["content-security-policy", "content-security-policy-report-only", "strict-transport-security", "x-frame-options", "x-content-type-options", "referrer-policy", "permissions-policy", "cross-origin-opener-policy", "cross-origin-resource-policy"];
 
+// Path template through the one canonical normalizer (src/model/ids.js).
+// Both sides of a diff are templated at diff time, so baselines written by an
+// older version compare correctly.
 function template(u) {
-  try {
-    const x = new URL(u);
-    const path = x.pathname.split("/").map((s) => (/^\d+$/.test(s) ? "{n}" : /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s) ? "{uuid}" : /^[0-9a-f]{16,}$/i.test(s) ? "{hex}" : /^\[REDACTED/.test(s) ? "{redacted}" : s)).join("/");
-    return x.host + path;
-  } catch (e) { return String(u); }
+  const { templatePath } = require("./ids");
+  try { const x = new URL(u); return x.host + templatePath(x.pathname); } catch (e) { return String(u); }
 }
 
 function primary(b) { return (b.passes || [])[0] || null; }

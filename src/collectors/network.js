@@ -136,6 +136,7 @@ function createNetworkCollector() {
         break;
       }
       case "rs.wsKeys": { const c = sockets.get(p.requestId); if (c) for (const k of p.keys || []) if (c.keys.size < 40) c.keys.add(k); break; }
+      case "rs.reqShape": { const rec = requests.get(p.requestId); if (rec && p.shape) rec.reqShape = p.shape; break; }
       case "rs.postData": {
         const rec = requests.get(p.requestId); if (!rec) break;
         if (p.ok) { rec.postKeys = p.keys || []; rec.postBodyType = p.bodyType; rec.postDataLength = p.length; rec.postDataMissing = false; rec.postDataVia = "Network.getRequestPostData"; }
@@ -156,6 +157,7 @@ function createNetworkCollector() {
           if (p.via === "sweep") bodyStats.capturedLate++;
           if (p.truncated) { bodyStats.truncated++; rec.bodyTruncated = true; }
           if (Array.isArray(p.topKeys) && p.topKeys.length) rec.respSampleKeys = p.topKeys;
+          if (p.shape) rec.respShape = p.shape;
           rec.bodySha256 = p.sha256 || null; rec.bodySri384 = p.sri384 || null; rec.bodyHmac = p.hmac || null; rec.bodyHashBasis = p.hashBasis || null; rec.bodySize = p.size || null; rec.bodyStored = !!p.stored; if (p.storeSkipped) rec.bodyStoreSkipped = p.storeSkipped;
           if (p.sourceMapRef) rec.sourceMapRef = p.sourceMapRef;
           if (p.inlineMap) rec.inlineMap = p.inlineMap;

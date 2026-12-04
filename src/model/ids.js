@@ -1,0 +1,125 @@
+"use strict";
+
+// Canonical identity (v3 M2.5): ONE normalizer for "the same endpoint" across
+// collectors, analyzers, decoders, the knowledge graph and the diff. Inputs
+// are URLs that were already redacted at ingest (typed tags such as
+// "[REDACTED:uuid-v4:len=36]"); nothing here ever sees a raw value.
+//
+//   segmentClass(seg)        -> null (literal) | "int" | "uuid" | "objectid" | ...
+//   templatePath(pathname)   -> "/users/{int}/orders/{uuid}"
+//   endpointKey(method, url, op?) -> "GET api.example.com/users/{int}#op"
+//   endpointId(...)          -> "ep:" + 12 hex (stable across scans)
+//   templatizeObserved(obs)  -> schema-gated merging of literal segments
+//
+// Schema-gated templating: a literal path position becomes a parameter only
+// when (a) it holds >= 3 distinct values across observations AND (b) the
+// responses at the sibling paths share one response shape, AND (c) none of
+// the values is a code-attested literal (a route string found in the site's
+// own JavaScript). A cardinality-only rule merged 300 distinct resources into
+// one endpoint and swallowed "/products/new".
+
+const crypto = require("crypto");
+
+const TAG = /^\[REDACTED[: ](?:([a-z0-9:_-]{1,40}):)?len=\d+\]$/;
+
+// Class of one (redacted) path segment; null = keep the literal.
+function segmentClass(seg) {
+  let s = String(seg || "");
+  try { s = decodeURIComponent(s); } catch (e) {}
+  if (!s) return null;
+  const t = TAG.exec(s);
+  if (t) {
+    const shape = t[1] || "token";
+    if (/^uuid/.test(shape)) return "uuid";
+    if (/^prefixed:/.test(shape)) return shape.split(":")[1] + "_id";
+    return shape.replace(/[^a-z0-9_]/g, "_");
+  }
+  if (/^\d+$/.test(s)) return /^(19|20)\d\d$/.test(s) ? null : "int"; // years stay literal (date paths)
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return "uuid";
+  if (/^[0-9a-f]{24}$/i.test(s)) return "objectid";
+  if (/^[0-9a-f]{16,}$/i.test(s)) return "hex";
+  if (/^\{[a-z0-9_]+\}$/i.test(s)) return s.slice(1, -1); // already a template
+  return null;
+}
+
+function templatePath(pathname) {
+  const segs = String(pathname || "/").split("/");
+  return segs.map((s) => { const c = segmentClass(s); return c ? "{" + c + "}" : s; }).join("/") || "/";
+}
+
+function parse(url) {
+  try { return new URL(url); } catch (e) { try { return new URL(url, "https://unknown.invalid"); } catch (x) { return null; } }
+}
+
+// "GET api.example.com/users/{int}" (+ "#OperationName" for GraphQL / RPC).
+function endpointKey(method, url, op) {
+  const u = parse(url);
+  const host = u ? u.host.toLowerCase() : "?";
+  const path = u ? templatePath(u.pathname) : templatePath(String(url));
+  return String(method || "GET").toUpperCase() + " " + host + path + (op ? "#" + op : "");
+}
+
+function endpointId(method, url, op) {
+  return "ep:" + crypto.createHash("sha1").update(endpointKey(method, url, op)).digest("hex").slice(0, 12);
+}
+
+function hostId(host) { return "host:" + String(host || "").toLowerCase(); }
+
+// Schema-gated templating over observations of literal paths.
+//   obs: [{ method, host, path (already templatePath'ed), shapeHash? }]
+//   opts.attested: Set of literal paths / segments found in first-party code
+// Returns Map(originalKey -> mergedKey) for keys that were generalized.
+function templatizeObserved(obs, opts) {
+  const o = opts || {};
+  const attested = o.attested || new Set();
+  const minDistinct = o.minDistinct || 3;
+  const keyOf = (x) => x.method + " " + x.host + x.path;
+  const out = new Map();
+  const bySig = new Map();
+  for (const x of obs) {
+    const segs = x.path.split("/");
+    const sig = x.method + " " + x.host + " " + segs.length;
+    if (!bySig.has(sig)) bySig.set(sig, []);
+    bySig.get(sig).push(Object.assign({ segs }, x));
+  }
+  for (const list of bySig.values()) {
+    if (list.length < minDistinct) continue;
+    const n = list[0].segs.length;
+    for (let i = 1; i < n; i++) {
+      // Siblings: same segments everywhere except position i.
+      const buckets = new Map();
+      for (const x of list) {
+        if (/^\{.*\}$/.test(x.segs[i])) continue;
+        const k = x.segs.map((s, j) => (j === i ? "*" : s)).join("/");
+        if (!buckets.has(k)) buckets.set(k, []);
+        buckets.get(k).push(x);
+      }
+      for (const [k, all] of buckets) {
+        // Code-attested literals are never merged; the rest is grouped by
+        // response shape (unknown shape = never merged).
+        const byShape = new Map();
+        for (const m of all) {
+          if (attested.has(m.segs[i]) || attested.has(m.path) || !m.shapeHash) continue;
+          if (!byShape.has(m.shapeHash)) byShape.set(m.shapeHash, []);
+          byShape.get(m.shapeHash).push(m);
+        }
+        for (const members of byShape.values()) {
+          if (new Set(members.map((m) => m.segs[i])).size < minDistinct) continue;
+          const merged = k.replace("*", "{" + (paramNameFor(members[0].segs, i) || "param") + "}");
+          for (const m of members) out.set(keyOf(m), m.method + " " + m.host + merged);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// "/users/{x}" -> "user"; "/articles/{x}" -> "article"; else null.
+function paramNameFor(segs, i) {
+  const prev = String(segs[i - 1] || "").toLowerCase();
+  if (!/^[a-z][a-z_-]{1,30}$/.test(prev)) return null;
+  const singular = prev.replace(/ies$/, "y").replace(/(ses|xes|zes|ches|shes)$/, (m) => m.slice(0, -2)).replace(/s$/, "");
+  return singular.replace(/-/g, "_") + "_slug";
+}
+
+module.exports = { segmentClass, templatePath, endpointKey, endpointId, hostId, templatizeObserved, paramNameFor };

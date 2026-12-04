@@ -17,6 +17,19 @@ const { tokenize } = require("../analyzers/js/tokenizer");
 const { extract } = require("../analyzers/js/extractors");
 const retire = require("../analyzers/js/retire");
 const { inventory } = require("../analyzers/js/sourcemap-inventory");
+const shapes = require("../protocols/shapes");
+
+// Value-free shape of a JSON text (null when not JSON / too large). The
+// serialized shape is capped at 64 KB; a bigger one is reported truncated.
+function jsonShape(text, fpKey) {
+  const s = String(text || "");
+  if (!/^\s*[{[]/.test(s) || s.length > 8 * 1024 * 1024) return null;
+  let parsed; try { parsed = shapes.parseJson(s); } catch (e) { return null; }
+  const sh = shapes.shapeOf(parsed.value, { key: fpKey || null });
+  const hash = shapes.shapeHash(sh);
+  const ser = JSON.stringify(sh);
+  return ser.length > 64 * 1024 ? { hash, truncated: true, fields: shapes.flattenShape(sh, { max: 300 }).length } : { hash, shape: sh, exactBigInts: parsed.exactBigInts };
+}
 const HTML_MARKERS = VENDORS.filter((v) => v.html).map((v) => ({ id: v.id, re: v.html.source, flags: v.html.flags }));
 
 const stores = new Map();
@@ -139,6 +152,7 @@ function runTask(t) {
     const stats = {};
     return { hits: secrets.scanText(text, t.label, { kind: t.kind || "none", stats }), stats };
   }
+  if (t.op === "shape") return { shape: jsonShape(text, t.fpKey) };
   if (t.op === "blocks") {
     // In-page text blocks: counts + in-memory shingles (text is dropped here).
     const r = content.analyzeBlocks(t.blocks, { key: t.contentKey });
@@ -177,7 +191,7 @@ function runBody(t, text, buf) {
     // journaled copy is redacted by the caller.
     if (js.static.manifest) out.memChunks = { publicPath: js.static.manifest.publicPath, chunks: js.static.manifest.chunks.slice(), manifests: js.static.manifest.manifests.slice() };
   }
-  if (isJson) out.topKeys = topLevelKeys(text);
+  if (isJson) { out.topKeys = topLevelKeys(text); const js = jsonShape(text, t.fpKey); if (js) out.shape = js; }
   if (isJs || isCss) {
     const ref = findSourceMapRef(text, isCss ? "css" : "js");
     if (ref && ref.startsWith("data:")) {

@@ -383,7 +383,7 @@ async function runPass(ctx, spec) {
       const took = Math.min(approx, caps.maxBodyBytes);
       totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
-      const r = await ctx.pool.run({ op: "body", text, b64, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
+      const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
       text = null; b64 = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
       if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }
@@ -397,7 +397,7 @@ async function runPass(ctx, spec) {
       if (st && /stream/.test(source) && st.truncated) truncated = true;
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : /stream/.test(source) ? " (streamed)" : ""), {
         via, truncated, sha256: r.sha256 || null, sri384: r.sri384 || null, hmac: r.hmac || null, hashBasis: r.hashBasis || null, size: r.size, stored: !!r.stored, storeSkipped: r.storeSkipped || null, topKeys: r.topKeys || [],
-        sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
+        shape: r.shape || null, sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
         static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
@@ -458,6 +458,7 @@ async function runPass(ctx, spec) {
       if (!rawUrl.has(k) || params.redirectResponse) rawUrl.set(k, params.request.url);
       rawMethod.set(k, params.request.method || "GET");
       if (urlNeedsSecretScan(params.request.url)) scanForSecrets(String(params.request.url).slice(0, MAX_URL_SCAN), "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
+      if (params.request.postData && /json/i.test(JSON.stringify(params.request.headers || {}))) requestShape(k, params.request.postData, sid);
       if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
       const sig = urlSignals(params.request.url, params.request.headers || {}, target);
       if (sig) emit("rs.urlSignals", Object.assign({ requestId: k }, sig), sidExtra(sid));
@@ -522,6 +523,11 @@ async function runPass(ctx, spec) {
     }
   }
 
+  // Value-free shape of a JSON request body (computed in the worker).
+  function requestShape(key, text, sid) {
+    pending.push(ctx.pool.run({ op: "shape", text: String(text), fpKey: ctx.runKey }).then((r) => { if (r && r.shape) emit("rs.reqShape", { requestId: key, shape: r.shape }, sidExtra(sid)); }));
+  }
+
   function fetchPostData(mux, sid, cdpSid, requestId, req) {
     pending.push((async () => {
       const r = await mux.send("Network.getRequestPostData", { requestId }, { sessionId: cdpSid, timeoutMs: 5000 });
@@ -532,6 +538,7 @@ async function runPass(ctx, spec) {
       const text = bytes ? bytes.toString("utf-8") : String(r.postData);
       const pk = bytes && !/(json|x-www-form-urlencoded|text\/)/i.test(String(ct || "")) ? { keys: [], bodyType: "binary" } : extractPostKeys(text, ct);
       emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: bytes ? bytes.length : text.length, keys: pk.keys, bodyType: pk.bodyType, binary: !!bytes }, sidExtra(sid));
+      if (!bytes && /json/i.test(String(ct || ""))) requestShape(keyOf(sid, requestId), text, sid);
       scanForSecrets(text, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url), /json/i.test(String(ct || "")) ? "json" : "url");
     })());
   }

@@ -88,7 +88,7 @@ test("diff: findings new / resolved, scripts, headers, cookies; PCI 11.6.1 tags 
   assert.strictEqual(d.scripts.changed[0].script, "cdn.x.example/a.js");
   assert.deepStrictEqual(d.headers.map((h) => h.header), ["content-security-policy"]);
   assert.deepStrictEqual(d.cookies.changed[0].attributes, ["httpOnly: true -> false"]);
-  assert.deepStrictEqual(d.endpoints.added, ["POST api.shop.example/v1/orders/{n}/refund"]);
+  assert.deepStrictEqual(d.endpoints.added, ["POST api.shop.example/v1/orders/{int}/refund"]);
   assert.ok(d.pci1161.some((x) => /NEW script skim\.example/.test(x)) && d.pci1161.some((x) => /header changed content-security-policy/.test(x)));
   assert.ok(diffLines(d).some((l) => /PCI DSS 11\.6\.1/.test(l)));
 });

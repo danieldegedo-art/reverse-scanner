@@ -17,6 +17,15 @@ const A = "static@1";
 const SEV = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const topSev = (vs) => vs.map((v) => (SEV[v.severity] != null ? v.severity : "medium")).sort((a, b) => SEV[a] - SEV[b])[0] || "medium";
 
+// Code paths are often relative to an API base path (axios baseURL, "/api"):
+// a code path matches an observed one when it is a suffix after whole segments.
+function observedByBase(observed, codePath) {
+  if (!codePath || codePath === "/") return false;
+  const cp = codePath.startsWith("/") ? codePath : "/" + codePath;
+  for (const o of observed) if (o.length > cp.length && o.endsWith(cp) && o[o.length - cp.length - 1] !== undefined && o.slice(0, o.length - cp.length).endsWith("")) { const pre = o.slice(0, o.length - cp.length); if (/^(\/[A-Za-z0-9_.-]+){1,3}$/.test(pre)) return true; }
+  return false;
+}
+
 function collect(bundle, fp) {
   const items = [], seen = new Set();
   for (const p of bundle.passes) {
@@ -39,7 +48,9 @@ function run(view) {
   const fp = makeFirstParty(bundle.scan.target, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
   const items = collect(bundle, fp);
   const observed = new Set();
-  for (const p of bundle.passes) for (const r of p.evidence.requests || []) { const u = parseUrl(r.url); if (u) observed.add(u.pathname.replace(/\/\d+(?=\/|$)/g, "/{n}")); }
+  const { templatePath } = require("../model/ids");
+  const norm = (p) => templatePath(String(p).replace(/\{EXPR\}/g, "{int}")).replace(/\{[a-z0-9_]+\}/g, "{x}");
+  for (const p of bundle.passes) for (const r of p.evidence.requests || []) { const u = parseUrl(r.url); if (u) observed.add(norm(u.pathname)); }
   const S = { sources: items.length, firstPartySources: items.filter((i) => i.firstParty).length, endpoints: [], graphql: { ops: [], operationNames: [], persisted: 0, introspection: false }, routes: [], admin: [], config: { publicEnv: [], dangerous: [], values: [], keys: [] },
     flags: [], infra: { hosts: [], internal: [], ips: [] }, buckets: [], emails: [], comments: [], debug: [], gating: { counts: {}, samples: [] }, libraries: [], manifests: [], sourceMaps: [], obfuscated: [], retireDb: retire.dbInfo() };
   const epMap = new Map();
@@ -52,7 +63,7 @@ function run(view) {
       if (prev) { prev.sources++; continue; }
       let path = e.url; try { path = new URL(e.url, "https://x.invalid").pathname; } catch (x) {}
       const host = (() => { try { return /^(https?:)?\/\//.test(e.url) ? new URL(e.url, "https://x.invalid").hostname : null; } catch (x) { return null; } })();
-      epMap.set(k, { method: e.method, url: e.url, tags: e.tags || [], call: !!e.call, sources: 1, from: it.kind, thirdParty: host ? !fp(host) : false, observed: observed.has(path.replace(/\{EXPR\}/g, "{n}").replace(/\/\d+(?=\/|$)/g, "/{n}")) });
+      epMap.set(k, { method: e.method, url: e.url, tags: e.tags || [], call: !!e.call, sources: 1, from: it.kind, thirdParty: host ? !fp(host) : false, observed: observed.has(norm(path)) || observedByBase(observed, norm(path)) });
     }
     const g = st.graphql || {};
     for (const o of g.ops || []) add(S.graphql.ops, o, 150, (x) => x.type + x.name);
