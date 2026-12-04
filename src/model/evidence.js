@@ -240,6 +240,7 @@ function toLegacyData(bundle, facts) {
     paywall: f.paywall || null,
     static: f.static || null,
     api: f.api || null,
+    authz: f.authz || null,
     decoded: f.decoded || null,
     trust: (() => { try { return require("./trust").trustTable(bundle.graph || f.bkg || null, require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json")); } catch (e) { return null; } })(),
     secretStats: f.secretStats || null,

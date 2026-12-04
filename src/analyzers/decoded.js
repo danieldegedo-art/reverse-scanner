@@ -60,6 +60,26 @@ function run(view) {
   const gated = guestDenied.filter((t) => sessionAllowed.has(t));
   if (gated.length) add("access", "CONFIRMED", plural(gated.length, "endpoint") + " answer" + (gated.length === 1 ? "s" : "") + " the guest with 401/402/403 but the session with success: access is enforced server-side for " + (gated.length === 1 ? "it" : "them") + ".", gated.slice(0, 3).flatMap((id) => (denies.find((e) => e.to === id) || {}).ev || []).slice(0, 3));
 
+  // 2b. Gate types (authorization matrix) and bot management.
+  const az = f.authz;
+  if (az && az.rows && az.rows.length) {
+    const G = az.gates || {};
+    const parts = [];
+    if (G.G2) parts.push(G.G2 + " need a login");
+    if (G.G3) parts.push(G.G3 + " are plan / role gated");
+    if (G.G4) parts.push(G.G4 + " return fewer or truncated fields to the lower state (server-side redaction, INFERRED)");
+    if (G.G5) parts.push(G.G5 + " send the full content to a state the page walls off (client-side-only gate, INFERRED)");
+    if (G.G1) parts.push(G.G1 + " are personalized");
+    if (G.G0) parts.push(G.G0 + " are public");
+    if (G.G6) parts.push(G.G6 + " answered the same state inconsistently");
+    const strong = (G.G2 || 0) + (G.G3 || 0) + (G.G0 || 0) + (G.G6 || 0);
+    if (parts.length) add("access", strong ? "CONFIRMED" : "INFERRED", "Access model across " + az.states.join(" / ") + ": of " + plural(az.rows.length, "operation") + ", " + parts.join("; ") + ". Comparable core: " + az.coverage.percent + "% of operations were seen in two or more states.", az.rows.filter((r) => r.gate).slice(0, 3).map((r) => r.evidence[0]));
+    else add("access", "UNKNOWN", "NOT DETERMINED: no operation was seen in two comparable states, so the access model is unknown (scan a guest and a session state).", []);
+  }
+  const bw = f.botwall;
+  if (bw && bw.vendors && bw.vendors.length) add("defense", weakest(...bw.vendors.map((v) => v.status)) === "CONFIRMED" ? "CONFIRMED" : "INFERRED", "Bot defense in front of the site: " + bw.vendors.map((v) => v.name + (v.status === "CONFIRMED" ? "" : " (likely)")).join(", ") + ".", []);
+  if (bw && bw.challenged && bw.challenged.length) add("defense", "UNKNOWN", "NOT DETERMINED: " + plural(bw.challenged.length, "pass") + " (" + bw.challenged.map((c) => c.pass).join(", ") + ") got a bot / WAF challenge instead of the page; nothing from them describes the real backend.", []);
+
   // 3. Data.
   const schemas = nodes("Schema");
   if (schemas.length) add("data", "CONFIRMED", "Responses carry " + plural(schemas.length, "distinct payload schema") + " (" + schemas.reduce((n, s) => n + (s.attrs.fields || 0), 0) + " fields in total); entities and relations are decoded in the data-model section when available.", schemas.slice(0, 2).flatMap((s) => s.ev || []).slice(0, 2));

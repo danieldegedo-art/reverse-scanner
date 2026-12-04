@@ -21,6 +21,7 @@ Verify every finding before acting on it.
 ------------------------------------------------------------------------------
   [CONFIRMED] The page called 1 distinct API operation on 1 first-party host.  [E1]
   [CONFIRMED] API styles in use: rest-json (1).  [E1]
+  [NOT DETERMINED] no operation was seen in two comparable states, so the access model is unknown (scan a guest and a session state).
   [CONFIRMED] Responses carry 1 distinct payload schema (3 fields in total); entities and relations are decoded in the data-model section when available.  [E1]
   [INFERRED] Paywall: no paywall observed; enforcement: no wall observed for the guest; leak: no leak observed for the guest.
   [NOT DETERMINED] 6 capture or analysis gaps (see the coverage findings); statements above are limited to what was observed.
@@ -191,6 +192,11 @@ Verify every finding before acting on it.
     [1P] GET    news.rsfix.test:<PORT>/api/config   [rest-json]  x1
           status guest=200; auth none seen - not required [CONFIRMED: a guest request succeeded]
           200: theme:string(code), features:array, features[]:string(code)
+
+  AUTHORIZATION MATRIX (first-party operations x states; never replayed - each cell is what the page itself got)
+  States: guest. Comparable core: 0 of 1 operations (0%) were seen in two or more states; other cells print n/r = NOT DETERMINED.
+    operation        guest          gate
+    GET /api/config  allow          UNKNOWN
 
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
