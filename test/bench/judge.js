@@ -125,7 +125,9 @@ function judge(bundle, truth, opts) {
   if (T.technologies) metrics.technologies = setPR(keysOf("Technology"), T.technologies, "technology");
   if (T.protocols) metrics.protocols = setPR(nodes.filter((n) => n.type === "Channel" || n.type === "Endpoint").flatMap((n) => [].concat((n.attrs && (n.attrs.protocol || n.attrs.style)) || [])).map((x) => String(x).toLowerCase()), T.protocols, "protocol");
   if (T.relations) {
-    const rel = nodes.filter((n) => n.type === "Relation").map((n) => String(n.key).toLowerCase());
+    // Relations: Relation nodes ("A->B") or refersTo edges between Entity nodes (M6).
+    const rel = nodes.filter((n) => n.type === "Relation").map((n) => String(n.key).toLowerCase())
+      .concat(((bundle.graph && bundle.graph.edges) || []).filter((e) => e.type === "refersTo" && /^Entity:/.test(e.from) && /^Entity:/.test(e.to)).map((e) => (e.from.slice(7) + "->" + e.to.slice(7)).toLowerCase()));
     const want = T.relations.map(([a, b]) => (a + "->" + b).toLowerCase());
     metrics.relations = setPR(rel.filter((r) => /->/.test(r)), want, "relation");
   }

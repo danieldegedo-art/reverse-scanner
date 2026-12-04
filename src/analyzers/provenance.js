@@ -37,7 +37,15 @@ function shapeFps(shape, out, path, depth) {
 const leaf = (p) => String(p).replace(/\[\]|\{\}/g, "").split(/[.:]/).filter(Boolean).pop() || "";
 const words = (s) => String(s).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w && !/^(x|id|ids|api|v\d|get|the)$/.test(w));
 // Do the producer field and the consumer slot name the same thing?
-function namesAgree(prodAt, consAt, consTemplate) {
+function namesAgree(prodAt, consAt, consTemplate, prodTemplate) {
+  // A list's "id" flowing into the path slot right after the same collection
+  // name: GET /api/v1/stores -> $.items[].id -> /api/v1/stores/{id}.
+  if (/^path:\d+$/.test(consAt) && consTemplate && prodTemplate && /(^|\.|\[\])(id|_id|uuid|slug|key)$/i.test(String(prodAt).replace(/\[\]$/, ""))) {
+    const i = parseInt(consAt.split(":")[1], 10);
+    const coll = String(consTemplate).split("/")[i - 1];
+    const last = String(prodTemplate).split("/").filter(Boolean).pop();
+    if (coll && last && coll === last && !/^\{/.test(coll)) return true;
+  }
   const a = words(leaf(prodAt)), b = words(leaf(consAt).replace(/^\d+$/, ""));
   if (/^path:\d+$/.test(consAt) && consTemplate) {
     const i = parseInt(consAt.split(":")[1], 10);
@@ -78,7 +86,7 @@ function run(view) {
         for (const pr of producers.get(c.fp) || []) {
           if (pr.op.key === op.key && pr.at === c.at) continue;
           const bits = c.bits != null ? c.bits : pr.bits;
-          const agree = namesAgree(pr.at, c.at, op.template);
+          const agree = namesAgree(pr.at, c.at, op.template, pr.op.template);
           const label = bits >= 64 ? "CONFIRMED" : agree ? "INFERRED" : null;
           if (!label) { dropped++; continue; }
           joined++;

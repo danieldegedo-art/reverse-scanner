@@ -69,6 +69,8 @@ function hostId(host) { return "host:" + String(host || "").toLowerCase(); }
 //   obs: [{ method, host, path (already templatePath'ed), shapeHash? }]
 //   opts.attested: Set of literal paths / segments found in first-party code
 // Returns Map(originalKey -> mergedKey) for keys that were generalized.
+const CONTAINER_SEG = /^(|api|apis|rest|v\d+(\.\d+)?|public|internal|admin|graphql|rpc|json|data)$/i;
+const PLAIN_WORD = /^[a-z][a-z_]{1,39}$/;
 function templatizeObserved(obs, opts) {
   const o = opts || {};
   const attested = o.attested || new Set();
@@ -105,6 +107,10 @@ function templatizeObserved(obs, opts) {
         }
         for (const members of byShape.values()) {
           if (new Set(members.map((m) => m.segs[i])).size < minDistinct) continue;
+          // Collection names, not values: plain words right under a container
+          // segment (/api/v1/owners, /api/v1/stores with the same generic
+          // envelope) are never merged into one template.
+          if (CONTAINER_SEG.test(members[0].segs[i - 1] || "") && members.every((m) => PLAIN_WORD.test(m.segs[i]))) continue;
           const merged = k.replace("*", "{" + (paramNameFor(members[0].segs, i) || "param") + "}");
           for (const m of members) out.set(keyOf(m), m.method + " " + m.host + merged);
         }

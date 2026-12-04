@@ -88,6 +88,7 @@ function run(view) {
   // operation of its own.
   const normT = (t) => String(t).replace(/\{[^}]+\}/g, "{x}").replace(/\/+$/, "") || "/";
   const observedT = Array.from(ops.values()).map((o) => normT(o.template));
+  const observedMT = Array.from(ops.values()).map((o) => ({ m: o.method, t: normT(o.template) }));
   const codePaths = [];
   // AST-decoded calls first (M5: base constants resolved, methods read from
   // the request options), then the tokenizer path; the first wins on a tie.
@@ -96,16 +97,17 @@ function run(view) {
     if (e.observed || !e.template || e.kind === "graphql") continue;
     const host = e.host || (target ? target.host : null);
     if (!host || (target && !fp(host.replace(/:\d+$/, "")))) continue;
-    const u = parseUrl((e.scheme || (target ? target.protocol.replace(":", "") : "https")) + "://" + host + String(e.template).replace(/\{[^}]*\}/g, "x").replace(/\?.*$/, ""));
+    const u = parseUrl((e.scheme || (target ? target.protocol.replace(":", "") : "https")) + "://" + host + String(e.template).replace(/(\{[^}]*\})+/g, "x").replace(/\?.*$/, ""));
     if (!u) continue;
     const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
-    codePaths.push({ e: { method: e.method && e.methodVia !== "default" ? e.method : "?", tags: ["ast"].concat(e.via ? [String(e.via).slice(0, 30)] : []) }, u, tpl, n: normT(tpl) });
+    codePaths.push({ e: { method: e.method && e.methodVia !== "default" ? String(e.method).replace(/\?$/, "") : "?", tags: ["ast"].concat(e.via ? [String(e.via).slice(0, 30)] : []) }, u, tpl, n: normT(tpl) });
   }
   for (const e of st.endpoints || []) {
     if (e.thirdParty) continue;
     let url = e.url;
     if (!/^(https?:)?\/\//.test(url)) url = (target ? target.origin : "https://unknown.invalid") + (url.startsWith("/") ? "" : "/") + url;
-    const u = parseUrl(url.replace(/\{EXPR\}/g, "x"));
+    // Adjacent expressions ("/api/v1/" + name + query) are one unknown piece.
+    const u = parseUrl(url.replace(/(\{EXPR\})+/g, "x"));
     if (!u) continue;
     const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
     codePaths.push({ e, u, tpl, n: normT(tpl) });
@@ -116,10 +118,20 @@ function run(view) {
     if (c.e.observed) continue;
     const n = c.n;
     if (n === "/" || n.split("/").length < 2) continue;
-    if (observedT.some((o) => segSuffix(o, n) || o.includes(n + "/") || o.startsWith(n + "/"))) continue;
+    // Already observed: the same path (or the code fragment is the tail of an
+    // observed path). When the code states the method, only an observed
+    // operation with that method counts (DELETE /pets/{id} is not GET /pets/{id}).
+    const cm = c.e.method && String(c.e.method).replace(/\?$/, "") ? String(c.e.method).replace(/\?$/, "").toUpperCase() : null;
+    const seenAs = (o) => segSuffix(o, n) || o.includes(n + "/") || o.startsWith(n + "/");
+    if (cm ? observedMT.some((o) => o.m === cm && seenAs(o.t)) : observedT.some(seenAs)) continue;
     if (codePaths.some((x) => x !== c && x.n !== n && segSuffix(x.n, n) && x.n.length > n.length)) continue;
     if (codeOnly.some((x) => normT(x.template) === n)) continue;
-    const e = c.e, u = c.u, tpl = c.tpl;
+    // A code template whose parameters line up with an observed operation of
+    // the same method is that operation (POST /api/v1/{param} vs POST /api/v1/pets).
+    const cs = n.split("/");
+    const meth = c.e.method && String(c.e.method).replace(/\?$/, "") ? String(c.e.method).replace(/\?$/, "").toUpperCase() : "GET";
+    if (Array.from(ops.values()).some((o) => o.method === meth && (() => { const os = normT(o.template).split("/"); return os.length === cs.length && cs.every((x, j) => x === os[j] || x === "{x}"); })())) continue;
+    const e = Object.assign({}, c.e, { method: c.e.method ? String(c.e.method).replace(/\?$/, "") || "?" : c.e.method }), u = c.u, tpl = c.tpl;
     if (codeOnly.length < 200) codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
   }
 

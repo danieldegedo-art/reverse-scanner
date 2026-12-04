@@ -86,7 +86,7 @@ function stringFormat(s) {
 
 // Strings a client is likely to send back (value provenance, v3 M8): fields
 // named like slugs / handles / tokens / cursors, and words carrying digits.
-const CONSUMABLE_NAME = /(^|_|-)(slug|handle|username|login|token|cursor|next|after|before|continuation|ref|key|code|uid|sku)$|Id$|Slug$|Token$|Cursor$|Handle$/;
+const CONSUMABLE_NAME = /(^|_|-)(id|uuid|slug|handle|username|login|token|cursor|next|after|before|continuation|ref|key|code|uid|sku)$|Id$|Slug$|Token$|Cursor$|Handle$/;
 function consumable(name, v, f) {
   if (v.length < 6) return false;
   if (CONSUMABLE_NAME.test(String(name || ""))) return true;

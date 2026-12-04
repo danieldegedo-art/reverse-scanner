@@ -5,86 +5,94 @@
   "rule": "A claim family may be labelled CONFIRMED only when its bench precision has a Wilson-95% lower bound >= 0.95 over >= 73 judged claims (test/bench/score.js allowConfirmed). Families not listed here are direct observations and are not gated. A family may instead declare corroboration: N - then a claim backed by at least N distinct signal classes, one of them a direct observation, may be CONFIRMED without bench data (the rule the technology fingerprints use: two independent signal classes).",
   "families": {
     "template-merge": {
-      "tp": 1,
-      "fp": 0,
-      "benches": [
-        "bench-conduit"
-      ],
-      "wilsonLower": 0.207,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=1)"
-    },
-    "auth-enforcement": {
-      "tp": 1,
-      "fp": 0,
-      "benches": [
-        "bench-conduit"
-      ],
-      "wilsonLower": 0.207,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=1)"
-    },
-    "schema-field": {
-      "tp": 20,
-      "fp": 0,
-      "benches": [
-        "bench-conduit",
-        "bench-graphql"
-      ],
-      "wilsonLower": 0.839,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=20)"
-    },
-    "pagination": {
-      "tp": 1,
-      "fp": 0,
-      "benches": [
-        "bench-conduit"
-      ],
-      "wilsonLower": 0.207,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=1)"
-    },
-    "api-style": {
-      "tp": 7,
-      "fp": 0,
-      "benches": [
-        "bench-conduit"
-      ],
-      "wilsonLower": 0.646,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=7)"
-    },
-    "code-endpoint": {
-      "tp": 12,
-      "fp": 0,
-      "benches": [
-        "bench-conduit",
-        "bench-jsclient"
-      ],
-      "wilsonLower": 0.757,
-      "allowConfirmed": false,
-      "note": "insufficient calibration data (n=12)"
-    },
-    "entity": {
       "tp": 11,
       "fp": 0,
       "benches": [
-        "bench-ids"
+        "bench-conduit",
+        "bench-petstore"
       ],
       "wilsonLower": 0.741,
       "allowConfirmed": false,
       "note": "insufficient calibration data (n=11)"
     },
-    "relation": {
-      "tp": 8,
+    "auth-enforcement": {
+      "tp": 67,
       "fp": 0,
       "benches": [
-        "bench-ids"
+        "bench-conduit",
+        "bench-petstore"
       ],
-      "wilsonLower": 0.676,
+      "wilsonLower": 0.946,
       "allowConfirmed": false,
-      "note": "insufficient calibration data (n=8)"
+      "note": "insufficient calibration data (n=67)"
+    },
+    "schema-field": {
+      "tp": 229,
+      "fp": 0,
+      "benches": [
+        "bench-conduit",
+        "bench-graphql",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.984,
+      "allowConfirmed": true,
+      "note": "calibrated"
+    },
+    "pagination": {
+      "tp": 41,
+      "fp": 0,
+      "benches": [
+        "bench-conduit",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.914,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=41)"
+    },
+    "api-style": {
+      "tp": 95,
+      "fp": 0,
+      "benches": [
+        "bench-conduit",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.961,
+      "allowConfirmed": true,
+      "note": "calibrated"
+    },
+    "code-endpoint": {
+      "tp": 32,
+      "fp": 0,
+      "benches": [
+        "bench-conduit",
+        "bench-jsclient",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.893,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=32)"
+    },
+    "entity": {
+      "tp": 51,
+      "fp": 0,
+      "benches": [
+        "bench-ids",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.93,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=51)"
+    },
+    "relation": {
+      "tp": 17,
+      "fp": 0,
+      "benches": [
+        "bench-ids",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.816,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=17)"
     },
     "service": {
       "tp": 0,
@@ -114,6 +122,17 @@
       "wilsonLower": 0.646,
       "allowConfirmed": false,
       "note": "insufficient calibration data (n=7)"
+    },
+    "provenance": {
+      "tp": 13,
+      "fp": 0,
+      "benches": [
+        "bench-conduit",
+        "bench-petstore"
+      ],
+      "wilsonLower": 0.772,
+      "allowConfirmed": false,
+      "note": "insufficient calibration data (n=13)"
     }
   }
 }

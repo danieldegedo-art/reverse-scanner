@@ -25,7 +25,19 @@ const dbfp = require("../datamodel/dbfp");
 
 const API_TYPE = /^(xhr|fetch|eventsource|websocket|other|preflight|ping|document)$/;
 
-function samplesOf(bundle) {
+// The API decoder's schema-gated templates generalize slugs and handles that
+// templatePath() alone keeps literal; a literal value must never become an
+// entity name (or the endpoint identity).
+function opTemplateOf(ops, method, host, path) {
+  for (const o of ops) {
+    if (o.codeOnly || o.method !== method || o.host !== host) continue;
+    const a = o.template.split("/"), b = path.split("/");
+    if (a.length === b.length && a.every((s, i) => /^\{[^}]*\}$/.test(s) || s === b[i])) return o;
+  }
+  return null;
+}
+
+function samplesOf(bundle, ops) {
   const out = [];
   for (const p of bundle.passes || []) {
     if (isLeakPass(p, bundle)) continue;
@@ -35,7 +47,9 @@ function samplesOf(bundle) {
       if (!API_TYPE.test(r.resourceType || "other")) continue;
       const u = parseUrl(r.url); if (!u || !/^https?:$/.test(u.protocol)) continue;
       const method = String(r.method || "GET").toUpperCase();
-      out.push({ ep: endpointKey(method, r.url), method, host: u.host.toLowerCase(), template: templatePath(u.pathname), pass: p.label, state: role.state, status: r.status || null, shape: r.respShape.shape, ref: { t: "req", pass: p.label, id: r.requestId } });
+      const tp = templatePath(u.pathname);
+      const op = ops && ops.length ? opTemplateOf(ops, method, u.host.toLowerCase(), tp) : null;
+      out.push({ ep: op ? op.key : endpointKey(method, r.url), method, host: u.host.toLowerCase(), template: op ? op.template : tp, pass: p.label, state: role.state, status: r.status || null, shape: r.respShape.shape, ref: { t: "req", pass: p.label, id: r.requestId } });
     }
   }
   return out;
@@ -103,7 +117,7 @@ function run(view) {
   const bundle = view.bundle;
   const caps = (bundle.scan && bundle.scan.caps) || {};
   const volumeOn = !!caps.idVolumeEstimate;
-  const samples = samplesOf(bundle);
+  const samples = samplesOf(bundle, ((view.facts || {}).api && view.facts.api.operations) || []);
   const model = M.build(samples, {});
   const fp = dbfp.detect(samples, model.entities);
   const confirmedConstraints = constraintRelations(model, fp.serialization);
