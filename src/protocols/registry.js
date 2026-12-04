@@ -98,6 +98,6 @@ function loadBuiltins() {
   for (const m of BUILTINS) { try { register(require(m)); } catch (e) { /* a missing decoder module is reported by tests */ } }
 }
 // Decoder modules (src/protocols/<name>.js), each exporting one plugin.
-const BUILTINS = ["./graphql", "./realtime", "./postgrest", "./trpc", "./jsonrpc", "./firestore", "./flight", "./ai-stream", "../infra/body-signals"];
+const BUILTINS = ["./graphql", "./realtime", "./postgrest", "./trpc", "./jsonrpc", "./firestore", "./flight", "./ai-stream", "../infra/body-signals", "./flags"];
 
 module.exports = { register, decodeBody, decodeFrames, list, loadBuiltins, makeBudget, sanitize, BudgetExceeded, BUILTINS };
