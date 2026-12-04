@@ -139,3 +139,22 @@ test("rs.bundle/2: old bundles migrate in memory; summary.json; graph diff in di
   assert.strictEqual(s.graph.nodes, 1);
   assert.ok(JSON.stringify(s).length < 4096);
 });
+
+test("decoder registry: sniff/decode contract, budget, value-free sanitizer; graph claims contract", () => {
+  const reg = require("../../src/protocols/registry");
+  reg.register({ id: "test-echo", version: 1, transports: ["http-body"], sniff: (m) => (/x-test-proto/.test(m.mime) ? 1 : 0),
+    decode: (input, ctx) => { ctx.budget.take(10); return { records: [{ kind: "test.op", name: "GetUser", leaked: "bob@example.org", email: "a@b.co" }] }; } });
+  reg.register({ id: "test-hog", version: 1, transports: ["http-body"], sniff: (m) => (/x-test-proto/.test(m.mime) ? 1 : 0), decode: (input, ctx) => { for (;;) ctx.budget.take(1000); } });
+  const r = reg.decodeBody({ text: "{}", meta: { mime: "application/x-test-proto", url: "https://x.test/a" } }, { budgetOps: 5000 });
+  const rec = r.records.find((x) => x.decoder === "test-echo");
+  assert.strictEqual(rec.name, "GetUser");
+  assert.match(rec.leaked, /^\[value:len=\d+\]$/, "values are sanitized away");
+  assert.strictEqual(r.stats["test-hog"].error, "budget exhausted");
+  assert.deepStrictEqual(reg.decodeBody({ text: "{}", meta: { mime: "application/json" } }).records.filter((x) => /^test-/.test(x.decoder)), [], "sniff gates decoders");
+  const bkg = require("../../src/analyzers/bkg");
+  const bundle = { scan: { target: "https://x.test/", config: {} }, passes: [] };
+  const out = bkg.run({ bundle, facts: { demo: { graph: { nodes: [{ type: "Operation", key: "graphql:GetUser", claims: [{ signal: "graphql-sent-validated", w: 8, direct: true }] }], edges: [{ type: "partOf", from: { type: "Operation", key: "graphql:GetUser" }, to: { type: "Endpoint", key: "POST x.test/graphql" }, claims: [{ signal: "s", w: 8, direct: true }] }] } } } }, ["demo"]);
+  const n = out.facts.bkg.nodes.find((x) => x.id === "Operation:graphql:GetUser");
+  assert.ok(n && n.label === "CONFIRMED");
+  assert.strictEqual(out.facts.bkg.stats.sources.demo, 2);
+});

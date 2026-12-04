@@ -25,7 +25,30 @@ function loadCalibration() {
   try { return require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json") || {}; } catch (e) { return {}; }
 }
 
-function run(view) {
+// Generic claims from decoder analyzers: facts[src].graph =
+//   { nodes: [{ type, key, attrs?, claims: [{ signal, w, direct?, against?, ev?, family? }] }],
+//     edges: [{ type, from: { type, key }, to: { type, key }, attrs?, claims: [...] }],
+//     attrs: [{ node: { type, key }, name, value, claim: { signal, w, ev? } }] }
+function ingestClaims(g, src, part, by) {
+  if (!part) return 0;
+  let n = 0;
+  for (const x of (part.nodes || []).slice(0, 5000)) {
+    try { const id = g.node(x.type, x.key, x.attrs); for (const c of x.claims || []) { g.claim(id, Object.assign({ by: src }, c)); n++; } } catch (e) { /* unknown type: skipped and counted below */ }
+  }
+  for (const x of (part.edges || []).slice(0, 10000)) {
+    try {
+      const from = g.node(x.from.type, x.from.key), to = g.node(x.to.type, x.to.key);
+      const id = g.edge(x.type, from, to, x.attrs);
+      for (const c of x.claims || []) { g.claim(id, Object.assign({ by: src }, c)); n++; }
+    } catch (e) { /* skipped */ }
+  }
+  for (const x of (part.attrs || []).slice(0, 5000)) {
+    try { const id = g.node(x.node.type, x.node.key); g.attr(id, x.name, x.value, Object.assign({ by: src }, x.claim || {})); n++; } catch (e) { /* skipped */ }
+  }
+  return n;
+}
+
+function run(view, graphSources) {
   const bundle = view.bundle;
   const facts = view.facts || {};
   const g = new BKG();
@@ -132,9 +155,14 @@ function run(view) {
     g.claim(vid, { signal: "vendor-catalog", w: /CONFIRMED/i.test(v.status) ? W.direct : W.heuristic, direct: /CONFIRMED/i.test(v.status), ev: [], by });
   }
 
+  // Claims contributed by decoder analyzers (M3-M8).
+  const sources = {};
+  for (const src of graphSources || []) { const f = facts[src]; if (f && f.graph) sources[src] = ingestClaims(g, src, f.graph, by); }
+
   g.fuse(loadCalibration());
   const json = g.toJSON();
   json.stats.caps = { endpoints: CAP.endpoints, hosts: CAP.hosts, schemas: CAP.schemas, dropped: counts.dropped };
+  json.stats.sources = sources;
   return { findings: [], facts: { bkg: json } };
 }
 

@@ -227,6 +227,27 @@ async function runPass(ctx, spec) {
   const bodyState = new Map();
   const routes = new Map(); // sid -> { mux, cdpSid, type }
   const wsFrameScans = new Map();
+  // Raw frames per socket for the protocol decoders (memory only; flushed to
+  // the worker in batches; decoder state per socket is value-free).
+  const frameBatches = new Map(); // key -> { frames: [], bytes, url, wsProtocol, state, decoded }
+  const MAX_FRAMES_DECODED = 2000, FRAME_BATCH = 64;
+  const flushFrames = (key, sid) => {
+    const fb = frameBatches.get(key); if (!fb || !fb.frames.length) return;
+    const frames = fb.frames; fb.frames = []; fb.bytes = 0;
+    pending.push(ctx.pool.run({ op: "frames", frames, url: fb.url, wsProtocol: fb.wsProtocol, fpKey: ctx.runKey, state: fb.state }).then((r) => {
+      if (!r || !r.decoded) return;
+      fb.state = r.state || fb.state;
+      if (r.decoded.records.length || Object.keys(r.decoded.stats || {}).length) emit("rs.protoSig", { requestId: key, records: r.decoded.records.slice(0, 500), stats: r.decoded.stats }, sidExtra(sid));
+    }));
+  };
+  const queueFrame = (key, sid, dir, f) => {
+    let fb = frameBatches.get(key);
+    if (!fb) { fb = { frames: [], bytes: 0, url: rawUrl.get(key) || "", wsProtocol: null, state: {}, decoded: 0 }; frameBatches.set(key, fb); }
+    if (fb.decoded >= MAX_FRAMES_DECODED) { capHit("frames decoded per socket", MAX_FRAMES_DECODED); return; }
+    fb.decoded++;
+    fb.frames.push(Object.assign({ dir }, f)); fb.bytes += (f.text || f.b64 || "").length;
+    if (fb.frames.length >= FRAME_BATCH || fb.bytes > 256 * 1024) flushFrames(key, sid);
+  };
   // Streamed response bodies (SSE, NDJSON, RSC Flight, multipart, grpc-web):
   // chunks held in memory only, bounded per stream and per pass, analyzed
   // like any other body when the stream ends (or at pass end, unfinished).
@@ -383,7 +404,7 @@ async function runPass(ctx, spec) {
       const took = Math.min(approx, caps.maxBodyBytes);
       totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
-      const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
+      const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, method: rawMethod.get(rec.requestId) || rec.method || null, status: rec.status || null, headers: rec.respHeaders || {}, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
       text = null; b64 = null;
       if (!r || r.error) return bodyEvent(rec, "failed", "analysis failed: " + (r && r.error), { via });
       if (r.memChunks) { rawChunks.push(Object.assign({ from: raw, requestId: rec.requestId }, r.memChunks)); delete r.memChunks; }
@@ -397,7 +418,7 @@ async function runPass(ctx, spec) {
       if (st && /stream/.test(source) && st.truncated) truncated = true;
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : /stream/.test(source) ? " (streamed)" : ""), {
         via, truncated, sha256: r.sha256 || null, sri384: r.sri384 || null, hmac: r.hmac || null, hashBasis: r.hashBasis || null, size: r.size, stored: !!r.stored, storeSkipped: r.storeSkipped || null, topKeys: r.topKeys || [],
-        shape: r.shape || null, sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
+        shape: r.shape || null, decoded: r.decoded || null, sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
         static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
@@ -483,17 +504,27 @@ async function runPass(ctx, spec) {
     } else if (method === "Network.dataReceived" && params.data) {
       const st = streams.get(keyOf(sid, params.requestId));
       if (st) addStreamChunk(st, params.data);
+    } else if (method === "Network.webSocketCreated") {
+      rawUrl.set(keyOf(sid, params.requestId), params.url);
+    } else if (method === "Network.webSocketHandshakeResponseReceived" && params.response) {
+      const h = params.response.headers || {};
+      const proto = h["Sec-WebSocket-Protocol"] || h["sec-websocket-protocol"] || null;
+      const k = keyOf(sid, params.requestId);
+      const fb = frameBatches.get(k) || { frames: [], bytes: 0, url: rawUrl.get(k) || "", wsProtocol: null, state: {}, decoded: 0 };
+      fb.wsProtocol = proto ? String(proto).slice(0, 80) : null; fb.url = fb.url || rawUrl.get(k) || "";
+      frameBatches.set(k, fb);
     } else if (method === "Network.webSocketFrameSent" || method === "Network.webSocketFrameReceived") {
       const n = (wsFrameScans.get(sid + params.requestId) || 0) + 1;
       wsFrameScans.set(sid + params.requestId, n);
       const d = params.response && params.response.payloadData;
       if (n > MAX_WS_FRAMES_SCANNED) capHit("WebSocket frames scanned per socket", MAX_WS_FRAMES_SCANNED);
+      if (d != null) { const fk = keyOf(sid, params.requestId); queueFrame(fk, sid, method.endsWith("Sent") ? "sent" : "received", params.response.opcode === 1 ? { text: String(d).slice(0, 256 * 1024) } : { b64: String(d).slice(0, 350 * 1024) }); }
       if (n <= MAX_WS_FRAMES_SCANNED && d && params.response.opcode === 1) {
         scanForSecrets(d, "[" + label + "] WebSocket " + (method.endsWith("Sent") ? "sent" : "received") + " frame");
         emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: method.endsWith("Sent") ? "sent" : "received", keys: jsonKeys(d) }, sidExtra(sid));
       }
     } else if (method === "Network.eventSourceMessageReceived") {
-      if (params.data) { scanForSecrets(params.data, "[" + label + "] EventSource message"); emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: "received", keys: jsonKeys(params.data), sse: true, eventName: String(params.eventName || "").slice(0, 60) }, sidExtra(sid)); }
+      if (params.data) { queueFrame(keyOf(sid, params.requestId), sid, "received", { text: String(params.data).slice(0, 256 * 1024), event: String(params.eventName || "").slice(0, 60) }); scanForSecrets(params.data, "[" + label + "] EventSource message"); emit("rs.wsKeys", { requestId: keyOf(sid, params.requestId), dir: "received", keys: jsonKeys(params.data), sse: true, eventName: String(params.eventName || "").slice(0, 60) }, sidExtra(sid)); }
     } else if (/^DOMStorage\.domStorageItem(Added|Updated)$/.test(method) && params.newValue) {
       scanForSecrets(params.newValue, "[" + label + "] storage write " + (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]", "storage");
       addOwn(params.newValue, (params.storageId && params.storageId.isLocalStorage ? "localStorage" : "sessionStorage") + "[" + String(params.key).slice(0, 80) + "]");
@@ -525,7 +556,7 @@ async function runPass(ctx, spec) {
 
   // Value-free shape of a JSON request body (computed in the worker).
   function requestShape(key, text, sid) {
-    pending.push(ctx.pool.run({ op: "shape", text: String(text), fpKey: ctx.runKey }).then((r) => { if (r && r.shape) emit("rs.reqShape", { requestId: key, shape: r.shape }, sidExtra(sid)); }));
+    pending.push(ctx.pool.run({ op: "shape", text: String(text), fpKey: ctx.runKey, url: rawUrl.get(key) || "", method: rawMethod.get(key) || "POST", mime: "application/json" }).then((r) => { if (r && (r.shape || r.decoded)) emit("rs.reqShape", { requestId: key, shape: r.shape || null, decoded: r.decoded || null }, sidExtra(sid)); }));
   }
 
   function fetchPostData(mux, sid, cdpSid, requestId, req) {
@@ -1031,6 +1062,7 @@ async function runPass(ctx, spec) {
   }
 
   // ---- drain, unload hop (beacons), drain again ------------------------------
+  for (const [k, fb] of frameBatches) flushFrames(k, k.includes("|") ? k.split("|")[0] : "");
   // Streams that never finished (long-lived SSE, subscriptions): what was
   // received so far is analyzed as an unfinished body.
   for (const [k, st] of streams) {

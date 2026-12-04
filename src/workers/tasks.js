@@ -18,6 +18,14 @@ const { extract } = require("../analyzers/js/extractors");
 const retire = require("../analyzers/js/retire");
 const { inventory } = require("../analyzers/js/sourcemap-inventory");
 const shapes = require("../protocols/shapes");
+const protocols = require("../protocols/registry");
+
+// Protocol decoders over one body (value-free records; see registry.js).
+function decodeWith(t, text, buf, dir) {
+  const meta = { url: t.url || "", method: t.method || null, mime: t.mime || "", status: t.status || null, headers: t.headers || {}, resourceType: t.resourceType || null, dir: dir || "response" };
+  const r = protocols.decodeBody({ text, buf, meta }, { fpKey: t.fpKey || null });
+  return r.records.length || Object.keys(r.stats).length ? r : null;
+}
 
 // Value-free shape of a JSON text (null when not JSON / too large). The
 // serialized shape is capped at 64 KB; a bigger one is reported truncated.
@@ -152,7 +160,8 @@ function runTask(t) {
     const stats = {};
     return { hits: secrets.scanText(text, t.label, { kind: t.kind || "none", stats }), stats };
   }
-  if (t.op === "shape") return { shape: jsonShape(text, t.fpKey) };
+  if (t.op === "shape") return { shape: jsonShape(text, t.fpKey), decoded: decodeWith(t, text, null, "request") };
+  if (t.op === "frames") return { decoded: protocols.decodeFrames(t.frames || [], { url: t.url || "", wsProtocol: t.wsProtocol || null, mime: t.mime || "" }, { fpKey: t.fpKey || null, state: t.state || {} }), state: t.state || {} };
   if (t.op === "blocks") {
     // In-page text blocks: counts + in-memory shingles (text is dropped here).
     const r = content.analyzeBlocks(t.blocks, { key: t.contentKey });
@@ -216,6 +225,7 @@ function runBodyUncached(t, text, buf, code, h) {
     if (js.static.manifest) out.memChunks = { publicPath: js.static.manifest.publicPath, chunks: js.static.manifest.chunks.slice(), manifests: js.static.manifest.manifests.slice() };
   }
   if (isJson) { out.topKeys = topLevelKeys(text); const js = jsonShape(text, t.fpKey); if (js) out.shape = js; }
+  if (!isJs && !isCss) { try { const d = decodeWith(t, text, buf, "response"); if (d) out.decoded = d; } catch (e) { out.decoded = { records: [], stats: { registry: { error: String(e && e.message || e).slice(0, 120) } } }; } }
   if (isJs || isCss) {
     const ref = findSourceMapRef(text, isCss ? "css" : "js");
     if (ref && ref.startsWith("data:")) {

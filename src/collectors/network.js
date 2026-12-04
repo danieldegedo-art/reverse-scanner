@@ -136,7 +136,8 @@ function createNetworkCollector() {
         break;
       }
       case "rs.wsKeys": { const c = sockets.get(p.requestId); if (c) for (const k of p.keys || []) if (c.keys.size < 40) c.keys.add(k); break; }
-      case "rs.reqShape": { const rec = requests.get(p.requestId); if (rec && p.shape) rec.reqShape = p.shape; break; }
+      case "rs.reqShape": { const rec = requests.get(p.requestId); if (rec) { if (p.shape) rec.reqShape = p.shape; if (p.decoded) rec.reqDecoded = p.decoded; } break; }
+      case "rs.protoSig": { const c = sockets.get(p.requestId); if (c) { c.decoded = c.decoded || { records: [], stats: {} }; for (const r of p.records || []) if (c.decoded.records.length < 500) c.decoded.records.push(r); for (const [k, v] of Object.entries(p.stats || {})) { const s = c.decoded.stats[k] || (c.decoded.stats[k] = { frames: 0, records: 0 }); s.frames += v.frames || 0; s.records += v.records || 0; if (v.error) s.error = v.error; } } break; }
       case "rs.postData": {
         const rec = requests.get(p.requestId); if (!rec) break;
         if (p.ok) { rec.postKeys = p.keys || []; rec.postBodyType = p.bodyType; rec.postDataLength = p.length; rec.postDataMissing = false; rec.postDataVia = "Network.getRequestPostData"; }
@@ -158,6 +159,7 @@ function createNetworkCollector() {
           if (p.truncated) { bodyStats.truncated++; rec.bodyTruncated = true; }
           if (Array.isArray(p.topKeys) && p.topKeys.length) rec.respSampleKeys = p.topKeys;
           if (p.shape) rec.respShape = p.shape;
+          if (p.decoded) rec.decoded = p.decoded;
           rec.bodySha256 = p.sha256 || null; rec.bodySri384 = p.sri384 || null; rec.bodyHmac = p.hmac || null; rec.bodyHashBasis = p.hashBasis || null; rec.bodySize = p.size || null; rec.bodyStored = !!p.stored; if (p.storeSkipped) rec.bodyStoreSkipped = p.storeSkipped;
           if (p.sourceMapRef) rec.sourceMapRef = p.sourceMapRef;
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
