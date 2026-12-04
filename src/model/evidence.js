@@ -241,6 +241,7 @@ function toLegacyData(bundle, facts) {
     static: f.static || null,
     api: f.api || null,
     decoded: f.decoded || null,
+    trust: (() => { try { return require("./trust").trustTable(bundle.graph || f.bkg || null, require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json")); } catch (e) { return null; } })(),
     secretStats: f.secretStats || null,
     chunks: bundle.chunks || null,
     posture: f.posture || null,

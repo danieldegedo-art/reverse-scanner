@@ -22,7 +22,7 @@ const CAP = { endpoints: 1500, hosts: 300, schemas: 800, scripts: 300 };
 const API_TYPES = /^(xhr|fetch|eventsource|websocket|document|other|ping|preflight)$/;
 
 function loadCalibration() {
-  try { return require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json") || {}; } catch (e) { return {}; }
+  try { const c = require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json"); return (c && c.families) || {}; } catch (e) { return {}; }
 }
 
 // Generic claims from decoder analyzers: facts[src].graph =

@@ -24,6 +24,9 @@ Verify every finding before acting on it.
   [INFERRED] Paywall: no paywall observed; enforcement: no wall observed for the guest; leak: no leak observed for the guest.
   [NOT DETERMINED] NOT DETERMINED: 6 capture or analysis gaps (see the coverage findings); statements above are limited to what was observed.
   Reconstructed from what the browser observed (observe-only); not the site's own documentation.
+  How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):
+    access        CONFIRMED 2, INFERRED 0   not benchmarked
+    observation   CONFIRMED 8, INFERRED 0   direct observation (not inferred)
 
 
 1. SCAN SUMMARY

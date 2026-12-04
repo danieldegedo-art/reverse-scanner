@@ -24,5 +24,14 @@
     "license": "facts (no code reused)",
     "sha256": "73df62c249a4568876b98432e8af9eca64ba00ef946ddd14e65b9307644568d6",
     "fetched": "2026-11-29"
+  },
+  "calibration": {
+    "file": "vendor/calibration/decoder-bench-v1.json",
+    "description": "Per claim family bench precision; gates CONFIRMED for inference families (v3 M11)",
+    "source": "generated from the repository's own Decoder Bench",
+    "license": "project data",
+    "sha256": "6d86fe83911fd9fe04fe518692d6b2e4c67e792217e89eed76cc877bcae7013b",
+    "fetched": "2026-12-04",
+    "note": "Regenerate after bench changes and update sha256."
   }
 }

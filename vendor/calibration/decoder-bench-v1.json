@@ -1,0 +1,17 @@
+{
+  "schema": "rs.calibration/1",
+  "source": "Decoder Bench v1 (test/fixtures/sites/bench-*.js, scored by test/bench/score.js)",
+  "generated": "2026-12-04",
+  "rule": "A claim family may be labelled CONFIRMED only when its bench precision has a Wilson-95% lower bound >= 0.95 over >= 73 judged claims (test/bench/score.js allowConfirmed). Families not listed here are direct observations and are not gated.",
+  "families": {
+    "template-merge": { "tp": 7, "fp": 0, "benches": ["bench-conduit"], "allowConfirmed": false, "note": "insufficient calibration data (n=7)" },
+    "auth-enforcement": { "tp": 1, "fp": 0, "benches": ["bench-conduit"], "allowConfirmed": false, "note": "insufficient calibration data (n=1)" },
+    "schema-field": { "tp": 8, "fp": 0, "benches": ["bench-conduit"], "allowConfirmed": false, "note": "insufficient calibration data (n=8)" },
+    "pagination": { "tp": 1, "fp": 0, "benches": ["bench-conduit"], "allowConfirmed": false, "note": "insufficient calibration data (n=1)" },
+    "api-style": { "tp": 7, "fp": 0, "benches": ["bench-conduit"], "allowConfirmed": false, "note": "insufficient calibration data (n=7)" },
+    "entity": { "tp": 0, "fp": 0, "benches": [], "allowConfirmed": false, "note": "not yet benchmarked" },
+    "relation": { "tp": 0, "fp": 0, "benches": [], "allowConfirmed": false, "note": "not yet benchmarked" },
+    "service": { "tp": 0, "fp": 0, "benches": [], "allowConfirmed": false, "note": "not yet benchmarked" },
+    "technology": { "tp": 0, "fp": 0, "benches": [], "allowConfirmed": false, "note": "not yet benchmarked" }
+  }
+}

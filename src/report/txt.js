@@ -129,6 +129,11 @@ function buildReportModel(data) {
     for (const s of decodedPart.sentences) push("  [" + (TAG[s.status] || s.status) + "] " + s.text + (s.evidence.length ? "  " + EV.cite(s.id) : ""));
     push("  Reconstructed from what the browser observed (observe-only); not the site's own documentation.");
   }
+  // How much to trust this decode: labels per claim family + bench precision.
+  if (data.trust && data.trust.length) {
+    push("  How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):");
+    for (const r of data.trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) : "not benchmarked"));
+  }
   push("");
 
   // ------------------------------------------------------------ 1. Summary
