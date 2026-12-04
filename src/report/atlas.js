@@ -90,6 +90,7 @@ function buildAtlasData(bundle, opts) {
     banner: "Reconstructed from what a browser observed (observe-only); not official. No observed values are included.",
     authorization: b.scan && b.scan.authorization ? { host: b.scan.authorization.host, basis: b.scan.authorization.basis || null, expires: b.scan.authorization.expires || null } : null,
     sentences: ((f.decoded && f.decoded.sentences) || []).map((s) => ({ id: s.id, topic: s.topic, status: s.status, text: s.text })),
+    plan: ((f.decoded && f.decoded.plan && f.decoded.plan.suggestions) || []).map((s) => ({ priority: s.priority, action: s.action, why: s.why, operations: s.operations || [] })),
     trust: trustTable(g, calibration).map((r) => ({ family: r.family, CONFIRMED: r.CONFIRMED, INFERRED: r.INFERRED, CONTRADICTED: r.CONTRADICTED, UNKNOWN: r.UNKNOWN, bench: r.bench ? (r.bench.n ? "precision LB " + r.bench.wilsonLB + " (n=" + r.bench.n + ")" + (r.bench.allowConfirmed ? "" : ", capped at INFERRED") : "not benchmarked") : "direct observation" })),
     stats: g.stats ? { nodes: g.stats.nodes, edges: g.stats.edges, byType: g.stats.byType } : null,
     states, map, ops: opsOut, er, schemas,
@@ -135,6 +136,7 @@ function table(cols,rows,onclick){var t=el("table"),h=el("thead"),tr=el("tr");co
 var V={};
 V.overview=function(){main.appendChild(el("h2",null,"Decoded backend"));var u=el("ul","s");(D.sentences.length?D.sentences:[{status:"UNKNOWN",text:"NOT DETERMINED: no decode summary was produced."}]).forEach(function(s){var li=el("li");li.appendChild(chip(s.status));li.appendChild(document.createTextNode(s.text));u.appendChild(li);});main.appendChild(u);
 main.appendChild(el("h2",null,"How much to trust this decode"));main.appendChild(table(["Claim family","Confirmed","Inferred","Contradicted","Unknown","Bench"],D.trust.map(function(r){return[r.family,r.CONFIRMED,r.INFERRED,r.CONTRADICTED,r.UNKNOWN,r.bench];})));
+if(D.plan.length){main.appendChild(el("h2",null,"What to observe next (suggestions; the tool never does this itself)"));main.appendChild(table(["Priority","Do","Why"],D.plan.map(function(s){return[s.priority,s.action,s.why];}),function(i){var s=D.plan[i];panel("Suggestion",[["Priority",s.priority],["Do",s.action],["Why",s.why]],[["Operations",s.operations]]);}));}
 if(D.suggested.length){main.appendChild(el("h2",null,"Hosts that look first-party (suggested only, not in scope)"));main.appendChild(table(["Host","Strength","Signals"],D.suggested.map(function(s){return[s.host,s.strength,s.signals.join(", ")];})));}
 panel("Scan",[["Target",D.target],["Scan",D.scanId],["Started",D.startedAt],["Authorization",D.authorization?D.authorization.host+(D.authorization.basis?" ("+D.authorization.basis+")":"")+(D.authorization.expires?", expires "+D.authorization.expires:""):"(none)"],["Graph",D.stats?D.stats.nodes+" nodes, "+D.stats.edges+" edges":"n/a"],["Operations",String(D.ops.length)]],[]);};
 V.map=function(){if(!D.map.nodes.length){main.appendChild(el("p","mut","NOT DETERMINED: no hosts or services in the knowledge graph."));return;}

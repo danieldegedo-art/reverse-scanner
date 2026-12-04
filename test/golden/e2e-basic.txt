@@ -23,7 +23,7 @@ Verify every finding before acting on it.
   [CONFIRMED] API styles in use: rest-json (1).  [E1]
   [CONFIRMED] Responses carry 1 distinct payload schema (3 fields in total); entities and relations are decoded in the data-model section when available.  [E1]
   [INFERRED] Paywall: no paywall observed; enforcement: no wall observed for the guest; leak: no leak observed for the guest.
-  [NOT DETERMINED] NOT DETERMINED: 6 capture or analysis gaps (see the coverage findings); statements above are limited to what was observed.
+  [NOT DETERMINED] 6 capture or analysis gaps (see the coverage findings); statements above are limited to what was observed.
   Reconstructed from what the browser observed (observe-only); not the site's own documentation.
   How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):
     access        CONFIRMED 2, INFERRED 0   not benchmarked

@@ -97,7 +97,10 @@ function run(view) {
     containers: (services.length ? services : nodes("Host").filter((h) => h.attrs.firstParty)).slice(0, 20).map((n) => ({ id: n.id, label: n.label })),
     external: nodes("Host").filter((h) => !h.attrs.firstParty).slice(0, 30).map((n) => n.key).concat(vendors.map((v) => v.key)).slice(0, 40),
   };
-  return { findings: [], facts: { decoded: { sentences: S, c4 } } };
+  // What a human could open next to answer the NOT DETERMINED questions.
+  let plan = null;
+  try { plan = require("./planner").plan(view); } catch (e) { plan = { suggestions: [], error: String(e && e.message || e).slice(0, 120) }; }
+  return { findings: [], facts: { decoded: { sentences: S, c4, plan } } };
 }
 
 module.exports = { run };

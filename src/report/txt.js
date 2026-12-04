@@ -130,13 +130,22 @@ function buildReportModel(data) {
   if (!decodedPart) push("  NOT DETERMINED: the backend summary was not produced for this scan.");
   else {
     const TAG = { CONFIRMED: "CONFIRMED", INFERRED: "INFERRED", CONTRADICTED: "CONTRADICTED", UNKNOWN: "NOT DETERMINED" };
-    for (const s of decodedPart.sentences) push("  [" + (TAG[s.status] || s.status) + "] " + s.text + (s.evidence.length ? "  " + EV.cite(s.id) : ""));
+    for (const s of decodedPart.sentences) push("  [" + (TAG[s.status] || s.status) + "] " + (s.status === "UNKNOWN" ? s.text.replace(/^NOT DETERMINED:\s*/, "") : s.text) + (s.evidence.length ? "  " + EV.cite(s.id) : ""));
     push("  Reconstructed from what the browser observed (observe-only); not the site's own documentation.");
   }
   // How much to trust this decode: labels per claim family + bench precision.
   if (data.trust && data.trust.length) {
     push("  How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):");
     for (const r of data.trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) : "not benchmarked"));
+  }
+  // What to observe next (coverage-guided Record Flow; never done by the tool).
+  const planned = decodedPart && decodedPart.plan && decodedPart.plan.suggestions || [];
+  if (planned.length) {
+    push("  What to observe next to answer the NOT DETERMINED parts (suggestions; the tool never does this itself):");
+    for (const s of planned.slice(0, 8)) {
+      push("    [" + s.priority.toUpperCase() + "] " + s.action + " Why: " + s.why);
+      if (s.operations && s.operations.length) push("           operations: " + s.operations.join(", "));
+    }
   }
   push("");
 
