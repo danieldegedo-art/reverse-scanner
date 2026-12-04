@@ -81,6 +81,8 @@ function run(view) {
     const conf = vp.edges.filter((e) => e.label === "CONFIRMED").length;
     add("flows", conf ? "CONFIRMED" : "INFERRED", plural(vp.edges.length, "value flow") + " between operations " + (vp.edges.length === 1 ? "was" : "were") + " traced (a value a response returned and a later request sent back" + (conf ? "; " + conf + " with high-entropy values" : "") + ")" + (vp.patterns.length ? "; patterns: " + Array.from(new Set(vp.patterns.map((p) => p.kind))).join(", ") : "") + ".", vp.edges.slice(0, 2).flatMap((e) => e.ev.slice(0, 1)));
   }
+  const tr = f.tiers;
+  if (tr && tr.models.length) add("access", tr.models.some((m) => m.status === "CONFIRMED") ? "CONFIRMED" : "INFERRED", "Access model: " + tr.models.map((m) => m.model + (m.status === "CONFIRMED" ? "" : " (likely)") + " - " + m.detail).join("; ") + ".", []);
   const mt = f.meter && f.meter.rule;
   if (mt && mt.limit && mt.limit.value != null) add("paywall", mt.limit.status === "CONFIRMED" ? "CONFIRMED" : "INFERRED", "Meter rule: " + mt.limit.value + " free view(s) before the wall" + (mt.location ? ", counted " + (mt.location === "client" ? "in the browser (clearing site data resets it)" : "on the server") : "") + (mt.reset && mt.reset.window ? ", resetting " + mt.reset.window : "") + ".", []);
   const pc = f.pricing;

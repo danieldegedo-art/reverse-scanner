@@ -21,4 +21,15 @@ function renderAuthzSection(push, a) {
   if (a.rows.length > 40) push("    ... and " + (a.rows.length - 40) + " more (bundle.json facts.authz).");
 }
 
-module.exports = { renderAuthzSection };
+// Plan tiers (concept lattice over states x allowed operations).
+function renderTiers(push, t) {
+  if (!t) return;
+  push("");
+  push("  ACCESS MODEL / PLAN TIERS (states ordered by the operations they may use; comparable core " + t.comparableCore + " of " + t.operations + "):");
+  for (const m of t.models) push("    [" + m.status + "] " + m.model + ": " + m.detail);
+  if (!t.models.length) push("    NOT DETERMINED: no tier structure in the comparable core.");
+  for (const s of t.steps) if (s.unlocks.length || s.loses.length) push("    " + s.from + " -> " + s.to + ": unlocks " + (s.unlocks.join(", ") || "-") + (s.loses.length ? "; loses " + s.loses.join(", ") : ""));
+  if (t.note) push("    " + t.note);
+}
+
+module.exports = { renderAuthzSection, renderTiers };
