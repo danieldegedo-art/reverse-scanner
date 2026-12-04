@@ -17,6 +17,7 @@ const { forceLayout } = require("./atlas-layout");
 const { buildEvidenceIndex } = require("./evidence-index");
 const { fieldsOf } = require("../model/radar");
 const { trustTable } = require("../model/trust");
+const { ask } = require("../model/ask");
 
 const sha = (s) => "'sha256-" + crypto.createHash("sha256").update(s, "utf-8").digest("base64") + "'";
 const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -135,6 +136,7 @@ function chip(s){return el("span","chip s-"+String(s||"UNKNOWN").toLowerCase(),s
 function kv(k,v){var d=el("div","kv");d.appendChild(el("span","k",k));d.appendChild(el("span","v",v));return d;}
 function panel(title,rows,lists){clear(side);side.appendChild(el("h3",null,title));rows.forEach(function(r){if(r[1]!==""&&r[1]!=null)side.appendChild(kv(r[0],r[1]));});(lists||[]).forEach(function(l){if(!l[1]||!l[1].length)return;side.appendChild(el("h2",null,l[0]));var u=el("ul","s mono");l[1].forEach(function(x){u.appendChild(el("li",null,x));});side.appendChild(u);});}
 function table(cols,rows,onclick){var t=el("table"),h=el("thead"),tr=el("tr");cols.forEach(function(c){tr.appendChild(el("th",null,c));});h.appendChild(tr);t.appendChild(h);var b=el("tbody");rows.forEach(function(r,i){var x=el("tr");r.forEach(function(c){var td=el("td",c&&c.cls?c.cls:null,c&&typeof c==="object"?c.text:c);x.appendChild(td);});if(onclick)x.addEventListener("click",function(){onclick(i);});b.appendChild(x);});t.appendChild(b);return t;}
+var ASK=${ask.toString()};
 var V={};var GN={G0:"public",G1:"personalized",G2:"login required",G3:"plan/role gated",G4:"server redaction",G5:"client-side gate",G6:"inconsistent"};
 V.overview=function(){main.appendChild(el("h2",null,"Decoded backend"));var u=el("ul","s");(D.sentences.length?D.sentences:[{status:"UNKNOWN",text:"NOT DETERMINED: no decode summary was produced."}]).forEach(function(s){var li=el("li");li.appendChild(chip(s.status));li.appendChild(document.createTextNode(s.text));u.appendChild(li);});main.appendChild(u);
 main.appendChild(el("h2",null,"How much to trust this decode"));main.appendChild(table(["Claim family","Confirmed","Inferred","Contradicted","Unknown","Bench"],D.trust.map(function(r){return[r.family,r.CONFIRMED,r.INFERRED,r.CONTRADICTED,r.UNKNOWN,r.bench];})));
@@ -158,8 +160,12 @@ D.er.nodes.forEach(function(n){var c=sv("circle",{cx:n.x,cy:n.y,r:9,"class":"n t
 else main.appendChild(el("p","mut","Entities: NOT DETERMINED in this decode (needs the data-model decoder). Payload schemas below."));
 main.appendChild(el("h2",null,"Payload schemas ("+D.schemas.length+")"));main.appendChild(table(["Schema","Label","Fields"],D.schemas.map(function(x){return[{text:x.id,cls:"mono"},x.label,x.fields];}),function(i){var x=D.schemas[i];panel(x.id,[["Label",x.label],["Fields",String(x.fields)]],[["Sample of fields",x.sample]]);}));};
 V.changes=function(){if(!D.radar){main.appendChild(el("p","mut","No baseline scan of this target: nothing to compare yet."));return;}main.appendChild(el("p","mut",D.radar.total+" semantic change(s) since scan "+D.radar.baseline+"."+(D.radar.cadence?" Release cadence: "+D.radar.cadence.text:"")));main.appendChild(table(["Severity","Status","Change","Subject","Detail"],D.radar.events.map(function(e){return[e.severity,e.status,e.kind,{text:e.subject,cls:"mono"},e.detail||""];})));};
+V.ask=function(){var f=el("form");var q=el("input");q.setAttribute("placeholder","e.g. which endpoints require login?");q.setAttribute("aria-label","question");q.setAttribute("size","60");var b=el("button",null,"Ask");b.setAttribute("type","submit");f.appendChild(q);f.appendChild(b);main.appendChild(f);
+var ex=el("p","mut","Deterministic answers from the decode (no AI): which endpoints require login? what is public? fields of GET /api/...? where is email returned? what third parties? which services? what changed? what is not determined?");main.appendChild(ex);var res=el("div");main.appendChild(res);
+function go(){clear(res);var r=ASK(D,q.value);var p=el("p");p.appendChild(chip(r.status));p.appendChild(document.createTextNode(r.answer));res.appendChild(p);if(r.items.length){var u=el("ul","s mono");r.items.forEach(function(x){u.appendChild(el("li",null,x));});res.appendChild(u);}}
+f.addEventListener("submit",function(ev){ev.preventDefault();go();});q.focus();};
 V.evidence=function(){main.appendChild(el("p","mut","Evidence the findings cite (redacted descriptions; full records in the scan journal)."));main.appendChild(table(["#","Pass","Evidence"],D.evidence.map(function(e){return["E"+e.n,e.pass||"scan",{text:e.what+(e.note?" ("+e.note+")":""),cls:"mono"}];})));};
-var TABS=[["overview","Overview"],["map","Service map"],["endpoints","Endpoints & access"],["data","Data model"],["changes","Changes"],["evidence","Evidence"]];
+var TABS=[["overview","Overview"],["ask","Ask"],["map","Service map"],["endpoints","Endpoints & access"],["data","Data model"],["changes","Changes"],["evidence","Evidence"]];
 function show(name){if(!V[name])name="overview";clear(main);clear(side);side.appendChild(el("p","mut","Select an item to see its details."));Array.prototype.forEach.call(nav.children,function(b){b.setAttribute("aria-selected",b.getAttribute("data-v")===name?"true":"false");});V[name]();}
 TABS.forEach(function(t){var b=el("button",null,t[1]);b.setAttribute("data-v",t[0]);b.setAttribute("role","tab");b.addEventListener("click",function(){show(t[0]);});nav.appendChild(b);});
 show("overview");})();`;

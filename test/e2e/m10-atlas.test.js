@@ -25,7 +25,7 @@ test("Backend Atlas opens in the locked-down in-app viewer", { skip: avail.ok ? 
   const m = /\[atlasprobe\] (.+)/.exec(res.stdout);
   assert.ok(m, "probe output\n" + res.stdout.slice(-1500) + res.stderr.slice(-1500));
   const p = JSON.parse(m[1]);
-  assert.deepStrictEqual(p.tabs, ["Overview", "Service map", "Endpoints & access", "Data model", "Changes", "Evidence"]);
+  assert.deepStrictEqual(p.tabs, ["Overview", "Ask", "Service map", "Endpoints & access", "Data model", "Changes", "Evidence"]);
   assert.strictEqual(p.rows, 2);
   assert.strictEqual(p.fetchBlocked, true, "the page cannot reach the network");
   assert.strictEqual(p.node, false, "no Node in the page");
