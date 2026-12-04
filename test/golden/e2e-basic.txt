@@ -178,6 +178,13 @@ Verify every finding before acting on it.
           status guest=200; auth none seen - not required [CONFIRMED: a guest request succeeded]
           200: theme:string(code), features:array, features[]:string(code)
 
+  DECODED DATA MODEL & ID FORENSICS (entities, relations, ID formats, DB/ORM fingerprints):
+  Entities: 0, relations: 0 (from 1 JSON response body/ies). Exports: erd.mmd (Mermaid erDiagram), schema.dbml (DBML). A reconstruction from observed traffic, not the real schema; a relation that was not observed is NOT DETERMINED, not absent.
+  No records with an identity field (id, _id, uuid, ...) were observed in API responses.
+  Epoch / shift solver: SKIPPED - no response held >= 8 (64-bit ID, created_at) pairs (it runs in the body worker on raw pairs only).
+  Volume estimation: OFF (opt-in caps.idVolumeEstimate; decision D5).
+  ID creation times: month buckets only, >= 5 IDs, months with < 3 records merged; never for the session user's own account entity; single records are never dated.
+
 8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)
 ------------------------------------------------------------------------------
   No payment/billing-relevant endpoints were observed on this page load.

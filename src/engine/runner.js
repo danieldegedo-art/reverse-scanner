@@ -312,6 +312,12 @@ async function performScan(targetUrl, emit, opts) {
         ctx.scanDir.writeJson("openapi.json", OA.buildOpenApi(ops, { host: target.hostname, scanId: ctx.scanDir.id, tool: "reverse-scanner " + (o.appVersion || "?"), scope: { host: target.hostname, authorization: "operator acknowledged" }, generatedAt: new Date().toISOString() })); outputs.openapi = "openapi.json";
         ctx.scanDir.writeText("api.d.ts", OA.toTypeScript(ops.filter((x) => !x.codeOnly))); outputs.dts = "api.d.ts";
       }
+      // Decoded data model (value-free; a reconstruction, not the real schema).
+      if (bundle.facts.datamodel) {
+        const ER = require("../datamodel/er");
+        ctx.scanDir.writeText("erd.mmd", ER.toMermaid(bundle.facts.datamodel)); outputs.erd = "erd.mmd";
+        ctx.scanDir.writeText("schema.dbml", ER.toDbml(bundle.facts.datamodel)); outputs.dbml = "schema.dbml";
+      }
       for (const p of bundle.passes) { const n = "har/" + p.label + ".har"; require("fs").mkdirSync(require("path").join(ctx.scanDir.dir, "har"), { recursive: true }); ctx.scanDir.writeJson(n, renderHar(p, bundle)); (outputs.har = outputs.har || []).push(n); }
     } catch (e) { ctx.progress("Some report formats failed: " + e.message, "warn"); }
     // Retention: last 10 scans per target, 2 GB total (pinned baselines kept).

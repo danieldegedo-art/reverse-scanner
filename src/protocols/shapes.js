@@ -19,22 +19,31 @@
 //   { t: "number", int, mag, big?, n }          mag = log10 bucket
 //   { t: "bool", n } | { t: "null", n } | { t: "union", of: [node], n }
 //   presence: object members carry `p` = times present (vs parent n)
-// fps: up to 12 per-run keyed fingerprints of short code-like strings and of
-// ID-like strings (for enum cardinality and value-provenance joins). They are
-// keyed with a per-run key and are never written to disk by callers.
+// fps: up to 12 per-run keyed fingerprints of short code-like strings, of
+// ID-like strings and of ID-named integers (id, *_id, *Id) (for enum
+// cardinality and value-provenance joins). They are keyed with a per-run key.
+// v3 M6 adds value-free ID / serialization annotations (src/datamodel/
+// id-shape.js): leaf.id (decoded ID kind, embedded type names, bottom-64 ID
+// fingerprints, creation MONTH buckets, generator-node counts, solver and
+// opt-in volume results), string leaf tg / sc / cur / db / ec facts and
+// object tn (type-name discriminators). mergeShapes sums / unions them.
 
 const crypto = require("crypto");
+const IDS = require("../datamodel/id-shape");
 
 const MAX_NODES = 2000;
 const MAX_DEPTH = 32;
 const MAX_FPS = 12;
 
 // Keep integers beyond 2^53 exact (IDs): the reviver sees the source text.
+// The marker keeps the digits as a NON-enumerable property (in memory only,
+// for ID decoding inside the worker; never serialized).
+function bigMarker(src) { const m = { __bigint: src.replace(/^-/, "").length }; Object.defineProperty(m, "digits", { value: src.replace(/^-/, ""), enumerable: false }); return m; }
 function parseJson(text) {
   let supportsSource = true;
   const out = JSON.parse(String(text), function (k, v, ctx) {
     if (typeof v === "number" && !Number.isSafeInteger(v) && Number.isInteger(v)) {
-      if (ctx && typeof ctx.source === "string" && /^-?\d+$/.test(ctx.source)) return { __bigint: ctx.source.replace(/^-/, "").length };
+      if (ctx && typeof ctx.source === "string" && /^-?\d+$/.test(ctx.source)) return bigMarker(ctx.source);
       supportsSource = false;
       return { __bigint: String(Math.trunc(Math.abs(v))).length };
     }
@@ -59,7 +68,8 @@ function stringFormat(s) {
   if (/^(https?:)?\/\//i.test(v)) return "uri";
   if (/^\/[\w\-./%~]*$/.test(v) && v.length > 1) return "uri-reference";
   if (/^eyJ[\w-]+\.[\w-]+\.[\w-]*$/.test(v)) return "jwt";
-  if (/^\+?\d[\d\s().-]{6,18}\d$/.test(v) && v.replace(/\D/g, "").length >= 8) return "phone";
+  // A bare digit run is an integer string (IDs, snowflakes), not a phone.
+  if (/^\+?\d[\d\s().-]{6,18}\d$/.test(v) && v.replace(/\D/g, "").length >= 8 && /\D/.test(v)) return "phone";
   if (/^-?\d+$/.test(v)) return v.length >= 13 ? "int-string-long" : "int-string";
   if (/^-?\d+\.\d+$/.test(v)) return "decimal-string";
   if (/^[A-Z]{3}$/.test(v)) return "code3";
@@ -76,27 +86,46 @@ function stringFormat(s) {
 
 const ID_FORMATS = new Set(["uuid", "ulid", "objectid", "int-string", "int-string-long", "prefixed-id", "hex", "token"]);
 
-// shapeOf(value, { key: hex per-run key for fingerprints })
+// shapeOf(value, { key: hex per-run key for fingerprints, now?: ms (ID
+//   plausibility window), idVolume?: bool (opt-in volume estimates) })
 function shapeOf(value, opts) {
   const o = opts || {};
   const key = o.key ? Buffer.from(String(o.key), "hex") : null;
   const fp = (s) => (key ? crypto.createHmac("sha256", key).update(String(s)).digest("hex").slice(0, 12) : null);
   const budget = { nodes: 0, truncated: false };
-  const walk = (v, depth) => {
+  // Raw IDs stay in this collector (memory) until finalize() turns them into
+  // value-free summaries on the finished shape.
+  const col = IDS.createCollector({ key: o.key || null, now: o.now, idVolume: !!o.idVolume });
+  const steps = [];
+  const pathOf = () => steps.join("\u0000");
+  const walk = (v, depth, name) => {
     if (++budget.nodes > MAX_NODES || depth > MAX_DEPTH) { budget.truncated = true; return { t: "truncated", n: 1 }; }
     if (v === null || v === undefined) return { t: "null", n: 1 };
     if (typeof v === "boolean") return { t: "bool", n: 1 };
-    if (typeof v === "number") return Number.isInteger(v) && !Number.isSafeInteger(v) ? { t: "number", int: true, big: true, mag: magBucket(v), n: 1 } : { t: "number", int: Number.isInteger(v), mag: magBucket(v), n: 1 };
+    if (typeof v === "number") {
+      const node = Number.isInteger(v) && !Number.isSafeInteger(v) ? { t: "number", int: true, big: true, mag: magBucket(v), n: 1 } : { t: "number", int: Number.isInteger(v), mag: magBucket(v), n: 1 };
+      if (Number.isSafeInteger(v) && col.see(pathOf(), steps, name, v) && key) node.fps = [fp(String(v))];
+      const nf = IDS.numberFacts(name, v); if (nf) Object.assign(node, nf);
+      return node;
+    }
     if (typeof v === "string") {
       const f = stringFormat(v);
       const node = { t: "string", f, len: lenBucket(v.length), n: 1 };
       if (key && (f === "code" || ID_FORMATS.has(f)) && v.length <= 64) node.fps = [fp(v)];
+      col.see(pathOf(), steps, name, v);
+      const sf = IDS.stringFacts(name, v); if (sf) Object.assign(node, sf);
       return node;
     }
-    if (typeof v === "object" && v.__bigint) return { t: "number", int: true, big: true, mag: Math.min(40, v.__bigint), n: 1 };
+    if (typeof v === "object" && v.__bigint) {
+      const node = { t: "number", int: true, big: true, mag: Math.min(40, v.__bigint), n: 1 };
+      if (v.digits && col.see(pathOf(), steps, name, v) && key) node.fps = [fp(v.digits)];
+      return node;
+    }
     if (Array.isArray(v)) {
       let of = null;
-      for (let i = 0; i < v.length && i < 50; i++) { const s = walk(v[i], depth + 1); of = of ? mergeShapes(of, s) : s; }
+      steps.push("[]");
+      for (let i = 0; i < v.length && i < 50; i++) { const s = walk(v[i], depth + 1, name); of = of ? mergeShapes(of, s) : s; }
+      steps.pop();
       return { t: "array", of, len: lenBucket(v.length), n: 1 };
     }
     if (typeof v === "object") {
@@ -104,16 +133,24 @@ function shapeOf(value, opts) {
       const mk = mapKind(keys);
       if (mk) {
         let of = null;
-        for (const k of keys.slice(0, 50)) { const s = walk(v[k], depth + 1); of = of ? mergeShapes(of, s) : s; }
+        steps.push("{}");
+        for (const k of keys.slice(0, 50)) { const s = walk(v[k], depth + 1, null); of = of ? mergeShapes(of, s) : s; }
+        steps.pop();
         return { t: "map", keyKind: mk, size: lenBucket(keys.length), of, n: 1 };
       }
       const k = {};
-      for (const name of keys.slice(0, 200)) { const s = walk(v[name], depth + 1); s.p = 1; k[safeName(name)] = s; }
-      return { t: "object", k, n: 1 };
+      for (const name of keys.slice(0, 200)) { steps.push(safeName(name)); const s = walk(v[name], depth + 1, name); steps.pop(); s.p = 1; k[safeName(name)] = s; }
+      const node = { t: "object", k, n: 1 };
+      const tn = IDS.typeNames(v);
+      if (tn.length) { node.tn = {}; for (const x of tn) node.tn[x] = (node.tn[x] || 0) + 1; }
+      const ip = IDS.identityPair(v);
+      if (ip) { steps.push(safeName(ip.idKey)); const idv = v[ip.idKey]; col.pair(pathOf(), steps, idv, v[ip.createdKey], typeof idv === "string" ? "string" : "number"); steps.pop(); }
+      return node;
     }
     return { t: typeof v, n: 1 };
   };
-  const shape = walk(value, 0);
+  const shape = walk(value, 0, null);
+  col.finalize(shape);
   if (budget.truncated) shape.truncated = true;
   return shape;
 }
@@ -152,16 +189,20 @@ function mergeShapes(a, b) {
         m.p = (x ? x.p || 1 : 0) + (y ? y.p || 1 : 0);
         k[name] = m;
       }
-      return { t: "object", k, n };
+      return IDS.mergeAnnotations({ t: "object", k, n }, a, b);
     }
     case "map": return { t: "map", keyKind: a.keyKind === b.keyKind ? a.keyKind : "mixed", size: Math.max(a.size, b.size), of: mergeShapes(a.of, b.of), n };
     case "array": return { t: "array", of: mergeShapes(a.of, b.of), len: Math.max(a.len, b.len), n };
     case "string": {
       const out = { t: "string", f: a.f === b.f ? a.f : "mixed:" + Array.from(new Set(String(a.f).replace(/^mixed:/, "").split("|").concat(String(b.f).replace(/^mixed:/, "").split("|")))).sort().join("|"), len: Math.max(a.len, b.len), n };
       if (a.fps || b.fps) out.fps = Array.from(new Set((a.fps || []).concat(b.fps || []))).slice(0, MAX_FPS + 1);
-      return out;
+      return IDS.mergeAnnotations(out, a, b);
     }
-    case "number": return { t: "number", int: a.int && b.int, mag: Math.max(a.mag, b.mag), big: a.big || b.big || undefined, n };
+    case "number": {
+      const out = { t: "number", int: a.int && b.int, mag: Math.max(a.mag, b.mag), big: a.big || b.big || undefined, n };
+      if (a.fps || b.fps) out.fps = Array.from(new Set((a.fps || []).concat(b.fps || []))).slice(0, MAX_FPS + 1);
+      return IDS.mergeAnnotations(out, a, b);
+    }
     default: return { t: a.t, n };
   }
 }
@@ -196,7 +237,7 @@ function flattenShape(shape, opts) {
       if (nonNull.length === 1 && types.includes("null")) { const inner = Object.assign({}, nonNull[0], { p: s.p }); visit(inner, path, parentN); const last = out[out.length - 1]; if (last && last.path === path) last.nullable = true; return; }
       out.push({ path, type: types.join("|"), optional }); return;
     }
-    out.push({ path, type: s.t === "number" ? (s.int ? "integer" : "number") : s.t === "bool" ? "boolean" : s.t, format: s.f || (s.big ? "int64" : undefined), optional, enumCardinality: s.fps && s.f === "code" ? s.fps.length : undefined });
+    out.push({ path, type: s.t === "number" ? (s.int ? "integer" : "number") : s.t === "bool" ? "boolean" : s.t, format: s.f || (s.big ? "int64" : undefined), optional, enumCardinality: s.fps && s.f === "code" ? s.fps.length : undefined, idKind: s.id ? s.id.kind : undefined });
   };
   visit(shape, "$", null);
   return out;

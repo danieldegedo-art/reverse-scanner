@@ -29,11 +29,11 @@ function decodeWith(t, text, buf, dir) {
 
 // Value-free shape of a JSON text (null when not JSON / too large). The
 // serialized shape is capped at 64 KB; a bigger one is reported truncated.
-function jsonShape(text, fpKey) {
+function jsonShape(text, fpKey, opts) {
   const s = String(text || "");
   if (!/^\s*[{[]/.test(s) || s.length > 8 * 1024 * 1024) return null;
   let parsed; try { parsed = shapes.parseJson(s); } catch (e) { return null; }
-  const sh = shapes.shapeOf(parsed.value, { key: fpKey || null });
+  const sh = shapes.shapeOf(parsed.value, { key: fpKey || null, idVolume: !!(opts && opts.idVolume) });
   const hash = shapes.shapeHash(sh);
   const ser = JSON.stringify(sh);
   return ser.length > 64 * 1024 ? { hash, truncated: true, fields: shapes.flattenShape(sh, { max: 300 }).length } : { hash, shape: sh, exactBigInts: parsed.exactBigInts };
@@ -224,7 +224,7 @@ function runBodyUncached(t, text, buf, code, h) {
     // journaled copy is redacted by the caller.
     if (js.static.manifest) out.memChunks = { publicPath: js.static.manifest.publicPath, chunks: js.static.manifest.chunks.slice(), manifests: js.static.manifest.manifests.slice() };
   }
-  if (isJson) { out.topKeys = topLevelKeys(text); const js = jsonShape(text, t.fpKey); if (js) out.shape = js; }
+  if (isJson) { out.topKeys = topLevelKeys(text); const js = jsonShape(text, t.fpKey, { idVolume: !!t.idVolume }); if (js) out.shape = js; }
   if (!isJs && !isCss) { try { const d = decodeWith(t, text, buf, "response"); if (d) out.decoded = d; } catch (e) { out.decoded = { records: [], stats: { registry: { error: String(e && e.message || e).slice(0, 120) } } }; } }
   if (isJs || isCss) {
     const ref = findSourceMapRef(text, isCss ? "css" : "js");

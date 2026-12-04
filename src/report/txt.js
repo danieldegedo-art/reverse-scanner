@@ -432,6 +432,7 @@ function buildReportModel(data) {
   push("");
   push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
   require("./api-section").renderApiSection(push, data.api);
+  require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");
