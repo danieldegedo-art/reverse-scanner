@@ -82,6 +82,8 @@ function redactHeaderValue(name, value) {
   }
   if (URL_HEADER_VALUES.has(n)) return v.split("\n").map((x) => (n === "refresh" ? x.replace(/url=(.*)$/i, (mm, u) => "url=" + redactUrl(u.trim())) : redactUrl(x.trim()))).join("\n");
   if (n === "link") return redactLinkHeader(v);
+  if (n === "next-action") { const id = require("../protocols/next-headers").actionId(v); return id || redactedTag(v); }
+  if (n === "next-router-state-tree") return require("../protocols/next-headers").reduceRouterStateTree(v);
   if (KEEP_HEADER_VALUES.has(n)) return guardValue(v.slice(0, 4000));
   if (GUARDED_HEADER.test(n) && safeHeaderValue(v)) return guardValue(v.slice(0, 200));
   return redactedTag(v);
@@ -91,7 +93,7 @@ function redactHeaderValue(name, value) {
 // versions, backend node names, upstream timings, rate limits). Kept only when
 // the value looks like plain configuration, never like a token or a personal
 // datum; otherwise redacted as before.
-const GUARDED_HEADER = /^(x-runtime|x-version|x-app-version|x-backend-server|x-backend|x-served-by|x-server|x-host|x-upstream|x-envoy-[a-z-]+|x-kong-[a-z-]+|x-response-time|x-timer|x-amz-cf-pop|x-cache-status|x-proxy-cache|x-litespeed-cache|x-turbo-charged-by|x-drupal-cache|x-varnish-cache|x-akamai-staging|ratelimit|ratelimit-policy|ratelimit-(limit|remaining|reset)|x-ratelimit-(limit|remaining|reset|reset-after|used|resource)|x-rate-limit-(limit|remaining|reset)|retry-after|deprecation|sunset|api-version|x-api-version|x-total-count|content-range|accept-ranges|allow|grpc-status|grpc-encoding|cf-mitigated|x-amzn-waf-action)$/;
+const GUARDED_HEADER = /^(x-runtime|x-version|x-app-version|x-backend-server|x-backend|x-served-by|x-server|x-host|x-upstream|x-envoy-[a-z-]+|x-kong-[a-z-]+|x-response-time|x-timer|x-amz-cf-pop|x-cache-status|x-proxy-cache|x-litespeed-cache|x-turbo-charged-by|x-drupal-cache|x-varnish-cache|x-akamai-staging|ratelimit|ratelimit-policy|ratelimit-(limit|remaining|reset)|x-ratelimit-(limit|remaining|reset|reset-after|used|resource)|x-rate-limit-(limit|remaining|reset)|retry-after|deprecation|sunset|api-version|x-api-version|x-total-count|content-range|accept-ranges|allow|grpc-status|grpc-encoding|cf-mitigated|x-amzn-waf-action|rsc|next-router-prefetch|next-router-segment-prefetch|x-action-revalidated|x-vercel-ai-data-stream|x-vercel-ai-ui-message-stream|openai-model|openai-version|prefer|preference-applied|accept-profile|content-profile|x-client-info|apollographql-client-name|apollographql-client-version|x-apollo-operation-name|apollo-require-preflight|x-hasura-role)$/;
 function safeHeaderValue(v) {
   const s = String(v);
   if (!s || s.length > 200) return false;

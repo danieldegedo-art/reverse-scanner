@@ -145,9 +145,11 @@ function apiEndpoints(net, firstParty) {
     const u = parseUrl(r.url); if (!u) return;
     // One canonical identity (src/model/ids.js): /users/1 and /users/2 are one endpoint.
     const hp = u.host + require("../model/ids").templatePath(parseUrl(redactUrl(u.href)).pathname);
-    const key = (r.method || "GET") + " " + hp;
+    // GraphQL operation identity (v3 M4, B4): one row per operation name.
+    const op = require("./protocols").operationOf(r);
+    const key = (r.method || "GET") + " " + hp + (op ? "#" + op : "");
     let e = epMap.get(key);
-    if (!e) { e = { method: r.method || "GET", hp, path: u.pathname, id: require("../model/ids").endpointId(r.method || "GET", u.href), count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], refs: [], passes: new Set(), backstopOnly: null }; epMap.set(key, e); }
+    if (!e) { e = { method: r.method || "GET", hp: hp + (op ? "#" + op : ""), op, path: u.pathname, id: require("../model/ids").endpointId(r.method || "GET", u.href), count: 0, statuses: new Set(), types: new Set(), params: new Set(), resourceTypes: new Set(), firstParty: firstParty(u.hostname), requestIds: [], refs: [], passes: new Set(), backstopOnly: null }; epMap.set(key, e); }
     e.count++;
     if (e.requestIds.length < 5) e.requestIds.push(r.requestId);
     if (r.__pass) { e.passes.add(r.__pass); if (e.refs.length < 5) e.refs.push({ pass: r.__pass, id: r.requestId }); }

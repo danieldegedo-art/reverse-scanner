@@ -83,7 +83,7 @@ function decodeBody(input, opts) { return run(input.meta && input.meta.dir === "
 function decodeFrames(frames, meta, opts) {
   const records = [], stats = {};
   for (const f of (frames || []).slice(0, 2000)) {
-    const input = { text: f.text != null ? f.text : null, buf: f.b64 ? Buffer.from(f.b64, "base64") : null, meta: Object.assign({}, meta, { dir: f.dir }) };
+    const input = { text: f.text != null ? f.text : null, buf: f.b64 ? Buffer.from(f.b64, "base64") : null, meta: Object.assign({}, meta, { dir: f.dir }, f.event !== undefined ? { event: f.event } : {}) };
     const r = run(f.b64 ? "ws-binary" : "ws-text", input, opts);
     records.push(...r.records);
     for (const [k, v] of Object.entries(r.stats)) { const s = stats[k] || (stats[k] = { frames: 0, records: 0 }); s.frames++; s.records += v.records || 0; if (v.error) s.error = v.error; }
@@ -98,6 +98,6 @@ function loadBuiltins() {
   for (const m of BUILTINS) { try { register(require(m)); } catch (e) { /* a missing decoder module is reported by tests */ } }
 }
 // Decoder modules (src/protocols/<name>.js), each exporting one plugin.
-const BUILTINS = [];
+const BUILTINS = ["./graphql", "./realtime", "./postgrest", "./trpc", "./jsonrpc", "./firestore", "./flight", "./ai-stream"];
 
 module.exports = { register, decodeBody, decodeFrames, list, loadBuiltins, makeBudget, sanitize, BudgetExceeded, BUILTINS };
