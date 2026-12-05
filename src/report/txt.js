@@ -52,13 +52,15 @@ function buildReportModel(bundle, opts) {
   const facts = bundle.facts || {};
   const passEvs = (bundle.passes || []).map((p) => p.evidence);
   const trust = trustOf(bundle);
-  const model = { title: "REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT", header: [], sections: [], footer: [] };
+  const model = { title: "PAYWALL MAP", header: [], sections: [], footer: [] };
   let L = model.header;
   const push = (s) => L.push(s == null ? "" : s);
   push.count = () => L.length;
-  const section = (title) => {
+  // kind: "answer" (plain front part), "expert" (technical, collapsed in
+  // HTML), "glossary".
+  const section = (title, kind) => {
     const m = /^(\d+)\.\s+(.*)$/.exec(title);
-    const sec = { n: m ? parseInt(m[1], 10) : model.sections.length + 1, title, lines: [] };
+    const sec = { n: m ? parseInt(m[1], 10) : model.sections.length + 1, title, lines: [], kind: kind || "expert" };
     model.sections.push(sec);
     L = sec.lines;
   };
@@ -89,7 +91,7 @@ function buildReportModel(bundle, opts) {
   };
 
   // ---------------------------------------------------------------- Header
-  push(h1("REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT"));
+  push(h1("REVERSE SCANNER - TECHNICAL SCAN DETAILS"));
   push(kv("Tool", (toolInfo.name || "reverse-scanner") + " v" + (toolInfo.version || "1.0.0")));
   const es = (bundle.tool && bundle.tool.engineSupport) || null;
   if (es && /end-of-life/.test(es.status || "")) push("  WARNING: the browser engine (Electron " + (es.major || "?") + ") is " + es.status + ": it no longer receives Chromium security fixes. Scan only targets you trust, and move to a supported engine (see docs/V3_PLAN.md decision D1).");
@@ -127,11 +129,33 @@ function buildReportModel(bundle, opts) {
   push("Sensitive values (secrets, tokens, query values, credentials) are redacted.");
   push("Verify every finding before acting on it.");
 
-  // One evidence index for the whole report: Part 0 sentences first, then
-  // findings (the same E-numbers are used in Part 0 and the appendices).
-  const { buildEvidenceIndex } = require("./evidence-index");
+  // One evidence index for the whole report: the answer card and the gate
+  // lifecycle first, then Part 0 sentences, then findings (the same
+  // E-numbers are used everywhere).
+  const GS = require("./gate-section");
   const decodedPart = facts.decoded || null;
-  const EV = buildEvidenceIndex({ passes: passEvs.map((e) => ({ label: e.label, evidence: e })), findings: (decodedPart ? decodedPart.sentences.map((s) => ({ id: s.id, evidence: s.evidence })) : []).concat(bundle.findings || []) });
+  const EV = require("./evidence-index").reportEvidenceIndex(bundle);
+
+  // The technical header moves into the expert part; the report opens with a
+  // short plain header and the answer.
+  const technicalHeader = model.header.splice(0);
+  const G = facts.gate || null;
+  model.title = "PAYWALL MAP - " + ((G && G.site) || targetHost || "(unknown site)");
+  push(h1(model.title));
+  push(kv("Page", ru(targetUrl)));
+  push(kv("Scanned", (scan.finishedAt || scan.startedAt || "(unknown)").replace("T", " ").replace(/\.\d+Z$/, " UTC")));
+  push(kv("Looked at it as", G && G.states && G.states.length ? G.states.map((x) => (x.kind === "guest" ? "a guest" : "your saved login \"" + (x.name || x.label) + "\"")).join(", ") : (bundle.passes || []).length ? (bundle.passes || []).length + " view(s) (see SCAN DETAILS)" : "(no page load completed)"));
+  if (scan.authorization) push(kv("Authorization", "you confirmed you may test " + ((scan.authorization.site) || (scan.authorization.scope && scan.authorization.scope.registrableDomain) || scan.authorization.host) + " (" + String(scan.authorization.at || "").slice(0, 10) + "); it covers the extra checks listed below"));
+  if (scan.cancelled) push("  SCAN CANCELLED - PARTIAL RESULTS: only what finished is reported.");
+  push("  The answer comes first, in plain words. Technical detail follows under EXPERT DETAIL;");
+  push("  the GLOSSARY at the end explains every technical term. No article text, personal data or");
+  push("  login value is stored or shown anywhere.");
+  GS.renderGateSections(section, push, bundle, EV);
+
+  section("EXPERT DETAIL - the technical sections (terms explained in the GLOSSARY at the end)", "divider");
+  push("  Everything below is the evidence behind the answer, for people who want the detail.");
+  section("SCAN DETAILS (technical header)");
+  for (const l of technicalHeader) push(l);
 
   // ---------------------------------------------- 0. Decoded backend (Part 0)
   section("0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)");
@@ -790,6 +814,7 @@ function buildReportModel(bundle, opts) {
     section("APPENDIX C - EVIDENCE INDEX (" + EV.index.length + ")");
     EV.index.forEach((e) => push("  E" + e.n + "  [" + (e.pass || "scan") + "] " + e.what + (e.note ? "  (" + e.note + ")" : "")));
   }
+  GS.renderGlossary(section, push);
   push("");
   footer();
   push(line("="));

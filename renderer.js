@@ -183,7 +183,7 @@ function renderAnswer(d) {
     E.card.appendChild(el("dt", null, q.question));
     const dd = el("dd");
     dd.appendChild(el("span", "chip c-" + String(q.status).toLowerCase(), LABEL_PLAIN[q.status] || q.status));
-    dd.appendChild(document.createTextNode(" " + q.answer));
+    dd.appendChild(document.createTextNode(" " + String(q.answer).replace(/^Not determined:\s*/, "")));
     if (q.how) { const w = el("details", "why"); w.appendChild(el("summary", null, "How we know")); w.appendChild(el("p", null, q.how)); dd.appendChild(w); }
     E.card.appendChild(dd);
   }

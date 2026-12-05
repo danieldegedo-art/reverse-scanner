@@ -15,11 +15,24 @@ const mdEsc = (s) => String(s == null ? "" : s).replace(/\|/g, "\\|").replace(/\
 function renderMarkdown(bundle, opts) {
   const o = opts || {};
   const f = bundle.facts || {};
-  const ev = buildEvidenceIndex(bundle);
+  const ev = require("./evidence-index").reportEvidenceIndex(bundle);
   const L = [];
-  L.push("# Reverse Scanner summary");
+  const G = f.gate || null;
+  const LB = require("./gate-section").LABEL;
+  L.push("# Paywall map - " + mdEsc((G && G.site) || bundle.scan.target));
   L.push("");
-  L.push("- **Target:** " + mdEsc(bundle.scan.target));
+  if (G) {
+    L.push("## The answer"); L.push("");
+    for (const c of G.answer || []) L.push("- **" + mdEsc(c.question) + "** " + mdEsc(LB[c.status] || c.status) + ": " + mdEsc(String(c.answer).replace(/^Not determined:\s*/, "")) + " " + ev.cite("answer:" + c.key).replace(/^\[no evidence: NOT DETERMINED\]$/, ""));
+    const g = (G.gates || [])[0];
+    if (g) {
+      L.push(""); L.push("## How the gate works, step by step"); L.push(""); L.push("| Stage | Seen? | What happened |"); L.push("|---|---|---|");
+      for (const s of g.lifecycle || []) L.push("| " + s.n + ". " + mdEsc(s.title) + " | " + mdEsc(s.status) + " | " + mdEsc(s.plain) + " |");
+    }
+    L.push(""); L.push("**Next step:** " + mdEsc((G.next && G.next.plain) || "Nothing more to check.")); L.push("");
+    L.push("## Expert detail"); L.push("");
+  }
+  L.push("- **Page:** " + mdEsc(bundle.scan.target));
   L.push("- **Started:** " + mdEsc(bundle.scan.startedAt) + "  **Profile:** " + mdEsc(bundle.scan.profile) + "  **States:** " + (bundle.passes || []).map((p) => mdEsc(p.label)).join(", "));
   if (bundle.scan.cancelled) L.push("- **SCAN CANCELLED - partial results**");
   if (f.posture) {

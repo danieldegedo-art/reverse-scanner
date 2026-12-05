@@ -39,4 +39,14 @@ function buildEvidenceIndex(bundle) {
   return { index, byFinding, cite: (id) => { const ns = byFinding.get(id) || []; return ns.length ? "[" + ns.map((n) => "E" + n).join(",") + "]" : "[no evidence: NOT DETERMINED]"; } };
 }
 
-module.exports = { buildEvidenceIndex };
+// The one index every report format uses: answer card and gate lifecycle
+// first, then Part 0 sentences, then findings (so E-numbers agree across
+// the .txt, .html and .md outputs).
+function reportEvidenceIndex(bundle) {
+  const facts = bundle.facts || {};
+  const decoded = facts.decoded || null;
+  const claims = require("./gate-section").gateClaims(facts.gate);
+  return buildEvidenceIndex({ passes: bundle.passes || [], findings: claims.concat(decoded ? decoded.sentences.map((s) => ({ id: s.id, evidence: s.evidence })) : []).concat(bundle.findings || []) });
+}
+
+module.exports = { buildEvidenceIndex, reportEvidenceIndex };

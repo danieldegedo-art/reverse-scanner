@@ -110,7 +110,7 @@ const GATE_TYPES = [
   { id: "seat", name: "Seat wall", plain: "the team has no free seat for you" },
   { id: "workspace-role", name: "Workspace-role wall", plain: "your role in the workspace does not allow this" },
   { id: "trial-expiry", name: "Trial-expiry wall", plain: "the free trial has ended" },
-  { id: "api-quota", name: "API-quota wall", plain: "the plan's API allowance is used up" },
+  { id: "api-quota", name: "API-quota wall", plain: "the plan's allowance for automated access is used up" },
   { id: "usage-quota", name: "Usage/quota wall", plain: "the plan's usage allowance is used up" },
   { id: "metered-article", name: "Metered article wall", plain: "articles are limited for visitors" },
   { id: "plan-feature", name: "Plan-feature wall", plain: "this feature needs a different plan" },

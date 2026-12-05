@@ -12,6 +12,8 @@ const GOLDEN_DIR = path.resolve(__dirname, "..", "golden");
 function normalizeReport(text) {
   return String(text)
     .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, "<TS>")
+    .replace(/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} UTC/g, "<TS>")
+    .replace(/(you confirmed you may test \S+ \()\d{4}-\d{2}-\d{2}\)/g, "$1<DATE>)")
     .replace(/(\.test):\d{2,5}\b/g, "$1:<PORT>")
     .replace(/127\.0\.0\.1:\d{2,5}\b/g, "127.0.0.1:<PORT>")
     .replace(/(Duration:\s+)\d+(?:\.\d+)?s/g, "$1<DUR>")

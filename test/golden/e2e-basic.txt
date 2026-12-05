@@ -1,5 +1,67 @@
 ==============================================================================
-REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT
+PAYWALL MAP - rsfix.test
+==============================================================================
+  Page:                     http://news.rsfix.test:<PORT>/article
+  Scanned:                  <TS>
+  Looked at it as:          a guest
+  Authorization:            you confirmed you may test rsfix.test (<DATE>); it covers the extra checks listed below
+  The answer comes first, in plain words. Technical detail follows under EXPERT DETAIL;
+  the GLOSSARY at the end explains every technical term. No article text, personal data or
+  login value is stored or shown anywhere.
+
+THE ANSWER
+------------------------------------------------------------------------------
+  Is this paywall enforced by the server, the browser, or only the page design?
+    Likely: We saw no paywall or access gate on this page for a guest.
+
+  Can a guest still get the content?
+    Likely: Yes: nothing was held back from a guest.
+
+  What does your account unlock that a guest can't?
+    Not determined: we had no saved login for rsfix.test.
+
+  When does the wall appear?
+    Likely: No wall appeared.
+
+  What decides access?
+    Not determined: no gate was found.
+
+  How does access come back?
+    Confirmed: The page offers "Subscribe". Nothing was bought or started.
+
+  What might be hidden?
+    Likely: Nothing: every request named in the site's code that we could read was one the page made.
+
+  What couldn't be checked, and why?
+    Likely: What an account unlocks: we had no saved login for rsfix.test. A wall after more visits: we loaded the page 1 time(s) as a guest and none showed a wall.
+
+  Labels: Confirmed = two independent signs, at least one seen directly. Likely = one sign, or indirect signs. Not determined = the reason is given.
+
+HOW THE GATE WORKS, STEP BY STEP
+------------------------------------------------------------------------------
+  No gate was found on this page.
+
+WHAT THIS SCAN DID
+------------------------------------------------------------------------------
+  Looked at the page as: a guest.
+  A guest: 1 page load.
+  Extra checks (covered by your per-site confirmation):
+    - The site's source maps: not run (the site's code referenced none).
+  Never done: no wall was bypassed, no request was changed, replayed or guessed, no bot check was solved,
+  no form was submitted and nothing was bought. Requests found only in the site's code are listed, never sent.
+
+NEXT STEP
+------------------------------------------------------------------------------
+  Add a logged-in session for rsfix.test to see what an account unlocks.
+
+EXPERT DETAIL - the technical sections (terms explained in the GLOSSARY at the end)
+------------------------------------------------------------------------------
+  Everything below is the evidence behind the answer, for people who want the detail.
+
+SCAN DETAILS (technical header)
+------------------------------------------------------------------------------
+==============================================================================
+REVERSE SCANNER - TECHNICAL SCAN DETAILS
 ==============================================================================
   Tool:                     reverse-scanner v1.0.0
   Generated:                <TS>
@@ -465,6 +527,32 @@ APPENDIX C - EVIDENCE INDEX (4)
   E2  [guest-primary] GET http://news.rsfix.test:<PORT>/article  -> HTTP 200 (document)
   E3  [guest-primary] capture step network
   E4  [guest-primary] journal event rs.text#1  (guest text blocks)
+
+GLOSSARY (technical terms in plain words)
+------------------------------------------------------------------------------
+  gate types: metered article wall (a few free articles, then a wall), usage/quota wall (a usage allowance), credit wall (credits run out), AI model-access wall (some AI models need another plan), plan-feature wall (a feature needs another plan), seat wall (no free seat on the team), workspace-role wall (your role does not allow it), trial-expiry wall (the trial ended), API-quota wall (the allowance for automated access is used up).
+  API / endpoint: an address the page's own code asks for data (not a page you see).
+  request / response: the page asking the site's server for something, and the server's answer.
+  HTTP status (200, 401, 402, 403, 429, 5xx): the number the server puts on its answer: 200 = fine, 401 = log in first, 402 = payment required, 403 = refused, 429 = too many requests, 5xx = a server error.
+  cookie: a small note the site stores in your browser, often to remember your login. Only cookie names are reported, never their contents.
+  header: labels sent along with a request or an answer (for example the type of content or a rate limit).
+  JSON: the text format most sites use for data their pages download.
+  HTML / DOM: HTML is the page as the server sent it; the DOM is the page after its own code changed it in the browser.
+  hydration / page data blob: data a page carries inside itself for its code to use (for example the full article, or a plan flag).
+  shingle: an 8-word piece of text turned into an unreadable fingerprint; used to measure how much of an article reached the browser without storing any text.
+  JSON-LD / structured data: a description of the page written for search engines (for example "this article is not free").
+  CDN / edge: servers in front of the site that cache or decide which version of a page to send.
+  source map / bundle: the site's code files; source maps link them back to the original code. Read only, never changed.
+  meter: a counter of free views (articles, messages, credits) the site keeps in your browser or on its server.
+  entitlement: what an account is allowed to use (plan, features, role).
+  UI-only: the content reached your browser and the page just covers it.
+  client-side entitlement: your browser decides from information it already holds (a plan flag or a counter).
+  server-issued decision: the server answers yes or no (or how many are left) and the page follows that answer.
+  server-side denial: the server does not send the content at all.
+  variance: what you see changes with an experiment, a region or a cache, not with who you are.
+  risk control: bot protection, CAPTCHAs or rate limiting: not the paywall.
+  CONFIRMED / INFERRED / NOT DETERMINED: Confirmed = two independent signs, one seen directly; Inferred (shown as "Likely") = one sign or indirect signs; Not determined = we say why and what would settle it.
+  guest / session / pass: a guest is a visit without login; a session is one of your saved logins; a pass is one set of page loads as one of them.
 
 ==============================================================================
 END OF REPORT - 3 requests | 1 hosts | 1 API endpoints | 0 confirmed + 0 suspected secret findings

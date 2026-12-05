@@ -186,7 +186,7 @@ function pageGate(obs, risky) {
   const gaps = obs.coverageGaps || [];
   let verdict = null, guest = null, reason = null, settle = null, capInferred = false;
   const del = deliveredBest ? deliveredBest.ratio : null;
-  const deliveredViaApi = deliveredBest && deliveredBest.channel === "data response";
+  const deliveredViaApi = deliveredBest && deliveredBest.channel === "separate data download";
   // How the entitled state got the text: the document, or a data response.
   const delivery = obs.delivery || {};
   const viaDoc = delivery.value ? /main HTML document/.test(delivery.value) : null;

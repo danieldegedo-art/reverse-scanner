@@ -74,8 +74,9 @@ function observeState(bundle, facts, p, ctx) {
     const sibling = !!(doc && first && docUrl(doc) && docUrl(first) && docUrl(doc) !== docUrl(first));
     const ch = [];
     if (ol) {
-      for (const [name, x] of [["raw server HTML", ol.rawHtml], ["page data blobs", ol.hydration], ["structured data", ol.jsonld], ["noscript block", ol.noscript], ["hidden page text", ol.dom]]) if (x) ch.push({ name, overlapRef: x.overlapRef, shingles: x.shingles, notVisible: x.notVisible });
-      for (const a of (ov.apis || []).filter((a) => (a.step || 1) === s)) ch.push({ name: "data response", requestId: a.requestId, overlapRef: a.overlapRef, shingles: a.shingles, notVisible: a.notVisible });
+      // Channel names are plain words: they appear in the answer card.
+      for (const [name, x] of [["page as the server sent it", ol.rawHtml], ["data built into the page", ol.hydration], ["page's description for search engines", ol.jsonld], ["page's no-script part", ol.noscript], ["text hidden on the page", ol.dom]]) if (x) ch.push({ name, overlapRef: x.overlapRef, shingles: x.shingles, notVisible: x.notVisible });
+      for (const a of (ov.apis || []).filter((a) => (a.step || 1) === s)) ch.push({ name: "separate data download", requestId: a.requestId, overlapRef: a.overlapRef, shingles: a.shingles, notVisible: a.notVisible });
     }
     const best = ch.filter((c) => c.overlapRef != null).sort((a, b) => b.overlapRef - a.overlapRef)[0] || null;
     const snap = snaps.find((x) => x.step === s) || null;
@@ -90,7 +91,7 @@ function observeState(bundle, facts, p, ctx) {
       hiddenShingles: ch.reduce((m, c) => Math.max(m, c.notVisible || 0), 0),
       // How much text this load carried at all (page HTML or page text),
       // comparable across loads of the same site without a reference.
-      deliveredShingles: ch.filter((c) => c.name === "raw server HTML" || c.name === "hidden page text" || c.name === "data response").reduce((m, c) => Math.max(m, c.shingles || 0), 0),
+      deliveredShingles: ch.filter((c) => c.name === "page as the server sent it" || c.name === "text hidden on the page" || c.name === "separate data download").reduce((m, c) => Math.max(m, c.shingles || 0), 0),
       doc: doc ? { ref: reqRef(L, doc, "main document, load " + s), status: doc.status, tStart: doc.tStart || null, cacheHit, variantHeaders: respNames.filter((h) => VARIANT_HEADER.test(h)), setCookies: (doc.setCookieNames || []).slice(0, 20), redirects: (doc.redirects || []).length } : null,
       assign: ((snap && snap.cookies) || []).filter((c) => EXP_COOKIE.test(c.name)).map((c) => ({ name: c.name, fp: c.fp || null })),
     };

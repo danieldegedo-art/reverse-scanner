@@ -12,6 +12,9 @@ const { decisionFields } = require("./rules");
 const typeName = (id) => (GATE_TYPES.find((t) => t.id === id) || {}).name || null;
 const pct = (r) => Math.round((r || 0) * 100) + "%";
 const quote = (s) => "\"" + s + "\"";
+// Status codes in plain words (the number stays in the expert detail).
+const STATUS_PLAIN = { 400: "a bad request", 401: "asked to log in", 402: "payment required", 403: "refused", 404: "not found", 409: "a conflict", 410: "gone", 429: "too many requests" };
+const statusPlain = (n) => STATUS_PLAIN[n] || (n >= 500 ? "a server error" : n >= 400 ? "an error" : n >= 300 ? "a redirect" : "a normal answer");
 const listText = (xs, n) => { const a = xs.slice(0, n || 4); return a.length <= 1 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; };
 const stateOf = (obs, label) => obs.states.find((s) => s.label === label) || null;
 function who(s) { if (!s) return "this state"; return s.kind === "guest" ? "a guest" : "your account " + quote(s.name || s.label); }
@@ -36,7 +39,7 @@ function identityOf(obs, s, gate) {
   const key = gate && gate.resource && gate.resource.template ? calls.find((c) => c.template === gate.resource.template) : null;
   const c = key || calls.find((x) => x.cookiesSent.length || x.authHeaders.length) || null;
   const docCookies = [];
-  const how = c ? (c.authHeaders.length ? "a sign-in header (" + c.authHeaders.join(", ") + ")" : c.cookiesSent.length ? "cookies (" + listText(c.cookiesSent, 4) + ")" : null) : null;
+  const how = c ? (c.authHeaders.length ? "a sign-in key the page sends with each request" : c.cookiesSent.length ? "cookies (" + listText(c.cookiesSent.map(quote), 4) + ")" : null) : null;
   return {
     state: s.label, kind: s.kind, name: s.name, loggedIn: s.loggedIn,
     plan: facts, workspace: calls.some((x) => WORKSPACE.test(x.template)),
@@ -60,7 +63,7 @@ function lifecycle(obs, gate) {
       const d = l.doc;
       if (s.challenged) return { s, plain: "a bot check appeared instead of the page", d };
       if (!d) return { s, plain: "the page did not load", d };
-      return { s, plain: "the page opened" + (d.status && d.status !== 200 ? " (answered " + d.status + ")" : "") + (s.redirects ? " after " + s.redirects + " redirect(s)" : " directly"), d };
+      return { s, plain: "the page opened" + (d.status && d.status >= 300 ? " (the site answered: " + statusPlain(d.status) + ")" : "") + (s.redirects ? " after " + s.redirects + " redirect(s)" : " directly"), d };
     });
     const consent = (obs.vendors || []).filter((v) => /consent|cmp/i.test(v.kind)).map((v) => v.name);
     out.push(stage(1, "entry", "Entry", rows.length ? "observed" : "not observed",
@@ -116,8 +119,8 @@ function outcomeText(obs, gate, s, entitled) {
   const calls = s.calls.filter((c) => c.template === gate.resource.template);
   if (!calls.length) return entitled ? "not used by this page." : "the page never asked for it" + (gate.verdict.id === "server-decision" || gate.verdict.id === "client-entitlement" ? " (it was already marked as not available)" : "") + ".";
   const c = calls.find((x) => x.cell !== "allow") || calls[0];
-  if (c.cell === "allow") return "allowed (" + c.status + ").";
-  return "refused (" + c.status + (c.errClasses.length ? ", the error mentions " + c.errClasses.join(" / ") : "") + ").";
+  if (c.cell === "allow") return "allowed.";
+  return "refused (" + statusPlain(c.status) + (c.errClasses.length ? "; the error is about " + c.errClasses.join(" / ") : "") + ").";
 }
 
 function decisionStage(obs, gate, W) {
@@ -135,7 +138,7 @@ function decisionStage(obs, gate, W) {
     } else if ((gate.clientIn || []).length) {
       where = "client"; const x = gate.clientIn[0]; outputs = gate.clientIn.map((c) => c.path).slice(0, 6);
       plain = "The page decides by itself, from " + quote(x.path) + " that it keeps in " + x.where + "."; ev.push(x.ref);
-    } else if (edge.length) { where = "edge"; plain = "A layer in front of the site's server decides which version of the page to send (" + edge[0].signal + ")."; ev.push(edge[0].ref); }
+    } else if (edge.length) { where = "edge"; plain = "A layer in front of the site's server decides which version of the page to send (" + quote(edge[0].signal) + ")."; ev.push(edge[0].ref); }
     else if (V.id === "server-denial") { where = "server"; const d = W && W.loads[0] && W.loads[0].doc; plain = "The site's server decides while building the page: it sends a preview to " + who(W) + "."; if (d) ev.push(d.ref); status = "partly observed"; inputs = W ? (W.calls[0] ? W.calls[0].cookiesSent : []) : []; }
     else { plain = "Not determined: no request or stored value that decides access was seen."; status = "not observed"; }
   } else if (V.id === "server-denial") {
@@ -201,7 +204,7 @@ function restoredStage(obs, gate, W, E) {
     if (l.doc) ev.push(l.doc.ref);
   } else {
     const ok = E.calls.find((c) => c.template === gate.resource.template && c.cell === "allow");
-    if (ok) { items.push(quote(gate.resource.method + " " + gate.resource.template) + " succeeds (" + ok.status + ")"); ev.push(ok.ref); }
+    if (ok) { items.push(quote(gate.resource.method + " " + gate.resource.template) + " succeeds"); ev.push(ok.ref); }
     if (W) {
       const wPaths = new Set(W.calls.filter((c) => c.template === gate.resource.template).flatMap((c) => c.fields.map((f) => f.path)));
       const extra = ok ? ok.fields.map((f) => f.path).filter((p) => !wPaths.has(p)).slice(0, 4) : [];
@@ -289,13 +292,16 @@ function answerCard(obs, decided, extra) {
   {
     const st = g ? (g.lifecycle || []).find((x) => x.key === "upgrade") : null;
     const u = upgradeOffers(obs, W);
-    const ans = st && st.status === "observed" ? st.plain : "Not determined: the page offered no visible way to get access.";
+    const offers = u.ctas.map((k) => quote(CTA_PLAIN[k] || k));
+    const ans = st && st.status === "observed" ? st.plain
+      : offers.length || u.plans.length ? (offers.length ? "The page offers " + listText(offers, 4) : "") + (u.plans.length ? (offers.length ? "; plans shown: " : "Plans shown: ") + listText(u.plans, 4) : "") + ". Nothing was bought or started."
+      : "Not determined: the page offered no visible way to get access.";
     add("restore", "How does access come back?", ans, u.ctas.length ? "CONFIRMED" : u.plans.length || u.code.length ? "INFERRED" : "UNKNOWN", []);
   }
   // 7 Hidden.
   {
     const h = x.hidden || { total: 0, gate: [] };
-    add("hidden", "What might be hidden?", h.total ? h.total + " request" + (h.total === 1 ? "" : "s") + " named in the site's own code " + (h.total === 1 ? "was" : "were") + " never made by the page" + (h.gate.length ? ", including " + listText(h.gate.slice(0, 3).map((o) => quote(o.method + " " + o.template)), 3) : "") + ". We list them; we never call them." : "Nothing: every request named in the site's code that we could read was one the page made.", h.total ? "INFERRED" : "UNKNOWN", h.gate.flatMap((o) => o.evidence || []).slice(0, 3));
+    add("hidden", "What might be hidden?", h.total ? h.total + " request" + (h.total === 1 ? "" : "s") + " named in the site's own code " + (h.total === 1 ? "was" : "were") + " never made by the page" + (h.gate.length ? ", including " + listText(h.gate.slice(0, 3).map((o) => quote(o.method + " " + o.template)), 3) : "") + ". We list them; we never call them." : "Nothing: every request named in the site's code that we could read was one the page made.", "INFERRED", h.gate.flatMap((o) => o.evidence || []).slice(0, 3));
   }
   // 8 What couldn't be checked.
   {
@@ -320,7 +326,7 @@ function whenText(obs, g) {
     if (first) return { text: "After " + (first.step - 1) + " free article view" + (first.step - 1 === 1 ? "" : "s") + reset + ".", status: rule.limit && rule.limit.status === "CONFIRMED" ? "CONFIRMED" : "INFERRED", evidence: [first.doc && first.doc.ref] };
     return { text: "Not determined: no wall appeared within " + (W ? W.loads.length : 0) + " visit(s).", status: "UNKNOWN", evidence: [] };
   }
-  const by = { credit: "When the credits run out.", "usage-quota": "When the plan's usage allowance is used up.", "api-quota": "When the plan's API allowance is used up.", seat: "When the team has no free seat for this account.", "workspace-role": "When your role in the workspace doesn't allow the action.", "trial-expiry": "When the free trial has ended.", "ai-model": "When choosing an AI model your plan doesn't include.", "plan-feature": "On a specific feature that needs a different plan.", "metered-article": "When the free-article limit is reached." }[t];
+  const by = { credit: "When the credits run out.", "usage-quota": "When the plan's usage allowance is used up.", "api-quota": "When the plan's allowance for automated access is used up.", seat: "When the team has no free seat for this account.", "workspace-role": "When your role in the workspace doesn't allow the action.", "trial-expiry": "When the free trial has ended.", "ai-model": "When choosing an AI model your plan doesn't include.", "plan-feature": "On a specific feature that needs a different plan.", "metered-article": "When the free-article limit is reached." }[t];
   return { text: by || "On a specific feature.", status: g.type.label === "CONFIRMED" ? "CONFIRMED" : "INFERRED", evidence: (g.verdict.signals || []).map((s) => s.ref).slice(0, 2) };
 }
 
@@ -374,4 +380,4 @@ function hiddenEndpoints(obs) {
   return { total: all.length, gate: gate.slice(0, 20), other: all.length - gate.length, sample: all.filter((o) => !GATE_CODE.test(o.template)).slice(0, 10).map((o) => o.method + " " + o.template) };
 }
 
-module.exports = { lifecycle, answerCard, couldNotCheck, nextStep, hiddenEndpoints, identityOf, upgradeOffers, whenText, typeName, VERDICTS };
+module.exports = { statusPlain, lifecycle, answerCard, couldNotCheck, nextStep, hiddenEndpoints, identityOf, upgradeOffers, whenText, typeName, VERDICTS };
