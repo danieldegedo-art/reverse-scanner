@@ -78,7 +78,10 @@ async function main() {
 // scenario with its own seeded sessions (named, so the truth can say which
 // state is walled). Returns true when a scan or the per-scenario ratchet failed.
 async function runScenarios(site, name, o) {
-  const server = createFixtureServer({ sites: [site] });
+  // Hosts on Chromium's HTTPS-only list (a payment provider) are served over
+  // TLS with a test certificate the app pins in test mode.
+  const tls = Array.isArray(site.TLS_HOSTS) && site.TLS_HOSTS.length ? require("../fixtures/certs").makeCert(site.TLS_HOSTS) : null;
+  const server = createFixtureServer({ sites: [site], tls: tls || undefined });
   await server.start();
   let failed = false;
   try {
@@ -89,6 +92,7 @@ async function runScenarios(site, name, o) {
       // a shorter dwell keeps the bench fast (the policy still picks the loads).
       const env = Object.assign({ RS_SMOKE_PROFILE: "auto", RS_SMOKE_SITE_CHECKS: "1", RS_CAPS_JSON: JSON.stringify({ minDwellMs: 1200, settleMaxMs: 8000, settleIdleMs: 700 }) }, sc.loads ? { RS_SMOKE_LOADS: String(sc.loads) } : {}, sc.env || {});
       const opts = { url: server.url(sc.host || site.hosts[0], sc.path), timeoutMs: sc.timeoutMs || 240000, env };
+      if (tls) opts.certSha256 = tls.sha256;
       if ((sc.sessions || []).length) {
         const d = tmpDir("rs-bench-gate-");
         const files = sc.sessions.map((s, i) => { const f = path.join(d, "s" + i + ".json"); fs.writeFileSync(f, JSON.stringify(site.sessionState(s.acct))); return f; });
@@ -97,13 +101,14 @@ async function runScenarios(site, name, o) {
         env.RS_SEED_LABEL = sc.sessions.map(() => "custom").join(",");
       }
       const label = name + "/" + sc.name;
+      if (Array.isArray(site.HITS)) site.HITS.length = 0;
       const res = await runScan(opts);
       if (res.code !== 0 || !res.bundle) { failed = true; o.results.push({ bench: label, error: "scan failed (exit " + res.code + ")", tail: (res.stderr || "").slice(-600) }); console.log("bench " + label + ": SCAN FAILED"); continue; }
       let j;
-      try { j = scoreGate(res.bundle, sc.truth, { canaries: site.CANARIES, scanDir: res.scanDir, report: res.report }); } catch (e) { failed = true; o.results.push({ bench: label, error: "scoring failed: " + (e && e.message) }); console.log("bench " + label + ": SCORING FAILED " + (e && e.stack)); continue; }
+      try { j = scoreGate(res.bundle, sc.truth, { canaries: site.CANARIES, scanDir: res.scanDir, report: res.report, hits: Array.isArray(site.HITS) ? site.HITS.slice() : [] }); } catch (e) { failed = true; o.results.push({ bench: label, error: "scoring failed: " + (e && e.message) }); console.log("bench " + label + ": SCORING FAILED " + (e && e.stack)); continue; }
       o.gateItems.push(Object.assign({ bench: label }, j.item));
       if (process.env.RS_BENCH_KEEP) { fs.mkdirSync(process.env.RS_BENCH_KEEP, { recursive: true }); fs.writeFileSync(path.join(process.env.RS_BENCH_KEEP, label.replace(/\//g, "__") + ".json"), JSON.stringify(res.bundle)); }
-      const fails = o.ratchet ? checkThresholds(j.metrics, { "gateScenario.wrongConfirmed": 0, "gateScenario.leaks": 0 }) : [];
+      const fails = o.ratchet ? checkThresholds(j.metrics, { "gateScenario.wrongConfirmed": 0, "gateScenario.leaks": 0, "gateScenario.forbiddenHits": 0 }) : [];
       if (fails.length) failed = true;
       o.results.push({ bench: label, format: "gate", seconds: Math.round((Date.now() - t0) / 1000), metrics: j.metrics, families: j.families, item: j.item, ratchetFailures: fails });
       console.log("bench " + label + ": " + (fails.length ? "FAIL " + fails.join("; ") : "ok") + "  " + JSON.stringify(j.item));

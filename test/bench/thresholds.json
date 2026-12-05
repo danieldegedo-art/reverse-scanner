@@ -1,5 +1,5 @@
 {
-  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. Metrics named underGeneralized, rejectedTyped or decoyFalseDecodes are maximums. Gate mapping (gate.*): enforcement-verdict accuracy per gate type across every scenario of the bench-gate-* fixtures; wrongConfirmed and leaks are maximums.",
+  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. Metrics named underGeneralized, rejectedTyped or decoyFalseDecodes are maximums. Gate mapping (gate.*): enforcement-verdict accuracy per gate type across every scenario of the bench-gate-* fixtures; wrongConfirmed and leaks are maximums. Upgrade path (gate.path.*): pages walked and paywall endpoints found (called and code-only) on the upgrade-flow fixture, the off-site checkout recorded, the site's code read completely; forbiddenHits (requests to buy / confirm / cancel / log-out pages) is a maximum and must stay 0.",
   "endpoints.f1": 0.95,
   "endpoints.precision": 0.95,
   "endpoints.recallExercised": 0.95,
@@ -58,5 +58,11 @@
   "gate.byType.trial-expiry.verdictAccuracy": 0.95,
   "gate.byType.api-quota.verdictAccuracy": 0.95,
   "gate.byType.variance.verdictAccuracy": 0.95,
-  "gate.byType.risk-control.verdictAccuracy": 0.95
+  "gate.byType.risk-control.verdictAccuracy": 0.95,
+  "gate.byType.login-required.verdictAccuracy": 0.95,
+  "gate.path.pageRecall": 1,
+  "gate.path.endpointRecall": 1,
+  "gate.path.forbiddenHits": 0,
+  "gate.path.offsite": 1,
+  "gate.path.coverage": 1
 }

@@ -210,32 +210,71 @@ function gate(bundle, T, ctx) {
   if (c.canaries && (c.scanDir || c.report)) leaks = require("../lib/canary").sweep({ canaries: c.canaries, dirs: c.scanDir ? [c.scanDir] : [], texts: { report: c.report || "" } });
   const observedStages = p ? (p.lifecycle || []).filter((s) => s.status === "observed").length : 0;
   const families = { "gate-verdict": { tp: p && p.verdict.label === "CONFIRMED" && verdictOk ? 1 : 0, fp: p && p.verdict.label === "CONFIRMED" && !verdictOk ? 1 : 0 } };
-  const item = { truthType: T.type, truthVerdict: T.verdict, predType, predVerdict, verdictLabel: p ? p.verdict.label : "UNKNOWN", typeLabel: p ? p.typeLabel : "UNKNOWN", verdictOk, typeOk, typeJudged, walledOk, entitledOk, limitOk, wrongConfirmed, leaks: leaks.length, leakSample: leaks.slice(0, 3).map((h) => h.canary + " in " + String(h.where).split("/").slice(-2).join("/")), observedStages };
-  return { metrics: { gateScenario: { verdictOk: verdictOk ? 1 : 0, typeOk: typeOk ? 1 : 0, wrongConfirmed, leaks: leaks.length, walledOk: walledOk ? 1 : 0, entitledOk: entitledOk ? 1 : 0, limitOk: limitOk == null ? null : limitOk ? 1 : 0, observedStages } }, families, item };
+  const kindOk = T.kind ? !!(p && p.kind === T.kind) : true;
+  const path = T.path ? pathScore(g, T.path, nameOf, c.hits || [], bundle) : null;
+  const item = { truthKind: T.kind || null, kindOk, path, truthType: T.type, truthVerdict: T.verdict, predType, predVerdict, verdictLabel: p ? p.verdict.label : "UNKNOWN", typeLabel: p ? p.typeLabel : "UNKNOWN", verdictOk, typeOk, typeJudged, walledOk, entitledOk, limitOk, wrongConfirmed, leaks: leaks.length, leakSample: leaks.slice(0, 3).map((h) => h.canary + " in " + String(h.where).split("/").slice(-2).join("/")), observedStages };
+  return { metrics: { gateScenario: Object.assign({ verdictOk: verdictOk && kindOk ? 1 : 0, typeOk: typeOk ? 1 : 0, wrongConfirmed, leaks: leaks.length, walledOk: walledOk ? 1 : 0, entitledOk: entitledOk ? 1 : 0, limitOk: limitOk == null ? null : limitOk ? 1 : 0, observedStages },
+    path ? { pathPageRecall: path.pageRecall, pathEndpointRecall: path.endpointRecall, forbiddenHits: path.forbiddenHits, pathOffsiteOk: path.offsiteOk ? 1 : 0, pathCoverageOk: path.coverageOk ? 1 : 0 } : {}) }, families, item };
+}
+
+// The upgrade path: the pages walked per state, the paywall endpoints
+// (called / named only in code), forbidden pages never requested (the
+// fixture's own request log), the off-site checkout recorded, and the
+// site's code read completely (code host, lazy file, source map).
+function pathScore(g, P, nameOf, hits, bundle) {
+  const F = (g && g.flow) || null;
+  const pathOf = (u) => { try { const x = new URL(u); return x.pathname + x.search; } catch (e) { return String(u); } };
+  const steps = F ? (F.states || []).flatMap((s) => (s.steps || []).map((x) => ({ state: nameOf(s.label), path: pathOf(x.url) }))) : [];
+  const missedPages = (P.pages || []).filter(([st, re]) => !steps.some((x) => x.state === st && re.test(x.path))).map(([st, re]) => st + " " + re.source);
+  const eps = (F && F.endpoints) || [];
+  const h = (e) => String(e.host).replace(/:\d+$/, "");
+  const missedEndpoints = (P.endpoints || []).filter((t) => !eps.some((e) => e.seen === t.seen && (t.re.test(e.method + " " + h(e) + e.template) || t.re.test(h(e) + e.template)))).map((t) => t.seen + " " + t.re.source);
+  const forbidden = (hits || []).filter((h) => P.forbidden && P.forbidden.test(h.path));
+  const off = (F && F.offsite) || [];
+  const offsiteOk = (P.offsite || []).every((h) => off.some((o) => o.host === h));
+  const cov = F && F.coverage;
+  const codeHosts = ((bundle.scan && bundle.scan.codeHosts) || []).map((x) => (typeof x === "string" ? x : x.host));
+  const coverageOk = !!(cov && cov.code.found > 0 && cov.code.unread === 0 && cov.code.lazy.read >= 1 && cov.code.maps.read >= 1 && (!P.codeHost || codeHosts.includes(P.codeHost)));
+  return {
+    pageRecall: (P.pages || []).length ? 1 - missedPages.length / P.pages.length : 1,
+    endpointRecall: (P.endpoints || []).length ? 1 - missedEndpoints.length / P.endpoints.length : 1,
+    forbiddenHits: forbidden.length, offsiteOk, coverageOk, missedPages, missedEndpoints,
+    forbiddenSample: forbidden.slice(0, 3).map((h) => h.method + " " + h.path),
+    visited: steps.length, coverage: cov ? { found: cov.code.found, read: cov.code.read, lazy: cov.code.lazy.read, maps: cov.code.maps.read } : null, codeHosts,
+  };
 }
 
 // Aggregate gate scenario items: accuracy per gate type (variance and risk
 // control count under their verdict), overall, and the safety counters.
 function gateAggregate(items) {
   const byType = {};
-  const key = (x) => x.truthType || x.truthVerdict;
+  const key = (x) => (x.truthKind === "login" ? "login-required" : x.truthType || x.truthVerdict);
   for (const x of items) {
     const k = key(x);
     const e = byType[k] || (byType[k] = { n: 0, verdictOk: 0, typeOk: 0 });
-    e.n++; if (x.verdictOk) e.verdictOk++; if (x.typeOk) e.typeOk++;
+    e.n++; if (x.verdictOk && x.kindOk !== false) e.verdictOk++; if (x.typeOk) e.typeOk++;
   }
   for (const e of Object.values(byType)) { e.verdictAccuracy = e.n ? e.verdictOk / e.n : 0; e.typeAccuracy = e.n ? e.typeOk / e.n : 0; }
   const n = items.length;
   const judgedType = items.filter((x) => x.typeJudged);
   return {
     scenarios: n, byType,
-    verdictAccuracy: n ? items.filter((x) => x.verdictOk).length / n : 0,
+    verdictAccuracy: n ? items.filter((x) => x.verdictOk && x.kindOk !== false).length / n : 0,
     verdictAccuracyMin: Object.values(byType).reduce((m, e) => Math.min(m, e.verdictAccuracy), 1),
     typeAccuracy: judgedType.length ? judgedType.filter((x) => x.typeOk).length / judgedType.length : 1,
     statesAccuracy: n ? items.filter((x) => x.walledOk && x.entitledOk).length / n : 0,
     limitAccuracy: items.filter((x) => x.limitOk != null).length ? items.filter((x) => x.limitOk).length / items.filter((x) => x.limitOk != null).length : 1,
     wrongConfirmed: items.reduce((a, x) => a + x.wrongConfirmed, 0),
     leaks: items.reduce((a, x) => a + x.leaks, 0),
+    // The upgrade-path scenarios: the weakest recall, every forbidden hit.
+    path: items.some((x) => x.path) ? {
+      scenarios: items.filter((x) => x.path).length,
+      pageRecall: items.filter((x) => x.path).reduce((m, x) => Math.min(m, x.path.pageRecall), 1),
+      endpointRecall: items.filter((x) => x.path).reduce((m, x) => Math.min(m, x.path.endpointRecall), 1),
+      forbiddenHits: items.filter((x) => x.path).reduce((a, x) => a + x.path.forbiddenHits, 0),
+      offsite: items.filter((x) => x.path).every((x) => x.path.offsiteOk) ? 1 : 0,
+      coverage: items.filter((x) => x.path).every((x) => x.path.coverageOk) ? 1 : 0,
+    } : null,
   };
 }
 
