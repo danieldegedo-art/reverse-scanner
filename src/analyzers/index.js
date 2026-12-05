@@ -48,6 +48,7 @@ const ANALYZERS_DECL = [
   { id: "wasm", version: 1, inputs: [], outputs: ["wasm"], run: (view) => require("./wasm").run(view) },
   { id: "validation", version: 1, inputs: ["static", "api"], outputs: ["validation"], run: (view) => require("./validation").run(view) },
   { id: "tiers", version: 1, inputs: ["authz", "experiments", "meter", "pricing"], outputs: ["tiers"], run: (view) => require("./tiers").run(view) },
+  { id: "gate", version: 1, inputs: ["paywall", "meter", "botwall", "api", "static", "loginVerdicts", "pricing", "experiments"], outputs: ["gate"], run: (view) => require("./gate").run(view) },
   { id: "decoded", version: 1, inputs: ["api", "bkg", "paywall", "authz", "botwall", "provenance", "experiments", "pricing", "meter", "tiers"], outputs: ["decoded"], run: (view) => require("./decoded").run(view) },
   { id: "infra", version: 1, inputs: ["api"], outputs: ["infra"], run: (view) => require("./infra").run(view) },
   { id: "datamodel", version: 1, inputs: ["api"], outputs: ["datamodel"], run: (view) => require("./datamodel").run(view) },

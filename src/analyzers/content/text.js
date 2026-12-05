@@ -24,7 +24,11 @@ const WORD_RE = /[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu;
 // Keys whose boolean/number values decide or describe access.
 const ENTITLE_RE = /(logged.?in|is.?(sub|premium|paid|member|registered|anon|locked|free)|subscri|entitle|premium|paywall|meter|views?.?(left|remaining|count|read)|articles?.?(left|remaining|read|count)|quota|remaining|free.?(views|articles|reads)|regwall|access.?(level|type|granted|allowed)|has.?access|can.?(read|view|access)|content.?(tier|access|gate)|locked|tier|plan|role|is.?(walled|gated))/i;
 const SECRETISH_KEY = /(token|secret|password|passwd|api.?key|private|signature|session.?id|csrf)/i;
-const ENUM_VALUE = /^(free|metered|locked|premium|subscriber|registered|anonymous|guest|paid|basic|plus|pro|standard|hard|soft|none|true|false|open|closed|gated|ungated|public|private)$/i;
+const ENUM_VALUE = /^(free|metered|locked|premium|subscriber|registered|anonymous|guest|paid|basic|plus|pro|standard|hard|soft|none|true|false|open|closed|gated|ungated|public|private|trial|trialing|expired|active|inactive|past_due|canceled|cancelled|unpaid|paused|lapsed|viewer|editor|admin|owner|member|team|business|enterprise|starter|growth|unlimited)$/i;
+// Gate vocabulary (credits, seats, roles, trials, models, quotas): names are
+// classified; values leave the worker only as the closed classes above.
+const GV = require("../gate-vocab");
+const gateKey = (k, parent) => GV.fieldClasses(k).length > 0 || (parent != null && GV.fieldClasses(parent).some((c) => c !== "attribute"));
 
 function normWords(s) { return (String(s || "").normalize("NFKC").toLowerCase().match(WORD_RE) || []); }
 
@@ -94,7 +98,15 @@ function walkJson(root, out, hash, setForProse) {
       for (const k of Object.keys(v)) {
         const val = v[k];
         // The key itself, or its parent (meter.count, paywall.remaining), names access.
-        if ((ENTITLE_RE.test(k) || (pathArr.length && ENTITLE_RE.test(String(pathArr[pathArr.length - 1])))) && !SECRETISH_KEY.test(k) && out.keys.length < 60) {
+        const parentKey = pathArr.length ? String(pathArr[pathArr.length - 1]) : null;
+        // Error envelopes: the code / message becomes one class (credit,
+        // quota, seat, role, trial, model, plan, rate, auth, meter); the
+        // string itself is never kept.
+        if (out.gateErrors && typeof val === "string" && (GV.isErrorKey(k) && (pathArr.length <= 2 || /^(error|errors|err)$/i.test(parentKey || "")))) {
+          const cls = GV.errorClass(val);
+          if (cls && out.gateErrors.length < 12 && !out.gateErrors.some((e) => e.path === pathArr.concat(k).join(".") && e.class === cls)) out.gateErrors.push({ path: pathArr.concat(k).slice(-4).join(".").slice(0, 120), class: cls });
+        }
+        if ((ENTITLE_RE.test(k) || (parentKey != null && ENTITLE_RE.test(parentKey)) || gateKey(k, parentKey)) && !SECRETISH_KEY.test(k) && out.keys.length < 60) {
           const p = pathArr.concat(k).slice(-6).join(".").slice(0, 160);
           if (typeof val === "boolean") out.keys.push({ path: p, type: "boolean", value: val });
           else if (typeof val === "number" && Number.isFinite(val) && Math.abs(val) <= 1e6) out.keys.push({ path: p, type: "number", value: val });
@@ -258,9 +270,10 @@ function feedToHtml(xml) {
 function analyzeJson(text, opts) {
   const hash = makeHasher((opts || {}).key);
   const mem = { shingles: new Set() };
-  const out = { kind: "json", parsed: false, proseStrings: 0, proseWords: 0, keys: [] };
+  const out = { kind: "json", parsed: false, proseStrings: 0, proseWords: 0, keys: [], gateErrors: [] };
   let v; try { v = JSON.parse(text); out.parsed = true; } catch (e) { return { out, mem }; }
   walkJson(v, out, hash, mem.shingles);
+  if (!out.gateErrors.length) delete out.gateErrors;
   out.shingles = { text: mem.shingles.size };
   return { out, mem };
 }

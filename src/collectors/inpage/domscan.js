@@ -148,10 +148,10 @@ const DOMSCAN_SOURCE = `(() => {
   // --- Authentication UI controls (for the logged-in verdict) ---
   out.authUi = safe(() => {
     const RX = {
-      logout: /\b(log ?out|sign ?out|abmelden|ausloggen|se d[ée]connecter|cerrar sesi[oó]n|uitloggen|esci)\b/i,
-      login: /\b(log ?in|sign ?in|anmelden|einloggen|se connecter|iniciar sesi[oó]n|inloggen|accedi)\b/i,
-      account: /\b(my account|account|profile|mein konto|mon compte|mi cuenta|settings)\b/i,
-      subscribe: /\b(subscribe|abonnieren|s'abonner|suscr[ií]bete|suscribirse|abbonati)\b/i,
+      logout: /\\b(log ?out|sign ?out|abmelden|ausloggen|se d[ée]connecter|cerrar sesi[oó]n|uitloggen|esci)\\b/i,
+      login: /\\b(log ?in|sign ?in|anmelden|einloggen|se connecter|iniciar sesi[oó]n|inloggen|accedi)\\b/i,
+      account: /\\b(my account|account|profile|mein konto|mon compte|mi cuenta|settings)\\b/i,
+      subscribe: /\\b(subscribe|abonnieren|s'abonner|suscr[ií]bete|suscribirse|abbonati)\\b/i,
     };
     const HREF = { logout: /log_?out|sign_?out|logoff/i, login: /log_?in|sign_?in/i, account: /account|profile|my-?account/i, subscribe: /subscribe|pricing|plans/i };
     const counts = { logout: 0, login: 0, account: 0, subscribe: 0 }, samples = { logout: [], login: [], account: [], subscribe: [] };
@@ -168,6 +168,55 @@ const DOMSCAN_SOURCE = `(() => {
     }
     return { counts, samples };
   }, { counts: {}, samples: {} });
+
+  // --- Upgrade path and locked controls (gate mapping). Classes of the
+  // calls to action the page offers (subscribe, upgrade, trial, credits,
+  // seats, access requests, sales, pricing, register) and the same-site
+  // path TEMPLATES they lead to; locked / disabled controls. Counts and
+  // templates only: no text, no query, nothing is clicked.
+  out.gateUi = safe(() => {
+    const CTA = [
+      ["credits", /\b(buy|get|add|top ?up|refill|purchase)\b[^.]{0,20}\bcredits?\b|\bcredit (pack|bundle)s?\b/i],
+      ["seats", /\b(add|buy|purchase|request)\b[^.]{0,12}\bseats?\b|\bmore seats\b|\binvite (more )?(members|teammates)\b/i],
+      ["access", /\brequest (edit |admin )?access\b|\bask (an |your )?(admin|owner)\b|\bcontact (your )?(workspace |team )?(admin|owner)\b/i],
+      ["trial", /\b(free trial|start (a |your )?(free )?trial|try (it )?(for )?free|extend (your )?trial)\b/i],
+      ["upgrade", /\b(upgrade|go pro|get pro|get premium|get plus|unlock|switch plans?|change plans?|renew)\b/i],
+      ["subscribe", /\b(subscribe|subscription|become a (member|subscriber)|join now|abonnieren|s'abonner|suscr[ií]bete)\b/i],
+      ["sales", /\b(contact sales|talk to sales|book a demo|get a quote)\b/i],
+      ["pricing", /\b(pricing|see plans|compare plans|view plans|plans)\b/i],
+      ["register", /\b(register|sign up|create (an |a free )?account|join for free)\b/i],
+    ];
+    const HREF = [["credits", /credits?|top-?up/i], ["seats", /seats?|licen[cs]es?/i], ["trial", /trial/i], ["upgrade", /upgrade|unlock/i], ["subscribe", /subscri|join|membership/i], ["sales", /contact-sales|sales|demo/i], ["pricing", /pricing|plans/i], ["checkout", /checkout|billing|payment|purchase/i], ["register", /register|sign-?up/i]];
+    const tmpl = (p) => String(p || "/").split("/").map((seg) => (/^\d+$/.test(seg) ? "{int}" : /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(seg) ? "{uuid}" : /^[A-Za-z0-9_-]{20,}$/.test(seg) ? "{id}" : seg.length > 40 ? "{seg}" : seg)).join("/").slice(0, 120);
+    const counts = {}, links = [];
+    const els = document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"]');
+    let n = 0;
+    for (const el of els) {
+      if (n++ > 3000) break;
+      const t = txt(el.innerText || el.value || el.getAttribute("aria-label") || "") || "";
+      const href = el.getAttribute && el.getAttribute("href") || "";
+      let cls = null;
+      if (t.length <= 60) for (const [c, re] of CTA) if (re.test(t)) { cls = c; break; }
+      let u = null;
+      if (href) { try { u = new URL(href, location.href); } catch (e) { u = null; } }
+      const sameSite = u && /^https?:$/.test(u.protocol) && u.hostname.split(".").slice(-2).join(".") === location.hostname.split(".").slice(-2).join(".");
+      if (!cls && sameSite) for (const [c, re] of HREF) if (re.test(u.pathname)) { cls = c; break; }
+      if (!cls) continue;
+      counts[cls] = (counts[cls] || 0) + 1;
+      if (sameSite && links.length < 12 && !links.some((l) => l.cls === cls && l.path === tmpl(u.pathname))) links.push({ cls, path: tmpl(u.pathname), host: u.hostname === location.hostname ? null : u.hostname });
+    }
+    const locked = { disabled: 0, lockMarked: 0, ariaDisabled: 0 };
+    const LOCK = /\b(lock|locked|premium|pro-only|upgrade|paywall|gated|disabled-plan|requires-plan)\b/i;
+    let m = 0;
+    for (const el of document.querySelectorAll("button,option,input,select,[role=option],[role=menuitem],[aria-disabled=true],[data-locked],[data-plan],[data-tier]")) {
+      if (m++ > 4000) break;
+      if (el.disabled) locked.disabled++;
+      if (el.getAttribute("aria-disabled") === "true") locked.ariaDisabled++;
+      const c = (typeof el.className === "string" ? el.className : "") + " " + (el.getAttribute("data-locked") != null ? "locked" : "") + " " + (el.getAttribute("data-plan") || "") + " " + (el.getAttribute("data-tier") || "");
+      if (LOCK.test(c)) locked.lockMarked++;
+    }
+    return { counts, links, locked };
+  }, { counts: {}, links: [], locked: {} });
 
   // --- JSON-LD (schema.org) -- strong paywall signal via isAccessibleForFree ---
   out.jsonld = safe(() => {

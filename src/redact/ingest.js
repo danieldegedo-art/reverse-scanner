@@ -377,6 +377,8 @@ function redactDomResult(dom, opts) {
   if (d.links && Array.isArray(d.links.sample)) d.links.sample = d.links.sample.map((l) => ({ href: l.href, textLength: l.text ? String(l.text).length : 0, rel: l.rel || null }));
   if (Array.isArray(d.iframes)) d.iframes = d.iframes.map((f) => Object.assign({}, f, { title: f.title ? textOf(f.title, 80) : f.title }));
   if (d.authUi && d.authUi.samples) d.authUi.samples = {};
+  // Upgrade-path link templates: path only, through the URL redactor.
+  if (d.gateUi && Array.isArray(d.gateUi.links)) d.gateUi.links = d.gateUi.links.slice(0, 12).map((l) => ({ cls: String(l.cls || "").slice(0, 20), path: decodeURIComponent(redactUrl("https://h.invalid" + String(l.path || "/").replace(/[{}]/g, (c) => (c === "{" ? "%7B" : "%7D"))).replace(/^https:\/\/h\.invalid/, "")).slice(0, 120), host: l.host ? redactUrl("https://" + l.host).replace(/^https:\/\//, "") : null }));
   if (d.location) { d.location.href = redactUrl(d.location.href); d.location.origin = redactUrl(d.location.origin); delete d.location.pathname; }
   if (d.referrer) d.referrer = redactUrl(d.referrer);
   if (d.links && Array.isArray(d.links.sample)) d.links.sample = d.links.sample.map((l) => Object.assign({}, l, { href: redactUrl(l.href) }));

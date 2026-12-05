@@ -16,7 +16,7 @@ const SEVERITIES = ["critical", "high", "medium", "low", "info"];
 // "contradicted": two pieces of evidence imply incompatible values (both are
 // cited). "unverified" is kept for compatibility and rendered as INFERRED.
 const CONFIDENCES = ["confirmed", "contradicted", "inferred", "unverified", "unknown"];
-const CATEGORIES = ["paywall", "network", "payment", "secrets", "headers", "cookies", "cors", "csp", "tls", "pci", "privacy", "structure", "coverage", "auth", "access", "scripts"];
+const CATEGORIES = ["gate", "paywall", "network", "payment", "secrets", "headers", "cookies", "cors", "csp", "tls", "pci", "privacy", "structure", "coverage", "auth", "access", "scripts"];
 
 function strict() { return process.env.RS_STRICT_FINDINGS === "1"; }
 
