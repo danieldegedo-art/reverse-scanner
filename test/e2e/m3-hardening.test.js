@@ -84,7 +84,7 @@ test("UI loads from app:// in a sandboxed renderer and cannot navigate away", { 
   assert.strictEqual(p.url, "app://ui/index.html");
   assert.strictEqual(p.bridge, true, "preload bridge present");
   assert.strictEqual(p.node, false, "no Node.js in the renderer");
-  assert.strictEqual(p.sessionsListed, 1, "the 'No session' row is listed");
-  assert.strictEqual(p.startDisabled, true, "Start stays disabled until URL + authorization");
+  assert.strictEqual(p.pasteBox, true, "one paste box");
+  assert.strictEqual(p.settingsControls, 0, "no settings on screen");
   assert.strictEqual(p.urlAfterNavigationAttempt, "app://ui/index.html", "main window navigation blocked");
 });

@@ -3,109 +3,73 @@
 <head>
   <meta charset="UTF-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none';" />
-  <title>Reverse Scanner</title>
+  <title>Reverse Scanner - paywall map</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header>
     <h1>Reverse Scanner</h1>
-    <p class="sub">Authorized, observe-only paywall structure &amp; security analysis &middot; v1.0.0</p>
+    <p class="sub">Paste a page, press Enter, and see how its paywall works.</p>
   </header>
 
   <main>
-    <!-- Step 1: Sessions -->
-    <section class="card">
-      <div class="step">Step 1 &mdash; States to scan</div>
-      <div id="sessionNotice" class="status warn-text hidden"></div>
-      <div id="sessionList" class="session-list" aria-label="States to scan"></div>
-      <details id="newSession" class="new-session">
-        <summary>New session (manual login)</summary>
-        <div class="grid">
-          <div><label for="sessName">Name</label><input id="sessName" type="text" placeholder="e.g. subscriber account" maxlength="64" autocomplete="off" spellcheck="false" /></div>
-          <div><label for="sessLabel">Kind</label>
-            <select id="sessLabel"><option value="subscriber">subscriber</option><option value="free">free account</option><option value="custom">custom</option></select></div>
-        </div>
-        <label for="loginUrl">Login website URL</label>
-        <input id="loginUrl" type="text" placeholder="https://example.com/login" autocomplete="off" spellcheck="false" />
-        <div class="row"><button id="btnLogin">Open login window</button></div>
-      </details>
-      <div id="loginWait" class="wait hidden">
-        <strong>Browser window opened.</strong> Log in manually. When you are logged in,
-        come back here and <kbd>press&nbsp;Enter</kbd> (or click the button) to save the session.
-        <div class="row"><button id="btnConfirm" class="primary">Save session</button></div>
-      </div>
+    <!-- The one input. Enter acts on it. -->
+    <section class="card" id="home">
+      <label for="url" class="big">Paste a page</label>
+      <input id="url" type="text" placeholder="https://example.com/login  or  https://example.com/premium-article" autocomplete="off" spellcheck="false" />
+      <p id="hint" class="hint">Paste a site's login page to save your login, or a page with a paywall to map it. Then press <kbd>Enter</kbd>.</p>
+      <p id="switchRow" class="switch hidden"><button id="switchKind" class="link"></button></p>
     </section>
 
-    <!-- Step 2: Scan -->
-    <section class="card">
-      <div class="step">Step 2 &mdash; Scan</div>
-      <label for="targetUrl">Paywall website URL</label>
-      <input id="targetUrl" type="text" placeholder="https://example.com/premium-article" autocomplete="off" spellcheck="false" />
-      <div class="grid3">
-        <div><label for="profile">Profile</label><select id="profile"></select></div>
-        <div><label for="loads">Loads per state</label><input id="loads" type="number" min="1" max="10" placeholder="profile default" /></div>
-        <div><label for="extraHosts">Extra first-party hosts</label><input id="extraHosts" type="text" placeholder="cdn.example.net, …" autocomplete="off" spellcheck="false" /></div>
-      </div>
-      <details id="optIns" class="optins">
-        <summary>Opt-in checks (off by default; every extra request is listed in the report)</summary>
-        <div class="muted small">Leak channels load the page again in ways a visitor could: counts and keyed hashes only, never content.</div>
-        <label class="check"><input id="optLazyChunks" type="checkbox" /> Fetch lazy JS chunks / build manifests the page's bundles reference (same site, cookie-less, max 150 files)</label>
-        <label class="check"><input id="optMetadata" type="checkbox" /> Fetch public metadata files (robots.txt, security.txt, OpenID configuration)</label>
-        <label class="check"><input id="optCrawl" type="checkbox" /> Bounded crawl: same host, 25 pages, depth 2, robots.txt, 2 s between pages, GET links only, never logout / delete links; top pages re-scanned in the other states</label>
-        <label class="check"><input id="optMapsSession" type="checkbox" /> Fetch first-party source maps WITH the session's cookies (default: cookie-less)</label>
-        <label class="check"><input id="optNoJs" type="checkbox" /> Leak channel: load with JavaScript disabled</label>
-        <label class="check"><input id="optCrawlerUa" type="checkbox" /> Leak channel: load declaring a crawler user agent (Googlebot)</label>
-        <label class="check"><input id="optAlternates" type="checkbox" /> Leak channel: the page's own advertised alternates (AMP / feed / print, first party, max 3)</label>
-        <label class="check"><input id="leakAuthorized" type="checkbox" /> <span id="leakAuthText">I am authorized to run leak-channel checks on this site.</span></label>
-      </details>
-      <label class="check"><input id="authorized" type="checkbox" /> <span id="authText">I am authorized to test this site.</span></label>
-      <div class="auth-basis small">
-        <label>Basis <select id="authBasis"><option value="owner">I own / operate it</option><option value="written-permission">Written permission</option><option value="bug-bounty">Bug bounty / disclosure program</option><option value="other">Other</option></select></label>
-        <label>Program / permission URL (optional) <input id="authProgram" type="url" placeholder="https://..." /></label>
-        <label>Valid until (optional) <input id="authExpires" type="date" /></label>
-      </div>
-      <div class="row">
-        <button id="btnStart" class="primary" disabled>Start</button>
-        <button id="btnCancel" class="hidden">Cancel</button>
-        <select id="exportFormat" class="hidden" aria-label="Export format"><option value="txt">.txt report</option><option value="html">.html report</option><option value="md">.md summary</option><option value="sarif">SARIF</option><option value="har">HAR (primary state)</option><option value="json">bundle.json</option><option value="atlas">Backend Atlas (interactive .html)</option><option value="openapi">OpenAPI 3.1 (decoded API)</option><option value="dts">TypeScript types (.d.ts)</option><option value="postman">Postman collection</option><option value="asyncapi">AsyncAPI 3.0 (real-time)</option><option value="bom">CycloneDX BOM (libraries + SaaS)</option><option value="bkg">Knowledge graph (bkg.json)</option><option value="erd">Data model: Mermaid ERD</option><option value="dbml">Data model: DBML</option><option value="sdl">GraphQL SDL (partial)</option><option value="proto">Protobuf schema (partial .proto)</option><option value="disclosure">Disclosure draft (.md, never sent)</option></select>
-        <button id="btnDownload" class="hidden">Download</button>
-        <button id="btnOpenFolder" class="hidden">Open scan folder</button>
-        <button id="btnAtlas" class="hidden">Open Backend Atlas</button>
-        <button id="btnGraph" class="hidden">Knowledge graph</button>
-      </div>
-      <div id="graphView" class="graph-view hidden" aria-label="Knowledge graph"></div>
-      <div id="progressTree" class="tree hidden" aria-live="polite"></div>
+    <!-- A question that needs one answer (authorization, "save anyway?"). -->
+    <section class="card ask hidden" id="ask" role="alertdialog" aria-labelledby="askText">
+      <p id="askText"></p>
+      <ul id="askList" class="plain-list hidden"></ul>
+      <div class="row"><button id="askYes" class="primary"></button><button id="askNo" class="ghost"></button></div>
     </section>
 
-    <!-- Record Flow -->
-    <section class="card">
-      <div class="step">Record Flow &mdash; you click through pricing, checkout and account pages yourself</div>
-      <div class="muted small">Opens a visible window in the first selected session (or a fresh guest profile) at the URL above. Every navigation becomes a step; the tool never clicks or types. 30-minute cap.</div>
-      <label class="check"><input id="chargeGuard" type="checkbox" checked /> Charge guard: cancel payment confirmations at known payment-provider endpoints (recommended)</label>
-      <label class="check"><input id="recordMulti" type="checkbox" /> Record the same flow once per selected session (up to 3), then as a guest, and align them step by step</label>
-      <div class="row">
-        <button id="btnRecord" disabled>Record flow</button>
-        <input id="markLabel" type="text" placeholder="step label (optional)" class="hidden" autocomplete="off" spellcheck="false" />
-        <button id="btnMark" class="hidden">Mark step</button>
-        <button id="btnSnapshot" class="hidden">Snapshot now</button>
-        <button id="btnStopRecord" class="hidden primary">Stop &amp; analyze</button>
-      </div>
-      <div id="results" class="results hidden"></div>
+    <!-- Logging in, in the window that opened. -->
+    <section class="card hidden" id="loginWait">
+      <h2>Log in in the window that opened</h2>
+      <p>Log in to <strong id="loginSite">the site</strong> there as you normally do: two-step codes, single sign-on and "I'm not a robot" checks included. You do it; the app never types for you.</p>
+      <p>When you're logged in, come back here and press <kbd>Enter</kbd>.</p>
+      <div class="row"><button id="loginDone" class="primary">Done, I'm logged in</button></div>
     </section>
 
-    <!-- Activity + history -->
-    <section class="card log-card">
-      <div class="step">Activity</div>
-      <div id="log" class="log" aria-live="polite"></div>
+    <!-- Progress: seven plain stages. -->
+    <section class="card hidden" id="progress" aria-live="polite">
+      <h2 id="progressTitle">Mapping the page</h2>
+      <ol id="stages" class="stages"></ol>
+      <p id="progressNote" class="muted"></p>
+      <div class="row" id="recordRow"><button id="recordStop" class="primary hidden">Stop and map what I walked through</button><button id="cancel" class="ghost">Cancel</button></div>
     </section>
-    <section class="card">
-      <div class="step">History</div>
-      <div id="history" class="history"></div>
+
+    <!-- The answer. -->
+    <section class="card hidden" id="answer">
+      <h2 id="answerTitle">How the paywall works</h2>
+      <div id="banner" class="banner hidden"></div>
+      <dl id="card" class="answer-card"></dl>
+      <p id="nextText" class="next"></p>
+      <div class="row"><button id="nextAction" class="primary hidden"></button><button id="openReport" class="ghost">Open the full report</button></div>
+    </section>
+
+    <p id="status" class="status" role="status" aria-live="polite"></p>
+
+    <section class="card" id="logins">
+      <h2>Saved logins</h2>
+      <ul id="loginList" class="list"></ul>
+      <p id="loginsEmpty" class="muted">None yet. Paste a site's login page above to add one.</p>
+      <p id="notice" class="muted hidden"></p>
+    </section>
+
+    <section class="card" id="recent">
+      <h2>Recent reports</h2>
+      <ul id="history" class="list"></ul>
     </section>
   </main>
 
   <footer>
-    <span>Observes only &mdash; no brute force, no bypass attempts. Use only on systems you are authorized to test.</span>
+    <span>Only for sites you are allowed to test. The app only watches: it never bypasses a wall, never solves a bot check, never buys anything.</span>
   </footer>
 
   <script src="renderer.js"></script>

@@ -53,13 +53,14 @@ const { redactUrl } = require("../redact/mask");
 
 const STATE_DIR = path.join(app.getPath("userData"), "reverse-scanner");
 let mainWindow = null;
-const ctx = { stateDir: STATE_DIR, version: APP_VERSION, osSandbox: OS_SANDBOX, mainWindow: () => mainWindow, sessions: null, salt: null, notice: null };
+const ctx = { stateDir: STATE_DIR, version: APP_VERSION, osSandbox: OS_SANDBOX, mainWindow: () => mainWindow, sessions: null, siteAuth: null, salt: null, notice: null, testMode: TEST_MODE };
 
 security.installGlobalGuards({ isMainContents: (wc) => !!mainWindow && !mainWindow.isDestroyed() && wc === mainWindow.webContents });
 
 function initSessions() {
   const box = createSecretBox({ safeStorage, testPlaintext: TEST_MODE && process.env.RS_TEST_PLAINTEXT_SESSIONS === "1" });
   ctx.sessions = createSessionManager(STATE_DIR, box);
+  ctx.siteAuth = require("../sessions/site-auth").createSiteAuth(STATE_DIR);
   ctx.salt = ctx.sessions.installSalt();
   const mig = ctx.sessions.migrateLegacy();
   if (!box.persistent) ctx.notice = "Encryption is unavailable on this system: sessions are kept in memory for this run only." + (mig.reason ? " " + mig.reason + "." : "");
@@ -194,12 +195,12 @@ async function runUiProbe() {
   await new Promise((r) => setTimeout(r, 500));
   const probe = await wc.executeJavaScript(`({
     url: location.href, title: document.title,
-    bridge: typeof window.scanner === "object" && typeof window.scanner.runScan === "function",
+    bridge: typeof window.scanner === "object" && typeof window.scanner.scan === "function",
     node: typeof require !== "undefined" || typeof process !== "undefined",
-    sessionsListed: document.querySelectorAll("#sessionList .session-item").length,
-    startDisabled: document.getElementById("btnStart").disabled,
-    profiles: Array.from(document.querySelectorAll("#profile option")).map((o) => o.value),
-    historyShown: !!document.querySelector("#history .muted, #history .h")
+    pasteBox: !!document.getElementById("url"),
+    // Zero configuration: no selects, checkboxes, number fields or option panels.
+    settingsControls: document.querySelectorAll("main select, main input[type=checkbox], main input[type=number], main input[type=date], main details:not(.why)").length,
+    historyShown: !!document.querySelector("#history li")
   })`, false);
   await wc.executeJavaScript("location.href = 'https://example.invalid/'; 1", false).catch(() => {});
   await new Promise((r) => setTimeout(r, 800));
@@ -208,33 +209,81 @@ async function runUiProbe() {
   setTimeout(() => app.exit(0), 100);
 }
 
-// Test mode: open the in-app knowledge graph of one scan, click a node and
-// drill into its neighbourhood; print what the window shows.
-async function runGraphProbe(scanId) {
+// Test mode: the whole flow through the real UI, with no other input:
+// paste the login URL, Enter, log in inside the window (a test-only driver
+// stands in for the person), Enter, paste the paywall URL, Enter, confirm
+// the one-time authorization with Enter, wait for the finished report.
+async function runUxProbe() {
   createWindow();
   const wc = mainWindow.webContents;
-  const errors = [];
-  wc.on("console-message", (_e, level, message) => { if (level >= 2) errors.push(String(message).slice(0, 200)); });
   await new Promise((r) => wc.once("did-finish-load", r));
-  await new Promise((r) => setTimeout(r, 500));
-  const probe = await wc.executeJavaScript(`(async () => {
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    lastScanId = ${JSON.stringify(String(scanId))};
-    document.getElementById("btnGraph").classList.remove("hidden");
-    document.getElementById("btnGraph").click();
-    for (let i = 0; i < 40 && !document.querySelector("#graphView .g-node"); i++) await sleep(100);
-    const out = { nodes: document.querySelectorAll("#graphView .g-node").length, edges: document.querySelectorAll("#graphView .g-edge").length, types: document.querySelectorAll("#graphView select option").length, pager: (document.querySelector("#graphView .graph-bar .muted") || {}).textContent || null };
-    const first = document.querySelector("#graphView .g-node:not(.g-ctx)");
-    if (first) { first.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(200); }
-    out.details = (document.querySelector("#graphView .graph-details") || {}).textContent || "";
-    const nb = Array.from(document.querySelectorAll("#graphView .graph-details button")).find((b) => b.textContent === "Neighbourhood");
-    if (nb) { nb.click(); for (let i = 0; i < 40 && !/neighbourhood/.test((document.querySelector("#graphView .graph-bar") || {}).textContent || ""); i++) await sleep(100); }
-    out.focusBar = (document.querySelector("#graphView .graph-bar") || {}).textContent || "";
-    out.focusNodes = document.querySelectorAll("#graphView .g-node").length;
-    return out;
-  })()`, true);
-  probe.consoleErrors = errors;
-  console.log("[graphprobe] " + JSON.stringify(probe));
+  await new Promise((r) => setTimeout(r, 600));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const js = (code) => wc.executeJavaScript(code, true);
+  const type = (v) => js("(() => { const i = document.getElementById('url'); i.focus(); i.value = " + JSON.stringify(v) + "; i.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+  const enter = () => js("(() => { const t = document.activeElement || document.body; t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); return true; })()");
+  const waitFor = async (expr, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { try { if (await js(expr)) return true; } catch (e) {} await sleep(200); } return false; };
+  const text = (id) => js("(document.getElementById(" + JSON.stringify(id) + ") || {}).textContent || ''");
+  const out = { inputs: 0 };
+  try {
+    await type(process.env.RS_UX_LOGIN_URL); out.inputs++;
+    out.loginHint = await waitFor("/login window/.test(document.getElementById('hint').textContent)", 8000);
+    await enter(); out.inputs++;
+    const t0 = Date.now();
+    let lw = null;
+    while (Date.now() - t0 < 15000 && !lw) { lw = BrowserWindow.getAllWindows().find((w) => w !== mainWindow && !w.isDestroyed()) || null; await sleep(200); }
+    out.loginWindow = !!lw;
+    // The person logs in there (test driver); wait for the account page.
+    const t1 = Date.now();
+    while (lw && !lw.isDestroyed() && Date.now() - t1 < 20000 && !/\/account/.test(lw.webContents.getURL())) await sleep(200);
+    out.loggedInPage = !!(lw && !lw.isDestroyed() && /\/account/.test(lw.webContents.getURL()));
+    await sleep(500);
+    await enter(); out.inputs++;
+    out.saved = await waitFor("/^Saved/.test(document.getElementById('status').textContent)", 20000);
+    out.savedText = await text("status");
+    out.loginWindowClosed = !BrowserWindow.getAllWindows().some((w) => w !== mainWindow && !w.isDestroyed());
+    await type(process.env.RS_UX_PAYWALL_URL); out.inputs++;
+    out.scanHint = await waitFor("/map this page/.test(document.getElementById('hint').textContent)", 8000);
+    out.scanHintText = await text("hint");
+    await enter(); out.inputs++;
+    out.asked = await waitFor("!document.getElementById('ask').classList.contains('hidden')", 8000);
+    out.askText = await text("askText");
+    await enter(); out.inputs++;
+    out.stagesSeen = await waitFor("document.querySelectorAll('#stages .s-done').length > 0", 60000);
+    out.answered = await waitFor("!document.getElementById('answer').classList.contains('hidden')", parseInt(process.env.RS_UX_TIMEOUT_MS || "240000", 10));
+    out.answer = await js("Array.from(document.querySelectorAll('#card dt')).map((dt) => ({ q: dt.textContent, a: dt.nextElementSibling ? dt.nextElementSibling.textContent : '' }))");
+    out.next = await text("nextText");
+    out.stages = await js("Array.from(document.querySelectorAll('#stages li')).map((li) => li.className.replace('stage ', '') + ':' + li.querySelector('.name').textContent)");
+    out.settingsControls = await js("document.querySelectorAll('main select, main input[type=checkbox], main input[type=number], main details:not(.why)').length");
+    out.status = await text("status");
+    const scans = path.join(STATE_DIR, "scans");
+    const ids = fs.existsSync(scans) ? fs.readdirSync(scans).sort() : [];
+    out.scanDir = ids.length ? path.join(scans, ids[ids.length - 1]) : null;
+    out.reportHtml = !!(out.scanDir && fs.existsSync(path.join(out.scanDir, "report.html")));
+    out.sessions = ctx.sessions.list().map((x) => ({ name: x.name, site: x.site, check: x.check ? x.check.verdict : null }));
+  } catch (e) { out.error = String(e && e.stack || e); }
+  console.log("[uxprobe] " + JSON.stringify(out));
+  setTimeout(() => app.exit(0), 200);
+}
+
+// Test mode: the knowledge-graph pages the main process serves (the graph
+// itself is explored in the Backend Atlas, from the report's expert section;
+// the main screen shows no expert views).
+async function runGraphProbe(scanId) {
+  const gp = require("../store/graph-pages");
+  const dir = path.join(STATE_DIR, "scans", String(scanId));
+  let g = null;
+  try { g = JSON.parse(fs.readFileSync(path.join(dir, "bkg.json"), "utf-8")); } catch (e) { try { g = JSON.parse(fs.readFileSync(path.join(dir, "bundle.json"), "utf-8")).graph; } catch (e2) {} }
+  const out = {};
+  if (g) {
+    const page = gp.graphPage(g, { page: 0 });
+    out.nodes = page.nodes.length; out.edges = page.edges.length; out.types = Object.keys(page.types || {}).length; out.pages = page.pages; out.total = page.total;
+    const first = page.nodes.find((n) => !n.neighbor);
+    const focus = first ? gp.graphPage(g, { focus: first.id }) : null;
+    out.focusNodes = focus ? focus.nodes.length : 0; out.focus = !!(focus && focus.focus);
+    out.label = first ? first.label : null;
+  }
+  console.log("[graphprobe] " + JSON.stringify(out));
   setTimeout(() => app.exit(0), 100);
 }
 
@@ -245,6 +294,7 @@ app.whenReady().then(() => {
   if (process.env.RS_SMOKE_URL && TEST_MODE) { runSmokeTest(); return; }
   if (process.env.RS_SMOKE_URL) console.error("RS_SMOKE_URL ignored: the smoke runner only works in test mode (RS_TEST=1, unpackaged).");
   if (TEST_MODE && process.env.RS_UI_PROBE === "1") { runUiProbe(); return; }
+  if (TEST_MODE && process.env.RS_UX_PROBE === "1") { runUxProbe(); return; }
   if (TEST_MODE && process.env.RS_ATLAS_PROBE) { runAtlasProbe(process.env.RS_ATLAS_PROBE); return; }
   if (TEST_MODE && process.env.RS_GRAPH_PROBE) { runGraphProbe(process.env.RS_GRAPH_PROBE); return; }
   createWindow();

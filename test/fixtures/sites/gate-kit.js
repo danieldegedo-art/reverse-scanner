@@ -50,6 +50,18 @@ function me(C, acct, extra) {
   return Object.assign({ id: C.uuid7, email: C.email, name: C.personName, username: C.username, plan: acct === "pro" || acct === "admin" || acct === "active" || acct === "seated" ? "pro" : "free" }, extra || {});
 }
 
-const loginPage = (req, res) => html(res, shell(req, "Log in", "<form method=post action=/login><input name=email><input type=password name=password><button>Log in</button></form>"));
+// Log in: GET shows the form; POST (the person submitting it) sets the
+// account cookies and lands on /account, which shows "Log out".
+function loginPage(req, res, ctx, C) {
+  if (req.method === "POST") {
+    const f = new URLSearchParams((ctx && ctx.body ? ctx.body.toString("utf-8") : ""));
+    const acct = /pro/.test(f.get("email") || "") ? "pro" : "free";
+    const exp = "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax";
+    res.writeHead(302, { location: "/account", "set-cookie": ["acct=" + acct + exp, "sid=" + ((C && C.uuid7) || "s") + exp], "cache-control": "no-store" });
+    return res.end();
+  }
+  return html(res, shell(req, "Log in", "<form method=post action=/login><input name=email autocomplete=username><input type=password name=password autocomplete=current-password><button>Log in</button></form>"));
+}
+const accountPage = (req, res) => html(res, shell(req, "Your account", "<h1>Your account</h1><p>Plan and billing</p>"));
 
-module.exports = { cookiesOf, acctOf, sessionState, shell, articleText, me, makeCanaries, html, json, send, loginPage };
+module.exports = { cookiesOf, acctOf, sessionState, shell, articleText, me, makeCanaries, html, json, send, loginPage, accountPage };

@@ -14,7 +14,7 @@ const { runScan, runApp, e2eAvailable, tmpDir } = require("./harness");
 const avail = e2eAvailable();
 const skip = avail.ok ? false : avail.reason;
 
-test("in-app knowledge graph: page, node details, neighbourhood, no CSP errors", { skip, timeout: 240000 }, async () => {
+test("knowledge graph pages served by the main process: page, types, neighbourhood", { skip, timeout: 240000 }, async () => {
   const site = require("../fixtures/sites/bench-pocketbase");
   const server = createFixtureServer({ sites: [site] });
   await server.start();
@@ -27,11 +27,9 @@ test("in-app knowledge graph: page, node details, neighbourhood, no CSP errors",
     assert.ok(m, "probe ran\n" + app.stdout.slice(-1500) + app.stderr.slice(-1500));
     const p = JSON.parse(m[1]);
     assert.ok(p.nodes >= 10 && p.edges >= 5, JSON.stringify(p));
-    assert.ok(p.types >= 4, "type filter lists the node types");
-    assert.match(p.pager, /page 1 \/ \d+ \(\d+ nodes\)/);
-    assert.match(p.details, /(CONFIRMED|INFERRED|NOT DETERMINED|CONTRADICTED)/, "node details show the label");
-    assert.match(p.focusBar, /neighbourhood of one node/);
-    assert.ok(p.focusNodes >= 1);
-    assert.deepStrictEqual(p.consoleErrors.filter((e) => /Content Security Policy|Refused/i.test(e)), []);
+    assert.ok(p.types >= 4, "node types are listed");
+    assert.ok(p.pages >= 1 && p.total >= p.nodes);
+    assert.match(p.label, /^(CONFIRMED|INFERRED|UNKNOWN|CONTRADICTED)$/, "nodes carry their label");
+    assert.ok(p.focus && p.focusNodes >= 1, "neighbourhood of one node");
   } finally { await server.stop(); }
 });

@@ -77,11 +77,13 @@ test("cancellation produces a partial report with a banner", { skip, timeout: 24
   } finally { await server.stop(); }
 });
 
-test("UI lists the scan profiles and history", { skip, timeout: 90000 }, async () => {
+test("UI: one paste box, no settings, sandboxed", { skip, timeout: 90000 }, async () => {
   const res = await runApp({ env: { RS_UI_PROBE: "1" } });
   const m = /\[uiprobe\] (.+)/.exec(res.stdout);
   assert.ok(m, res.stdout.slice(-1500));
   const p = JSON.parse(m[1]);
-  assert.deepStrictEqual(p.profiles, ["quick", "standard", "deep"]);
+  assert.ok(p.pasteBox && p.bridge && !p.node);
+  assert.strictEqual(p.settingsControls, 0, "no modes, profiles, toggles or options on screen");
   assert.ok(p.historyShown);
+  assert.match(p.urlAfterNavigationAttempt, /^app:\/\/ui\//);
 });

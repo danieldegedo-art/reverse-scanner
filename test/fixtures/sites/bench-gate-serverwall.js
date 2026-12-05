@@ -23,7 +23,8 @@ module.exports = {
     const p = ctx.url.pathname;
     const pro = K.acctOf(req) === "pro";
     const ld = "<script type=\"application/ld+json\">" + JSON.stringify({ "@context": "https://schema.org", "@type": "NewsArticle", headline: "Canal", isAccessibleForFree: false }) + "</script>";
-    if (p === "/login") return K.loginPage(req, res);
+    if (p === "/login") return K.loginPage(req, res, ctx, C);
+    if (p === "/account") return K.accountPage(req, res);
     if (p === "/a/1") {
       const body = "<article><h1>Canal</h1>" + (pro ? PARAS : PARAS.slice(0, 2)).map((t) => "<p>" + t + "</p>").join("") + "</article>" +
         (pro ? "" : "<div class=\"overlay paywall\">This story is for subscribers. <a href=\"/subscribe\">Subscribe</a></div>");

@@ -6,31 +6,10 @@
 const fs = require("fs");
 const path = require("path");
 const { ipcMain, dialog, session, shell } = require("electron");
-const { listProfiles, PROFILES } = require("../engine/profiles");
 const { openLoginBrowser, loginWindowOpen } = require("./login");
 const { performScan } = require("../engine/runner");
 const { senderIsUi, V } = require("./security");
-
-const SETTINGS_DEFAULT = { profile: "standard", loads: null, includeGuest: true, selectedSessions: [], scope: { extraFirstPartyHosts: [] } };
-
-function readSettings(stateDir) {
-  try { return Object.assign({}, SETTINGS_DEFAULT, JSON.parse(fs.readFileSync(path.join(stateDir, "settings.json"), "utf-8"))); } catch (e) { return Object.assign({}, SETTINGS_DEFAULT); }
-}
-function cleanSettings(a) {
-  const o = a || {};
-  const hosts = Array.isArray(o.scope && o.scope.extraFirstPartyHosts) ? o.scope.extraFirstPartyHosts : [];
-  return {
-    profile: PROFILES[o.profile] ? o.profile : "standard",
-    loads: o.loads == null || o.loads === "" ? null : Math.max(1, Math.min(10, parseInt(o.loads, 10) || 1)),
-    includeGuest: o.includeGuest !== false,
-    selectedSessions: Array.isArray(o.selectedSessions) ? o.selectedSessions.filter((x) => /^[a-f0-9]{6,32}$/.test(x)).slice(0, 10) : [],
-    scope: { extraFirstPartyHosts: hosts.map((h) => String(h).trim().toLowerCase()).filter((h) => /^[a-z0-9.-]{1,253}$/.test(h)).slice(0, 30) },
-    // Opt-in extra requests (lazy chunks, public metadata files): off unless true.
-    optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks === true), metadataFiles: !!(o.optIns && o.optIns.metadataFiles === true), crawl: !!(o.optIns && o.optIns.crawl === true), sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession === true) },
-    // Opt-in leak channels: off unless explicitly true.
-    leakChannels: { noJs: !!(o.leakChannels && o.leakChannels.noJs === true), crawlerUa: !!(o.leakChannels && o.leakChannels.crawlerUa === true), alternates: !!(o.leakChannels && o.leakChannels.alternates === true) },
-  };
-}
+const SITES = require("../sessions/sites");
 
 // Scan history: newest first, summaries only (from bundle.json).
 const history = require("../store/history");
@@ -75,16 +54,6 @@ function summarizeFindings(bundle) {
   return { severities: sev, coverageWarnings: unknown };
 }
 
-// Authorization record v2: host, basis, optional program URL and expiry
-// (validated; stamped into the bundle, the report header and every export).
-function authorizationV2(a, url) {
-  const x = (a && a.authorization) || {};
-  const basis = /^(owner|written-permission|bug-bounty|other)$/.test(x.basis || "") ? x.basis : "other";
-  const programUrl = x.programUrl && V.httpUrl(x.programUrl) ? V.httpUrl(x.programUrl) : null;
-  const expires = /^\d{4}-\d{2}-\d{2}$/.test(String(x.expires || "")) ? x.expires : null;
-  return { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)", basis, programUrl, expires };
-}
-
 function registerIpc(app) {
   let scanning = false;
   let last = null;
@@ -94,17 +63,41 @@ function registerIpc(app) {
     if (!senderIsUi(e)) return { success: false, error: "rejected: sender is not the app UI" };
     try { return await fn(...args); } catch (err) { return { success: false, error: err.message }; }
   });
+  const publicSession = (s) => ({ id: s.id, name: s.name, loginUrl: s.loginUrl || null, site: s.site || SITES.siteOf(s.loginHost || "") || null, savedAt: s.savedAt, expired: !!s.expiredAt, loggedIn: !!s.savedAt, check: s.check ? s.check.verdict : null, storage: s.storage, encrypted: !!s.encrypted });
+  // Everything the main screen needs about a pasted URL's site.
+  const siteStatus = (url) => {
+    const site = SITES.siteOf(url);
+    const auth = app.siteAuth.status(url);
+    const sessions = app.sessions.forSite(url).map(publicSession);
+    return { success: true, url, site, kind: SITES.looksLikeLogin(url) ? "login" : "scan", authorized: auth.authorized, authExpired: auth.expired, authExpiresAt: auth.expiresAt, sessions };
+  };
 
-  handle("list-sessions", () => ({ success: true, sessions: app.sessions.list(), storage: app.sessions.box.kind, encrypted: !!app.sessions.box.encrypted, notice: app.notice || null }));
-  handle("create-session-login", async (arg) => {
+  handle("list-sessions", () => ({ success: true, sessions: app.sessions.list().map(publicSession), sites: app.siteAuth.list().map((x) => ({ site: x.site, authorized: x.authorized, expiresAt: x.expiresAt })), storage: app.sessions.box.kind, encrypted: !!app.sessions.box.encrypted, notice: app.notice || null }));
+  handle("site-status", (u) => { const url = V.httpUrl(u); if (!url) return { success: false, error: "That doesn't look like a web address." }; return siteStatus(url); });
+  // Paste a login URL -> a visible window opens there; the person logs in and
+  // presses Enter in the app. A saved login that expired logs in again into
+  // the same record. Named after the site; renameable.
+  handle("start-login", async (arg) => {
     const a = arg || {};
-    const name = V.name(a.name), label = V.label(a.label), url = V.httpUrl(a.loginUrl);
-    if (!name || !label || !url) return { success: false, error: "invalid session name, label or login URL" };
-    // Refuse BEFORE creating a session record (no orphan records).
-    if (loginWindowOpen()) return { success: false, error: "Login window already open" };
-    const rec = a.sessionId && V.id(a.sessionId) && app.sessions.get(a.sessionId) ? app.sessions.get(a.sessionId) : app.sessions.create({ name, label, loginHost: new URL(url).hostname });
-    return openLoginBrowser(url, rec, app.sessions, (t, k) => send("scan-progress", { text: t, kind: k }));
+    const url = V.httpUrl(a.url);
+    if (!url) return { success: false, error: "That doesn't look like a web address. Paste the site's login page, for example https://example.com/login." };
+    if (loginWindowOpen()) return { success: false, error: "A login window is already open. Finish there, then press Enter here." };
+    let rec = a.sessionId && V.id(a.sessionId) ? app.sessions.get(a.sessionId) : null;
+    if (!rec) {
+      const site = SITES.siteOf(url);
+      rec = app.sessions.create({ name: SITES.nameFor(site, app.sessions.list().map((x) => x.name)), label: "custom", loginHost: new URL(url).hostname, loginUrl: url, site });
+      rec.autoName = true;
+    }
+    send("login-open", { site: rec.site, name: rec.name });
+    const res = await openLoginBrowser(url, rec, app.sessions, (t, k) => send("scan-progress", { text: t, kind: k }), {
+      onCheck: (c) => send("login-check", c),
+      rename: (site, id) => SITES.nameFor(site, app.sessions.list().filter((x) => x.id !== id).map((x) => x.name)),
+      testDriverJs: app.testMode && process.env.RS_TEST_LOGIN_DRIVER_JS ? (() => { try { return fs.readFileSync(process.env.RS_TEST_LOGIN_DRIVER_JS, "utf-8"); } catch (e) { return null; } })() : null,
+    });
+    if (!res.success && rec.autoName && !rec.savedAt && !(app.sessions.get(rec.id) || {}).savedAt) app.sessions.remove(rec.id); // no orphan records
+    return res;
   });
+  handle("rename-session", (arg) => { const a = arg || {}; const id = V.id(a.id), name = V.name(a.name); if (!id || !name || !app.sessions.get(id)) return { success: false, error: "invalid name" }; return { success: true, session: publicSession(app.sessions.rename(id, name)) }; });
   handle("delete-session", async (id) => {
     const sid = V.id(id);
     const rec = sid && app.sessions.get(sid);
@@ -113,31 +106,55 @@ function registerIpc(app) {
     try { await session.fromPartition(rec.partition).clearStorageData(); } catch (e) {}
     return { success: true };
   });
-  handle("list-profiles", () => ({ success: true, profiles: listProfiles() }));
-  handle("get-settings", () => ({ success: true, settings: readSettings(app.stateDir) }));
-  // Opt-ins and leak channels are per scan: never persisted, so "off by
-  // default" cannot silently become "on forever" across launches.
-  handle("save-settings", (a) => {
-    const clean = cleanSettings(a);
-    const stored = Object.assign({}, clean, { optIns: cleanSettings({}).optIns, leakChannels: cleanSettings({}).leakChannels });
-    fs.mkdirSync(app.stateDir, { recursive: true });
-    fs.writeFileSync(path.join(app.stateDir, "settings.json"), JSON.stringify(stored, null, 2));
-    return { success: true, settings: clean };
-  });
-  // Record Flow: a visible window in the chosen session; the operator drives
-  // it, the main window sends Mark / Snapshot / Stop. Charge guard on by default.
+  // The one-time, per-site authorization (90 days, revocable). It covers the
+  // bounded extra checks the scan runs on its own; each is listed in the report.
+  handle("authorize-site", (u) => { const url = V.httpUrl(u); if (!url) return { success: false, error: "invalid address" }; app.siteAuth.confirm(url, "operator (app)"); return siteStatus(url); });
+  handle("revoke-site", (site) => { if (typeof site !== "string" || site.length > 253) return { success: false, error: "invalid site" }; app.siteAuth.revoke(site); return { success: true }; });
+
+  // Paste a paywall URL, press Enter: the saved logins of that site, the
+  // guest view and the automatic plan. Refused without the site's
+  // authorization (the UI asks for it first).
+  const runScanFor = async (url, extra) => {
+    const authRec = app.siteAuth.recordFor(url);
+    if (!authRec) return { success: false, needsAuthorization: true, site: SITES.siteOf(url) };
+    if (scanning) return { success: false, error: "A scan is already running." };
+    const recs = app.sessions.forSite(url).filter((s) => s.savedAt);
+    scanning = true; last = null; controller = new AbortController();
+    send("scan-start", { site: authRec.site, sessions: recs.map((r) => r.name) });
+    try {
+      const res = await performScan(url, (p) => send("scan-progress", p), Object.assign({
+        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox, testMode: !!app.testMode,
+        sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
+        includeGuest: true, profile: "auto", controller, authorization: authRec,
+        caps: app.testMode && process.env.RS_CAPS_JSON ? JSON.parse(process.env.RS_CAPS_JSON) : undefined,
+      }, extra || {}));
+      if (res && res.ok) {
+        last = res;
+        for (const x of res.expiredSessions || []) if (x.id) app.sessions.markExpired(x.id, true);
+        const g = (res.bundle.facts && res.bundle.facts.gate) || {};
+        send("scan-done", { ok: true, scanId: path.basename(res.scanDir), site: authRec.site, answer: g.answer || [], next: g.next || null,
+          gates: (g.gates || []).slice(0, 4).map((x) => ({ id: x.id, typeName: x.typeName, verdict: x.verdict.name, label: x.verdict.label })),
+          expired: (res.expiredSessions || []).map((x) => ({ id: x.id, name: x.name })), stopped: res.stopped || null, usedSessions: recs.map((r) => r.name),
+          suggestion: recs.length ? null : "Add a logged-in session for " + authRec.site + " to see what an account unlocks.",
+          report: res.outputs && res.outputs.html ? "report.html" : null, cancelled: !!res.bundle.scan.cancelled });
+      } else send("scan-done", { ok: false, error: friendlyError(res && res.error) });
+    } finally { scanning = false; controller = null; }
+    return { success: true };
+  };
+  handle("scan", async (u) => { const url = V.httpUrl(u); if (!url) return { success: false, error: "That doesn't look like a web address. Paste the page with the paywall, for example https://example.com/premium/article." }; return runScanFor(url); });
+
+  // Record Flow, offered by the report when page loads alone could not show
+  // how access comes back: a visible window; the person clicks; the tool
+  // never does. The charge guard is always on.
   let recorder = null;
   handle("run-record", async (arg) => {
     const a = arg || {};
     const url = V.httpUrl(a.url);
     if (!url) return { success: false, error: "invalid start URL" };
-    if (!V.bool(a.authorized)) return { success: false, error: "authorization acknowledgement required" };
-    const multi = a.multi === true;
-    const ids = Array.isArray(a.sessionIds) ? a.sessionIds.slice(0, multi ? 3 : 1) : [];
-    const recs = [];
-    for (const id of ids) { const sid = V.id(id); const rec = sid && app.sessions.get(sid); if (!rec) return { success: false, error: "unknown session" }; recs.push(rec); }
-    if (scanning) return { success: false, error: "a scan is already running" };
-    const settings = cleanSettings(Object.assign({}, readSettings(app.stateDir), a.settings || {}));
+    const authRec = app.siteAuth.recordFor(url);
+    if (!authRec) return { success: false, needsAuthorization: true, site: SITES.siteOf(url) };
+    if (scanning) return { success: false, error: "A scan is already running." };
+    const recs = app.sessions.forSite(url).filter((s) => s.savedAt).slice(0, 1);
     scanning = true; last = null; controller = new AbortController();
     const { EventEmitter } = require("events");
     recorder = new EventEmitter();
@@ -146,12 +163,10 @@ function registerIpc(app) {
       const res = await performScan(url, (p) => send("scan-progress", p), {
         rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
-        profile: settings.profile, scope: settings.scope, controller, optIns: settings.optIns,
-        record: { controller: recorder, chargeGuard: a.chargeGuard !== false, maxMs: 30 * 60 * 1000, multi }, includeGuest: multi && a.includeGuest === true,
-        authorization: authorizationV2(a, url),
+        profile: "standard", controller, record: { controller: recorder, chargeGuard: true, maxMs: 30 * 60 * 1000 }, authorization: Object.assign({}, authRec, { checks: false }),
       });
-      if (res && res.ok) { last = res; send("scan-done", { ok: true, record: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), decoded: decodedSummary(res.bundle), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
-      else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
+      if (res && res.ok) { last = res; const g = (res.bundle.facts && res.bundle.facts.gate) || {}; send("scan-done", { ok: true, record: true, scanId: path.basename(res.scanDir), site: authRec.site, answer: g.answer || [], next: g.next || null, gates: [], expired: [], report: res.outputs && res.outputs.html ? "report.html" : null }); }
+      else send("scan-done", { ok: false, error: friendlyError(res && res.error) });
     } finally { scanning = false; controller = null; recorder = null; }
     return { success: true };
   });
@@ -162,46 +177,8 @@ function registerIpc(app) {
     recorder.emit("action", { type: a.type, label: a.type === "mark" && typeof a.label === "string" ? a.label.slice(0, 80) : null });
     return { success: true };
   });
-  handle("run-scan", async (arg) => {
-    const a = arg || {};
-    const url = V.httpUrl(a.url);
-    if (!url) return { success: false, error: "invalid target URL" };
-    if (!V.bool(a.authorized)) return { success: false, error: "authorization acknowledgement required" };
-    const ids = Array.isArray(a.sessionIds) ? a.sessionIds : (a.sessionId ? [a.sessionId] : []);
-    const recs = [];
-    for (const id of ids.slice(0, 10)) { const sid = V.id(id); const rec = sid && app.sessions.get(sid); if (!rec) return { success: false, error: "unknown session" }; recs.push(rec); }
-    const settings = cleanSettings(Object.assign({}, readSettings(app.stateDir), a.settings || {}));
-    if (scanning) return { success: false, error: "a scan is already running" };
-    scanning = true; last = null; controller = new AbortController();
-    send("scan-start", {});
-    try {
-      const res = await performScan(url, (p) => send("scan-progress", p), {
-        rootDir: app.stateDir, appVersion: app.version, salt: app.salt.salt, saltStable: app.salt.stable, saltRotated: !!app.salt.rotated, osSandbox: app.osSandbox,
-        sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
-        includeGuest: settings.includeGuest, profile: settings.profile, loads: settings.loads, scope: settings.scope, controller, optIns: settings.optIns,
-        authorization: authorizationV2(a, url),
-        // Per-domain attestation for the opt-in leak channels (per scan, never persisted).
-        leakChannels: Object.assign({}, settings.leakChannels, { ack: a.leakAuthorized === true ? { host: new URL(url).hostname, acknowledged: true, at: new Date().toISOString(), by: "operator (UI checkbox)" } : null }),
-      });
-      if (res && res.ok) { last = res; send("scan-done", { ok: true, summary: Object.assign({}, res.summary, summarizeFindings(res.bundle)), decoded: decodedSummary(res.bundle), reportName: res.reportName, scanDir: res.scanDir, scanId: path.basename(res.scanDir), cancelled: !!res.bundle.scan.cancelled }); }
-      else send("scan-done", { ok: false, error: (res && res.error) || "unknown" });
-    } finally { scanning = false; controller = null; }
-    return { success: true };
-  });
   handle("cancel-scan", () => { if (controller) { controller.abort(); return { success: true }; } return { success: false, error: "no scan running" }; });
   handle("list-history", () => ({ success: true, history: listHistory(app.stateDir) }));
-  // Pinned baselines: the diff of later scans of the same target compares against it.
-  handle("pin-baseline", (id) => {
-    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
-    const host = history.hostOf(id); if (!host || !fs.existsSync(path.join(app.stateDir, "scans", id, "bundle.json"))) return { success: false, error: "unknown scan" };
-    history.setBaseline(app.stateDir, host, id);
-    return { success: true, host };
-  });
-  handle("unpin-baseline", (id) => {
-    const host = typeof id === "string" ? history.hostOf(id) : null; if (!host) return { success: false, error: "invalid scan id" };
-    history.setBaseline(app.stateDir, host, null);
-    return { success: true };
-  });
   // Evidence pane: the redacted journal records behind a statement.
   handle("evidence-lines", async (arg) => {
     const a = arg || {};
@@ -248,17 +225,21 @@ function registerIpc(app) {
     const err = await shell.openPath(dir);
     return err ? { success: false, error: err } : { success: true };
   });
-  // Export one of the scan's outputs (all written through the leak guard).
-  handle("save-report", async (format) => {
+  // Open the full report (offline HTML, its own strict CSP) in the default browser.
+  handle("open-report", async (id) => {
+    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
+    const file = path.join(app.stateDir, "scans", id, "report.html");
+    if (!file.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(file)) return { success: false, error: "This scan has no report." };
+    const err = await shell.openPath(file);
+    return err ? { success: false, error: err } : { success: true };
+  });
+  // Save a copy of the report (the HTML report; every output is written
+  // through the leak guard).
+  handle("save-report", async () => {
     if (!last) return { success: false, error: "No report available yet" };
-    const F = { txt: ["report.txt", "Text", "txt"], html: ["report.html", "HTML", "html"], md: ["report.md", "Markdown", "md"], sarif: ["findings.sarif", "SARIF", "sarif"], json: ["bundle.json", "JSON", "json"], har: [null, "HAR", "har"],
-      openapi: ["openapi.json", "OpenAPI 3.1", "openapi.json"], dts: ["api.d.ts", "TypeScript", "d.ts"], postman: ["postman.json", "Postman collection", "postman_collection.json"],
-      atlas: ["atlas.html", "Backend Atlas", "atlas.html"], asyncapi: ["asyncapi.json", "AsyncAPI 3.0", "asyncapi.json"], bom: ["bom.cdx.json", "CycloneDX BOM", "cdx.json"], bkg: ["bkg.json", "Knowledge graph", "bkg.json"], disclosure: ["disclosure-draft.md", "Disclosure draft", "md"],
-      erd: ["erd.mmd", "Mermaid ER diagram", "mmd"], dbml: ["schema.dbml", "DBML schema", "dbml"], sdl: ["schema.partial.graphql", "GraphQL SDL (partial)", "graphql"], proto: ["schema.partial.proto", "Protobuf schema (partial)", "proto"] };
-    const fmt = F[format] ? format : "txt";
-    let src = F[fmt][0];
-    if (fmt === "har") src = (last.outputs && last.outputs.har && last.outputs.har[0]) || null;
-    if (!src) return { success: false, error: "format not available for this scan" };
+    const F = { html: ["report.html", "Report", "html"] };
+    const fmt = "html";
+    const src = F[fmt][0];
     const abs = path.join(last.scanDir, src);
     if (!abs.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(abs)) return { success: false, error: "output missing" };
     const base = (last.reportName || "reverse-scan.txt").replace(/\.txt$/, "");
@@ -271,4 +252,14 @@ function registerIpc(app) {
   });
 }
 
-module.exports = { registerIpc, cleanSettings, listHistory, summarizeFindings, decodedSummary };
+// Errors in plain words (never a stack trace).
+function friendlyError(e) {
+  const m = String(e || "");
+  if (/authorization/i.test(m)) return "This site isn't authorized yet. Confirm that you're allowed to test it, then press Enter again.";
+  if (/invalid-url|invalid target/i.test(m)) return "That doesn't look like a web address.";
+  if (/cancel/i.test(m)) return "The scan was cancelled.";
+  if (/no pass completed|ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|net::/i.test(m)) return "The page couldn't be loaded. Check the address and your connection, then try again.";
+  return "The scan didn't finish. Try again; if it keeps failing, open the scan folder from Recent reports.";
+}
+
+module.exports = { registerIpc, listHistory, summarizeFindings, decodedSummary, friendlyError };
