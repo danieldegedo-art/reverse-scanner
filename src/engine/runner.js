@@ -132,7 +132,7 @@ async function performScan(targetUrl, emit, opts) {
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
   const leakPlan = recordMode ? { wanted: [], authorized: false, reason: "not available in Record Flow" } : leakChannelPlan(o, target);
   const crawlOn = !!(o.optIns && o.optIns.crawl) && !recordMode;
-  const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000 } : null;
+  const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000, driverJs: o.testMode && typeof o.record.driverJs === "string" ? o.record.driverJs : null } : null;
   emitScan("rs.scan.start", { meta: {
     id: ctx.id,
     tool: { name: "reverse-scanner", version: o.appVersion || "?", electron: process.versions.electron || null, chromium: process.versions.chrome || null, node: process.versions.node, platform: process.platform + "-" + process.arch, sandbox: o.osSandbox === false ? "disabled (--no-sandbox)" : "os sandbox", engineSupport: require("./engine-support").engineSupport(process.versions.electron, startedAt) },

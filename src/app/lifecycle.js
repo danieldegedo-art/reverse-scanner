@@ -117,6 +117,10 @@ async function runSmokeTest() {
         setTimeout(() => { console.log("[smoke] record action " + m[1]); ee.emit("action", { type: m[1], label: m[2] || null }); }, parseInt(m[3], 10));
       }
       record = { controller: ee, chargeGuard: process.env.RS_RECORD_CHARGE_GUARD !== "0", maxMs: parseInt(process.env.RS_RECORD_MAX_MS || "1800000", 10) };
+      // Test mode only: a click script standing in for the operator (the
+      // Docker bench drives real apps this way). It is read as text from the
+      // path given; nothing under test/ is ever required by the app.
+      if (process.env.RS_TEST_DRIVER_JS) { try { record.driverJs = require("fs").readFileSync(process.env.RS_TEST_DRIVER_JS, "utf-8"); } catch (e) { console.log("[smoke] test driver unreadable: " + e.message); } }
     }
     if (TEST_MODE && process.env.RS_SMOKE_CANCEL_AFTER_MS) setTimeout(() => { console.log("[smoke] cancelling"); controller.abort(); }, parseInt(process.env.RS_SMOKE_CANCEL_AFTER_MS, 10));
     let host = null; try { host = new URL(url).hostname; } catch (e) {}

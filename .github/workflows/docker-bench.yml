@@ -1,0 +1,62 @@
+name: docker-bench
+
+# Weekly (and on demand) Decoder Bench against local copies of real
+# applications (decision D11): Swagger Petstore, VAmPI, OWASP Juice Shop,
+# DVGA, and OWASP crAPI from its official compose file. Images are pinned by
+# digest (test/bench/docker/compose.yml); a tap proxy records what the
+# browser exercised; a test-only operator script under test/ clicks for the
+# person recording. Report-first: results are uploaded as an artifact; the
+# ratchet in test/bench/docker/thresholds.json applies on dispatch with
+# ratchet=true.
+
+on:
+  schedule:
+    - cron: "41 3 * * 3" # weekly, Wednesday
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Run one target (petstore, vampi, juice-shop, dvga, crapi)"
+        required: false
+        default: ""
+      ratchet:
+        description: "Fail when a metric is below test/bench/docker/thresholds.json"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  docker-bench:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CRAPI_REF: v1.1.6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: sudo apt-get update && sudo apt-get install -y xvfb
+      - run: npm ci
+      - name: start targets (pinned digests)
+        run: docker compose -f test/bench/docker/compose.yml up -d
+      - name: start crAPI (official compose, pinned release; optional)
+        continue-on-error: true
+        run: |
+          curl -fsSL -o crapi-compose.yml "https://raw.githubusercontent.com/OWASP/crAPI/${CRAPI_REF}/deploy/docker/docker-compose.yml"
+          VERSION="${CRAPI_REF#v}" LISTEN_IP=127.0.0.1 docker compose -p crapi -f crapi-compose.yml --compatibility up -d
+      - name: run the docker bench
+        run: node test/bench/docker/run.js --out docker-bench.json ${{ inputs.only && format('--only {0}', inputs.only) || '' }} ${{ inputs.ratchet && '--ratchet' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: docker-bench
+          path: docker-bench.json
+      - name: stop targets
+        if: always()
+        run: |
+          docker compose -f test/bench/docker/compose.yml down -v || true
+          [ -f crapi-compose.yml ] && docker compose -p crapi -f crapi-compose.yml down -v || true

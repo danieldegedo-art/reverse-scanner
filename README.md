@@ -53,6 +53,11 @@ Everything stays value-free: shapes, types, templates and counts, never the
 observed values. Third-party APIs keep integration facts only. The Decoder
 Bench (`npm run bench`) scores every decoder against fixtures with ground
 truth; CI fails when a score drops below `test/bench/thresholds.json`.
+A weekly Docker bench (`.github/workflows/docker-bench.yml`, also on
+demand) scans pinned local copies of Swagger Petstore, VAmPI, OWASP Juice
+Shop, DVGA and crAPI through a tap proxy that records what the browser
+exercised; a test-only operator script under `test/` clicks for the person
+recording (`node test/bench/docker/run.js`, Docker required).
 
 ## Run
 

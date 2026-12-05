@@ -320,6 +320,15 @@ async function runPass(ctx, spec) {
         static: r.static && !r.static.error ? redactStatic(r.static) : null, wasm: r.wasm || null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
+      // An API spec the page loaded declares this host's path templates:
+      // later URLs are masked by them (like router-state trees).
+      for (const x of (r.decoded && r.decoded.records) || []) if (x && x.kind === "openapi.paths") {
+        let h = null; try { h = new URL(raw).host; } catch (e) {}
+        if (!h) continue;
+        const set = declaredByHost.get(h) || new Set();
+        for (const p of x.paths || []) if (set.size < 500 && Array.isArray(p.segs) && p.segs.length && p.segs.every((s) => typeof s === "string" && !/^\[/.test(s))) set.add("/" + p.segs.join("/")); // literal routes too: an exact route wins over a template
+        declaredByHost.set(h, set);
+      }
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
   }
 

@@ -1,0 +1,7 @@
+{
+  "_comment": "Docker bench ratchet (applied with --ratchet). Start lenient; raise as decoders improve against real apps. Never lower without a written reason.",
+  "petstore": { "endpoints.precision": 0.9, "tapCoverage": 0.9, "templatePrecision": 0.9, "captureCompleteness": 0.95 },
+  "vampi": { "tapCoverage": 0.8, "templatePrecision": 0.8, "captureCompleteness": 0.95 },
+  "juice-shop": { "tapCoverage": 0.7, "templatePrecision": 0.8, "captureCompleteness": 0.9 },
+  "dvga": { "captureCompleteness": 0.9 }
+}

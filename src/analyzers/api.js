@@ -41,6 +41,13 @@ function sampleOf(p, r, bundle) {
   };
 }
 
+// Path templates of an OpenAPI / Swagger document in this response.
+function specRoutesOf(r) {
+  const out = [];
+  for (const x of (r.decoded && r.decoded.records) || []) if (x && x.kind === "openapi.paths") for (const p of x.paths || []) if (Array.isArray(p.segs) && p.segs.length && p.segs.every((s) => typeof s === "string" && !/^\[/.test(s))) out.push("/" + p.segs.join("/"));
+  return out;
+}
+
 function run(view) {
   const bundle = view.bundle;
   const facts = view.facts || {};
@@ -70,7 +77,8 @@ function run(view) {
   // Route templates the client declared (Next.js router-state trees), per host.
   const hints = new Map();
   for (const p of bundle.passes || []) for (const r of p.evidence.requests || []) {
-    const rs = require("../model/ids").routeHintsOf((r.reqHeaders || {})["next-router-state-tree"]);
+    // ... and OpenAPI / Swagger documents the page itself loaded.
+    const rs = require("../model/ids").routeHintsOf((r.reqHeaders || {})["next-router-state-tree"]).concat(specRoutesOf(r));
     if (!rs.length) continue;
     const u = parseUrl(r.url); if (!u) continue;
     const h = u.host.toLowerCase();

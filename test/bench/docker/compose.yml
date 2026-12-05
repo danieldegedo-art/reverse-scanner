@@ -1,0 +1,22 @@
+# Docker bench targets (v3 M11, decision D11): local copies of public demo /
+# intentionally vulnerable applications, pinned by version and digest. Used
+# only by .github/workflows/docker-bench.yml (weekly + on demand) and
+# test/bench/docker/run.js. Never exposed beyond the runner's loopback.
+services:
+  petstore:
+    image: swaggerapi/petstore3:1.0.29@sha256:97e5aa178dd4d160af9e31a900a685a943cd715cab7ba6ca6377fe976e95d1cf
+    ports: ["127.0.0.1:8080:8080"]
+  vampi:
+    image: erev0s/vampi@sha256:0a5a224b6e14ae7da6a6ea265178ff71286ff903aec74adee98f660bb0e4ca12
+    environment:
+      vulnerable: "1"
+      tokentimetolive: "300"
+    ports: ["127.0.0.1:5000:5000"]
+  juice-shop:
+    image: bkimminich/juice-shop:v20.4.0@sha256:9bbaecc41791f00b002bc65931cc5ff355fbdb941fa72b06558c18dace43197b
+    ports: ["127.0.0.1:3000:3000"]
+  dvga:
+    image: dolevf/dvga:2.2.0@sha256:040aa33c199d99f3380c9ff9a1ee5d725e9abca7b189c63a35a2a73bda79c957
+    environment:
+      WEB_HOST: 0.0.0.0
+    ports: ["127.0.0.1:5013:5013"]
