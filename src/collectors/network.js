@@ -29,7 +29,7 @@ function createNetworkCollector() {
   const reqExtra = new Map();  // key -> { headers, cookies }
   const sockets = new Map();   // key -> WebSocket / EventSource channel
   const st = { mainFrameId: null, sawMainDoc: false, mainStatus: null, mainStatusText: null, mainFinalUrl: null, loadEventAt: 0, lastActivity: 0, step: 1, docSteps: {} };
-  const bodyStats = { captured: 0, failed: 0, truncated: 0, skippedCap: 0, skippedType: 0, skippedNoBody: 0, unfinished: 0, capturedLate: 0, statusFromExtraInfo: 0 };
+  const bodyStats = { captured: 0, failed: 0, truncated: 0, skippedCap: 0, skippedType: 0, skippedNoBody: 0, skippedDuplicate: 0, unfinished: 0, capturedLate: 0, statusFromExtraInfo: 0 };
 
   const isMainDocument = (p, sid) => !sid && p.type === "Document" && (st.mainFrameId ? p.frameId === st.mainFrameId : !st.sawMainDoc);
   const channel = (k, url) => { if (!sockets.has(k)) sockets.set(k, { key: k, url: url || null, kind: "websocket", sent: 0, received: 0, errors: 0, closed: false, handshakeStatus: null, keys: new Set(), sentBytes: 0, receivedBytes: 0 }); return sockets.get(k); };
@@ -195,6 +195,7 @@ function createNetworkCollector() {
         else if (p.outcome === "skippedCap") bodyStats.skippedCap++;
         else if (p.outcome === "skippedType") bodyStats.skippedType++;
         else if (p.outcome === "skippedNoBody") bodyStats.skippedNoBody++;
+        else if (p.outcome === "skippedDuplicate") bodyStats.skippedDuplicate++;
         break;
       }
       case "rs.backstop": {

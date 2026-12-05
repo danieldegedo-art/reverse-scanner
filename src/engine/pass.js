@@ -56,8 +56,10 @@ async function runPass(ctx, spec) {
   } finally {
     await release(P);
   }
+  // Code files this pass read: later upgrade-path pages do not read them again.
+  if (P.codeRead) { ctx.codeReadScan = ctx.codeReadScan || new Set(); for (const k of P.codeRead) ctx.codeReadScan.add(k); }
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, error: P.passError ? String(P.passError.message || P.passError) : null, adaptiveStop: P.adaptiveStop || null, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: P.rawLinks } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, error: P.passError ? String(P.passError.message || P.passError) : null, adaptiveStop: P.adaptiveStop || null, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: P.rawLinks, finalUrl: P.rawFinalUrl || null } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

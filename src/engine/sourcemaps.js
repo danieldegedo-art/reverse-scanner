@@ -22,6 +22,9 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
   const caps = ctx.caps;
   const targetHost = (() => { try { return new URL(primary.targetUrl).hostname; } catch (e) { return ""; } })();
   const reqs = primary.evidence.requests || [];
+  // The site's own hosts: its registrable domain plus its detected code hosts.
+  const own = new Set((primary.extraHosts || []).map((h) => String(h).toLowerCase()));
+  const ownHost = (h) => registrableDomain(h) === registrableDomain(targetHost) || own.has(String(h).toLowerCase());
 
   // 1) inline maps, analyzed at ingest
   for (const r of reqs) {
@@ -41,7 +44,7 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
     if (seen.has(ref.ref)) continue; seen.add(ref.ref);
     let u; try { u = new URL(ref.ref); } catch (e) { continue; }
     if (!/^https?:$/.test(u.protocol)) continue;
-    if (registrableDomain(u.hostname) !== registrableDomain(targetHost)) { skipped.push({ url: redactUrl(ref.ref), reason: "third-party (not fetched)" }); continue; }
+    if (!ownHost(u.hostname)) { skipped.push({ url: redactUrl(ref.ref), reason: "third-party (not fetched)" }); continue; }
     firstParty.push(ref);
   }
   const todo = firstParty.slice(0, caps.maxSourceMaps);
@@ -54,7 +57,7 @@ async function processSourceMaps(ctx, primary, emitScan, ses) {
       if (totalBytes >= (caps.maxSourceMapTotalBytes || 75 * 1024 * 1024)) { overBudget++; throw new Error("total source-map budget reached (not fetched)"); }
       // Cookie-less by default; "fetch source maps with session" is an explicit opt-in.
       const credentials = ctx.optIns && ctx.optIns.sourceMapsWithSession ? "session" : "omit";
-      const res = await toolFetch({ url: ref.ref, ses, timeoutMs: 15000, maxBytes: caps.maxSourceMapBytes, credentials, allowHost: (h) => registrableDomain(h) === registrableDomain(targetHost), purpose: "source map referenced by " + ref.from + (credentials === "session" ? " (with session cookies, opt-in)" : " (cookie-less)"), emitScan });
+      const res = await toolFetch({ url: ref.ref, ses, timeoutMs: 15000, maxBytes: caps.maxSourceMapBytes, credentials, allowHost: ownHost, purpose: "source map referenced by " + ref.from + (credentials === "session" ? " (with session cookies, opt-in)" : " (cookie-less)"), emitScan });
       totalBytes += res.bytes;
       entry.credentials = credentials;
       entry.fetched = true; entry.status = res.status; entry.bytes = res.bytes;

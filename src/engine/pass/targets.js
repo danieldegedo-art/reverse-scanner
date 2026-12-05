@@ -113,10 +113,12 @@ async function setupSession(P) {
   P.tap = backstop.startWebRequestTap(ses);
   // Record Flow charge guard (on by default): cancel payment confirmations at
   // known payment-provider endpoints; every block is journaled.
-  P.guard = spec.record && spec.record.chargeGuard !== false
+  // The charge guard: always on in Record Flow (unless a test turns it off)
+  // and on every page the automatic plan loads (spec.chargeGuard).
+  P.guard = (spec.record && spec.record.chargeGuard !== false) || (!spec.record && spec.chargeGuard === true)
     ? require("../chargeguard").install(ses, (b) => { emit("rs.chargeGuard", { rule: b.rule, method: b.method, url: redactUrl(b.url), resourceType: b.resourceType }); ctx.progress("Charge guard blocked " + b.method + " " + redactUrl(b.url) + " (" + b.rule + ")", "warn"); })
     : null;
-  emit("rs.chargeGuardState", { enabled: !!(P.guard && P.guard.ok), requested: !!spec.record, off: !!(spec.record && spec.record.chargeGuard === false), error: P.guard && !P.guard.ok ? P.guard.error : null });
+  emit("rs.chargeGuardState", { enabled: !!(P.guard && P.guard.ok), requested: !!spec.record || spec.chargeGuard === true, off: !!(spec.record && spec.record.chargeGuard === false), error: P.guard && !P.guard.ok ? P.guard.error : null });
   // The Chromium net log (full URLs) is OFF unless explicitly enabled: the
   // per-request CDP / webRequest ledger covers coverage, and a crash used to
   // leave the raw log on disk.

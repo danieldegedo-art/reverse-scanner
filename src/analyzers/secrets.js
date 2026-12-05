@@ -44,7 +44,7 @@ function run(view) {
   const bundle = view.bundle;
   const { passRole } = require("../model/evidence");
   const stateOfLabel = (label) => { const p = bundle.passes.find((x) => x.label === label); return p ? passRole(p, bundle).state : null; };
-  const fpHost = makeFirstParty(bundle.scan.target, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fpHost = makeFirstParty(bundle.scan.target, require("../shared/codehosts").ownHostsOf(bundle));
   const { own, guestOwn } = ownCredIndex(bundle);
   const merged = patterns.sortFindings(patterns.dedupe(collectHits(bundle)));
   const out = [];

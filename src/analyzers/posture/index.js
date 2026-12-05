@@ -72,7 +72,7 @@ function run(view) {
   const passes = (bundle.passes || []).filter((p) => !isLeakPass(p, bundle));
   const primary = primaryOf(bundle);
   const target = parseUrl(bundle.scan.target) || { hostname: "", protocol: "https:" };
-  const fp = makeFirstParty(target.hostname, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(target.hostname, require("../../shared/codehosts").ownHostsOf(bundle));
   const facts0 = view.facts || {};
   const pc = pageClass(passes);
   const ctx = { fp, https: target.protocol === "https:", paymentPage: pc.payment.length > 0, accountPage: pc.account.length > 0, targetHost: target.hostname, static: facts0.static || null };

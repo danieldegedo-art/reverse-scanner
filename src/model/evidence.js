@@ -102,6 +102,8 @@ function reduceScanEvents(events) {
       case "rs.leak": out.leakChannels.push(p); break;
       case "rs.leak.alternates": out.leakAlternates = p; break;
       case "rs.robots": out.robots = p; break;
+      case "rs.codeHosts": out.codeHosts = p.hosts || []; break;
+      case "rs.paywallPath": out.paywallPath = p; break;
       default: break;
     }
   }
@@ -127,8 +129,10 @@ function assembleBundle(scan, passes, extra) {
       cancelled: !!end.cancelled,
       mode: (meta.config && meta.config.mode) || "scan",
       stopped: end.stopped || null, expiredSessions: end.expiredSessions || [],
+      codeHosts: scan.codeHosts || [],
     },
     robots: scan.robots || null,
+    paywallPath: scan.paywallPath || null,
     passes,
     sourceMaps: scan.sourceMaps,
     activeRequests: scan.activeRequests,
@@ -147,11 +151,13 @@ function assembleBundle(scan, passes, extra) {
 function primaryOf(bundle) { return bundle.passes[0] || null; }
 
 // Pass role: { state: "session"|"guest", kind: "primary"|"compare"|"crawl"|
-// "rescan"|"leak"|"record", sessionId }. Recorded by the runner since v3;
+// "rescan"|"leak"|"record"|"path" (an upgrade-path page), sessionId }. Recorded by the runner since v3;
 // older journals fall back to the label convention.
 function roleFromLabel(label, primaryState) {
   const l = String(label || "");
   if (/^leak-/.test(l)) return { state: "guest", kind: "leak" };
+  if (/^path-guest/.test(l)) return { state: "guest", kind: "path" };
+  if (/^path-session/.test(l)) return { state: "session", kind: "path" };
   if (/^crawl-\d+$/.test(l)) return { state: primaryState || "guest", kind: "crawl" };
   if (/^crawl-\d+-guest$/.test(l)) return { state: "guest", kind: "rescan" };
   if (/^crawl-\d+-session/.test(l)) return { state: "session", kind: "rescan" };

@@ -13,6 +13,8 @@ const { fetchLazyChunks } = require("./lazychunks");
 const { fetchMetadata } = require("./metadata");
 const { crawl, fetchRobots } = require("./crawl");
 const { createPolicy, siblingLinks } = require("./adaptive");
+const { walkUpgradePath } = require("./upgrade-walk");
+const { detectCodeHosts } = require("../shared/codehosts");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
 const { finishBundle, renderReport, reportModel } = require("../model/pipeline");
 const { renderHtml } = require("../report/html");
@@ -179,10 +181,11 @@ async function performScan(targetUrl, emit, opts) {
     for (const x of states.filter((y) => !y.mode)) ctx.progress("Session \"" + (x.record ? x.record.name : "?") + "\" has no login data yet - skipped.", "warn");
     if (!usable.length) ctx.progress("No usable session selected - scanning as a guest only.", "warn");
 
-    // robots.txt first: the meter probe only visits articles it allows.
+    // robots.txt first: the meter probe and the upgrade-path walk only visit
+    // pages it allows.
     let robots = null;
-    if (auto && siteChecks && includeGuest && !ctx.signal.aborted) {
-      robots = await fetchRobots(ctx, targetUrl, emitScan, "robots.txt (meter probe: other articles of the site)", (o.scope && o.scope.extraFirstPartyHosts) || []);
+    if (auto && siteChecks && !recordMode && !ctx.signal.aborted) {
+      robots = await fetchRobots(ctx, targetUrl, emitScan, "robots.txt (meter probe and upgrade-path pages)", (o.scope && o.scope.extraFirstPartyHosts) || []);
       emitScan("rs.robots", robots.info);
     }
     let stopAll = null;
@@ -198,7 +201,7 @@ async function performScan(targetUrl, emit, opts) {
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
       if (multiRecord && usable.length > 1) ctx.progress("Multi-session Record Flow: session " + (usable.indexOf(st) + 1) + " of " + usable.length + (usable.indexOf(st) ? " - repeat the SAME flow as before (same pages, same order), then Stop." : " - record the flow, then Stop; you will repeat it in the next session."), "info");
-      const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: auto ? prof.sessionLoads : prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0],
+      const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: auto ? prof.sessionLoads : prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: (crawlOn && st === usable[0]) || (auto && !recordMode), chargeGuard: auto && !recordMode,
         adaptive: auto && !recordMode ? createPolicy({ kind: "session", maxLoads: prof.sessionLoads }) : null });
       const why = pr.adaptiveStop;
       if (why && why.reason === "expired") { expiredSessions.push({ id: st.record ? st.record.id : null, name: st.record ? st.record.name : st.label }); ctx.progress("Your saved login \"" + (st.record ? st.record.name : st.label) + "\" looks logged out; it may have expired. Log in again to include it.", "warn"); }
@@ -220,7 +223,7 @@ async function performScan(targetUrl, emit, opts) {
       if (multiRecord && usable.length) ctx.progress("Multi-session Record Flow: now as a guest - repeat the same flow as far as a guest can, then Stop.", "info");
       try {
         const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec,
-          collectLinks: (crawlOn && !usable.length) || (auto && !recordMode),
+          collectLinks: (crawlOn && !usable.length) || (auto && !recordMode), chargeGuard: auto && !recordMode,
           adaptive: auto && !recordMode ? createPolicy({ kind: "guest", maxLoads: prof.loads, allowProbe: !!(robots && robots.policy && robots.policy.mode !== "disallow-all") }) : null,
           siblingsFor: auto && robots ? (links) => siblingLinks(targetUrl, links, robots.allows, 8) : null });
         if (pg.adaptiveStop && pg.adaptiveStop.reason === "bot-challenge") stopAll = pg.adaptiveStop;
@@ -231,9 +234,55 @@ async function performScan(targetUrl, emit, opts) {
       } catch (e) { emitScan("rs.diag", { text: "Guest pass failed: " + e.message }); }
     }
     if (!passes.length) throw new Error(ctx.signal.aborted ? "scan cancelled before any pass completed" : "no pass completed");
+    // The site's own code hosts (code served from a separate asset domain):
+    // read like the site's own code from here on (code files only).
+    const codeHosts = detectCodeHosts(passes.flatMap((p) => p.evidence.requests || []), target.hostname);
+    emitScan("rs.codeHosts", { hosts: codeHosts });
+    const ownHosts = Array.from(new Set(((o.scope && o.scope.extraFirstPartyHosts) || []).concat(codeHosts.map((x) => x.host))));
+    if (codeHosts.length) ctx.progress("The site's own code also comes from " + codeHosts.map((x) => x.host).join(", ") + ": read as the site's code.", "info");
     if (stopAll) {
       ctx.progress("The site's bot protection showed a challenge. We stopped here: the tool never solves or gets around these checks.", "warn");
       emitScan("rs.diag", { text: "Scan stopped after a bot challenge (" + (stopAll.plain || stopAll.reason) + "); remaining page loads and extra checks were not run." });
+    }
+
+    // 1b) The upgrade path: the upgrade, plan, pricing, billing and checkout
+    //     pages the pages link to, visited as the guest and with each saved
+    //     login (src/engine/upgrade-walk.js: page visits only, robots.txt,
+    //     never a buy / confirm / logout link, the charge guard on).
+    if (auto && siteChecks && !recordMode && robots && !ctx.signal.aborted && !stopAll) {
+      const PATH_CAPS = { settleMaxMs: 12000, minDwellMs: 2500, screenshots: false, passDeadlineMs: 120000, netLog: false, maxSourceMaps: 0 };
+      const walkStates = [];
+      for (const st of usable) {
+        if (!loggedIn.includes(st.label)) continue;
+        const i = raws.findIndex((r) => r.label === st.label);
+        if (i < 0) continue;
+        walkStates.push({ state: "session", label: st.label, st, targetUrl, finalUrl: raws[i].raw && raws[i].raw.finalUrl, status: passes[i].evidence.status, links: (raws[i].raw && raws[i].raw.links) || [] });
+      }
+      const gi = raws.findIndex((r) => /^guest/.test(r.label));
+      if (gi >= 0) walkStates.push({ state: "guest", label: raws[gi].label, st: null, targetUrl, finalUrl: raws[gi].raw && raws[gi].raw.finalUrl, status: passes[gi].evidence.status, links: (raws[gi].raw && raws[gi].raw.links) || [] });
+      if (walkStates.length) {
+        ctx.progress("Following the upgrade path: the plan, pricing, billing and checkout pages the pages link to (" + walkStates.map((w) => w.label).join(", ") + "; page visits only, the charge guard is on).", "info");
+        const reg = regDomain(target.hostname);
+        try {
+          const info = await walkUpgradePath(ctx, {
+            states: walkStates, allows: robots.allows, robotsMode: robots.policy && robots.policy.mode, ownHosts,
+            sameSite: (h) => regDomain(h) === reg, delayMs: Math.max(2000, (robots.crawlDelay || 0) * 1000),
+            runPage: async (S, url, label) => {
+              const st = S.st;
+              const where = st ? { partition: st.mode === "partition" ? st.record.partition : SCAN_PARTITION, live: st.mode === "partition", useSession: true, state: st.exportState || { cookies: [], origins: [] } }
+                : { partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, live: false, useSession: false, state: null };
+              const pr = await runPass(ctx, Object.assign({ label, role: { state: S.state, kind: "path", sessionId: st && st.record ? st.record.id || null : null }, targetUrl: url, loads: 2, betweenLoadsMs: 0, capsOverride: PATH_CAPS, collectLinks: true, chargeGuard: true, skipCodeAlreadyRead: true, adaptive: createPolicy({ kind: "path", maxLoads: 2 }) }, where));
+              emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
+              const ev = passEvidence(pr.label, pr.collectors, pr.journal);
+              passes.push(ev); raws.push(pr); ctx.materialize(passes);
+              return { pass: ev, raw: pr.raw, stop: pr.adaptiveStop, error: pr.error };
+            },
+          }, emitScan);
+          emitScan("rs.paywallPath", info);
+          if (info.stopped && info.stopped.reason === "bot-challenge") stopAll = { reason: "bot-challenge", plain: info.stopped.plain };
+          ctx.progress("Upgrade path: " + info.visited + " page(s) visited" + info.states.map((x) => " | " + x.label + ": " + x.visited + " of " + x.linked + " linked").join("") + (info.states.some((x) => x.offsite.length) ? " | continues at " + Array.from(new Set(info.states.flatMap((x) => x.offsite.map((y) => y.host)))).join(", ") : "") + ".", "ok");
+        } catch (e) { emitScan("rs.paywallPath", { error: String(e && e.message || e).slice(0, 200), states: [], visited: 0 }); }
+      }
     }
 
     // 2) Opt-in leak channels: a no-JS load, a load declaring a crawler user
@@ -245,7 +294,7 @@ async function performScan(targetUrl, emit, opts) {
         ctx.progress("Leak channel \"" + channel + "\" (opt-in): " + redactUrl(url), "info");
         emitScan("rs.active", { url: redactUrl(url), purpose: "leak channel: " + channel + " (opt-in, authorized for " + target.hostname + ")", status: null });
         try {
-          const pr = await runPass(ctx, Object.assign({ label, role: { state: "guest", kind: "leak" }, partition: LEAK_PARTITION, useSession: false, state: null, targetUrl: url, loads: 1, betweenLoadsMs: 0, leakChannel: channel }, extra || {}));
+          const pr = await runPass(ctx, Object.assign({ label, role: { state: "guest", kind: "leak" }, partition: LEAK_PARTITION, useSession: false, state: null, targetUrl: url, loads: 1, betweenLoadsMs: 0, leakChannel: channel, chargeGuard: auto }, extra || {}));
           emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
           const evl = passEvidence(pr.label, pr.collectors, pr.journal);
           passes.push(evl); raws.push(pr);
@@ -317,8 +366,24 @@ async function performScan(targetUrl, emit, opts) {
     stage("requests", "done");
     if (stopAll) stage("hidden", "skipped", "stopped after a bot challenge");
     else stage("hidden", "working");
+    // Lazy chunks / build manifests the page's bundles reference, from the
+    // site and its code hosts (before source maps: their maps are read too).
+    let chunkMapRefs = [];
+    if (optIns.lazyChunks && !ctx.signal.aborted && !stopAll) {
+      ctx.progress("Fetching referenced lazy chunks (opt-in, cookie-less, bounded)...", "info");
+      try {
+        const entries = raws.filter((r) => !/^leak-/.test(r.label)).flatMap((r) => (r.raw && r.raw.chunks) || []);
+        const loadedUrls = raws.flatMap((r) => Array.from(((r.raw && r.raw.rawUrl) || new Map()).values()));
+        const ci = await fetchLazyChunks(ctx, { targetUrl, entries, extraHosts: ownHosts, loadedUrls }, emitScan);
+        chunkMapRefs = ci.mapRefs || [];
+        ctx.progress("Lazy chunks: " + ci.fetched + " fetched, " + ci.failed + " failed, " + ci.candidates + " referenced" + (ci.aborted ? " (stopped: " + ci.aborted + ")" : "") + ".", ci.failed ? "warn" : "ok");
+      } catch (e) { emitScan("rs.chunk.info", { error: e.message }); }
+    }
+
     ctx.progress("Checking for source maps...", "info");
-    try { if (!ctx.signal.aborted && !stopAll) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
+    // Every pass's map references plus those in the lazily loaded code.
+    const allMapRefs = raws.flatMap((r) => (r.raw && r.raw.mapRefs) || []).concat(chunkMapRefs);
+    try { if (!ctx.signal.aborted && !stopAll) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: { mapRefs: allMapRefs }, extraHosts: ownHosts }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
     catch (e) { emitScan("rs.sourcemap.info", { overCap: 0, skippedThirdParty: [], error: e.message }); }
 
     // Opt-in: public metadata files of the target origin.
@@ -326,17 +391,6 @@ async function performScan(targetUrl, emit, opts) {
       ctx.progress("Fetching public metadata files (opt-in, cookie-less)...", "info");
       try { const md = await fetchMetadata(ctx, targetUrl, emitScan); ctx.progress("Metadata files: " + md.filter((m) => m.present).length + " of " + md.length + " present.", "ok"); }
       catch (e) { emitScan("rs.metadata", { kind: "error", error: e.message }); }
-    }
-
-    // Opt-in: lazy chunks / build manifests referenced by the page's bundles.
-    if (optIns.lazyChunks && !ctx.signal.aborted && !stopAll) {
-      ctx.progress("Fetching referenced lazy chunks (opt-in, cookie-less, bounded)...", "info");
-      try {
-        const entries = raws.filter((r) => !/^leak-/.test(r.label)).flatMap((r) => (r.raw && r.raw.chunks) || []);
-        const loadedUrls = raws.flatMap((r) => Array.from(((r.raw && r.raw.rawUrl) || new Map()).values()));
-        const ci = await fetchLazyChunks(ctx, { targetUrl, entries, extraHosts: (o.scope && o.scope.extraFirstPartyHosts) || [], loadedUrls }, emitScan);
-        ctx.progress("Lazy chunks: " + ci.fetched + " fetched, " + ci.failed + " failed, " + ci.candidates + " referenced" + (ci.aborted ? " (stopped: " + ci.aborted + ")" : "") + ".", ci.failed ? "warn" : "ok");
-      } catch (e) { emitScan("rs.chunk.info", { error: e.message }); }
     }
 
     if (!stopAll) stage("hidden", "done");

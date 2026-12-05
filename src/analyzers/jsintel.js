@@ -46,7 +46,7 @@ function segMatch(tplSegs, obsSegs, anchored) {
 function run(view) {
   const bundle = view.bundle;
   const target = parseUrl(bundle.scan.target);
-  const fp = makeFirstParty(target ? target.hostname : "", (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(target ? target.hostname : "", require("../shared/codehosts").ownHostsOf(bundle));
   const passes = (bundle.passes || []).filter((p) => !isLeakPass(p, bundle));
   const caps = Object.assign({}, bundle.scan.caps || {});
 

@@ -71,7 +71,7 @@ function run(view) {
   const bundle = view.bundle;
   const scanDate = (bundle.scan && bundle.scan.startedAt) || null;
   const target = parseUrl(bundle.scan.target);
-  const fp = makeFirstParty(target ? target.hostname : "", (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(target ? target.hostname : "", require("../shared/codehosts").ownHostsOf(bundle));
   const passes = (bundle.passes || []).filter((p) => !isLeakPass(p, bundle));
   const table = ipr.vendoredTable();
   const stats = { requests: 0, decodedAtIngest: 0, decodedFallback: 0, unmatched: 0, droppedRequests: 0, droppedHosts: 0 };

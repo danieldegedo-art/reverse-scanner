@@ -39,7 +39,10 @@ async function fetchLazyChunks(ctx, opts, emitScan) {
   const { session } = require("electron");
   const ses = session.fromPartition(CHUNK_PARTITION);
   try { await ses.clearStorageData(); } catch (e) {}
-  const info = { candidates: 0, fetched: 0, failed: 0, skipped: { thirdParty: 0, alreadyLoaded: 0, badExtension: 0, overCap: 0 }, bytes: 0, aborted: null, depthReached: 0 };
+  const info = { candidates: 0, fetched: 0, failed: 0, skipped: { thirdParty: 0, alreadyLoaded: 0, badExtension: 0, overCap: 0 }, bytes: 0, aborted: null, depthReached: 0, byHost: {} };
+  // Source maps referenced by the fetched code (raw URLs, memory only; the
+  // runner hands them to the source-map step).
+  const mapRefs = [];
   const queue = [], seen = new Set();
   const enqueue = (entries, depth) => {
     for (const e of entries) for (const c of resolveAll(e)) {
@@ -81,18 +84,20 @@ async function fetchLazyChunks(ctx, opts, emitScan) {
         const r = await ctx.pool.run({ op: "body", text: res.body, label: "lazy chunk " + rec.url, mime, url: job.url, kind: "body", storeRoot: ctx.storeRoot });
         if (r && !r.error) {
           rec.sha256 = r.sha256; rec.stored = !!r.stored; rec.hitCount = (r.hits || []).length;
+          if (r.sourceMapRef && r.sourceMapRef !== "data:[inline]") { try { mapRefs.push({ requestId: null, ref: new URL(r.sourceMapRef, job.url).href, via: "lazy chunk comment", from: rec.url }); } catch (e) {} }
           if (r.static && !r.static.error) rec.static = Object.assign({}, r.static, { manifest: r.static.manifest ? { kinds: r.static.manifest.kinds, chunkCount: (r.static.manifest.chunks || []).length } : null });
           if (r.hits && r.hits.length) emitScan("rs.secrets", { source: "lazy chunk " + rec.url, hits: r.hits });
           if (r.memChunks && job.depth < (caps.lazyChunkDepth || 2)) { info.depthReached = Math.max(info.depthReached, job.depth + 1); enqueue([Object.assign({ from: job.url }, r.memChunks)], job.depth + 1); }
         }
         info.fetched++;
+        try { const h = new URL(job.url).hostname; info.byHost[h] = (info.byHost[h] || 0) + 1; } catch (e) {}
       } catch (e) { rec.error = e.message; info.failed++; }
       emitScan("rs.chunk", rec);
     }
   };
   await Promise.all([worker(), worker()]);
   emitScan("rs.chunk.info", info);
-  return info;
+  return Object.assign({}, info, { mapRefs });
 }
 
 module.exports = { fetchLazyChunks, resolveAll, CHUNK_PARTITION };

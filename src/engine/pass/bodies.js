@@ -32,9 +32,17 @@ function createBodies(P) {
     if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { mark(); return bodyEvent(rec, "skippedNoBody", "no body"); }
     if (!TEXT_MIME.test(rec.mimeType || "") && !BIN_API_MIME.test(rec.mimeType || "") && !isWasmRec(rec)) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
     const code = isCodeBody(rec);
-    if (P.totalBodyBytes >= caps.maxTotalBodyBytesPerPass || P.bodiesQueued >= caps.maxBodiesPerPass) { mark(); capHit("bodies per pass", caps.maxBodiesPerPass + " bodies / " + caps.maxTotalBodyBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
-    if (code && (budget.codeBytes >= caps.maxTotalBodyBytesPerPass * 0.4 || budget.codeCount >= Math.ceil(caps.maxBodiesPerPass * 0.4))) { mark(); capHit("code bodies (40% share)", "40% of the body budget"); return bodyEvent(rec, "skippedCap", "skipped (code share of the body budget reached; 60% is reserved for API responses)"); }
-    mark(); P.bodiesQueued++; if (code) budget.codeCount++;
+    // The same code file loaded again (a later load of this pass) was read
+    // already: it is not read twice and costs no budget.
+    const codeKey = code ? (rawUrl.get(rec.requestId) || rec.url) : null;
+    if (code && P.codeRead && P.codeRead.has(codeKey)) { mark(); return bodyEvent(rec, "skippedDuplicate", "same code file already read in this scan"); }
+    // A separate code budget (the automatic plan: read all of the site's own
+    // code) or the shared budget where code may use 40%.
+    const ownCodeBudget = caps.maxCodeBodiesPerPass != null;
+    if ((!code || !ownCodeBudget) && (P.totalBodyBytes >= caps.maxTotalBodyBytesPerPass || P.bodiesQueued >= caps.maxBodiesPerPass)) { mark(); capHit("bodies per pass", caps.maxBodiesPerPass + " bodies / " + caps.maxTotalBodyBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
+    if (code && ownCodeBudget && (budget.codeBytes >= caps.maxCodeBytesPerPass || budget.codeCount >= caps.maxCodeBodiesPerPass)) { mark(); capHit("code bodies per pass", caps.maxCodeBodiesPerPass + " files / " + caps.maxCodeBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (code budget of the pass reached)"); }
+    if (code && !ownCodeBudget && (budget.codeBytes >= caps.maxTotalBodyBytesPerPass * 0.4 || budget.codeCount >= Math.ceil(caps.maxBodiesPerPass * 0.4))) { mark(); capHit("code bodies (40% share)", "40% of the body budget"); return bodyEvent(rec, "skippedCap", "skipped (code share of the body budget reached; 60% is reserved for API responses)"); }
+    mark(); if (!code || !ownCodeBudget) P.bodiesQueued++; if (code) { budget.codeCount++; if (P.codeRead) P.codeRead.add(codeKey); }
     if (fault("bodies")) return bodyEvent(rec, "failed", "fetch failed: injected fault", { via });
     const route = routes.get(rec.sid || "");
     if (!route) return bodyEvent(rec, "failed", "target gone (session closed before the body was read)", { via });
@@ -55,14 +63,15 @@ function createBodies(P) {
       let b64 = res.base64Encoded ? res.body : null;
       const approx = b64 ? Math.floor(b64.length * 3 / 4) : text.length;
       const maxB = astSched.bodyCap(caps, rec); // scripts: caps.maxJsBodyBytes (v3 M5)
-      if (P.totalBodyBytes + Math.min(approx, maxB) > caps.maxTotalBodyBytesPerPass) { capHit("bytes per pass", caps.maxTotalBodyBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via }); }
+      if (code && caps.maxCodeBodiesPerPass != null) { if (budget.codeBytes + Math.min(approx, maxB) > caps.maxCodeBytesPerPass) { capHit("code bytes per pass", caps.maxCodeBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (code budget of the pass reached)", { via }); } }
+      else if (P.totalBodyBytes + Math.min(approx, maxB) > caps.maxTotalBodyBytesPerPass) { capHit("bytes per pass", caps.maxTotalBodyBytesPerPass); return bodyEvent(rec, "skippedCap", "skipped (pass cap)", { via }); }
       let truncated = false;
       if (approx > maxB) {
         truncated = true; capHit(maxB === caps.maxBodyBytes ? "body size" : "script body size", maxB);
         if (b64) b64 = b64.slice(0, Math.floor(maxB / 3) * 4); else text = text.slice(0, maxB);
       }
       const took = Math.min(approx, maxB);
-      P.totalBodyBytes += took; if (code) budget.codeBytes += took;
+      if (!code || caps.maxCodeBodiesPerPass == null) P.totalBodyBytes += took; if (code) budget.codeBytes += took;
       const wantContent = ctx.contentKey && /^(document|xhr|fetch|other)$/.test(rec.resourceType || "");
       const r = await ctx.pool.run({ op: "body", text, b64, fpKey: ctx.runKey, idVolume: !!caps.idVolumeEstimate, method: rawMethod.get(rec.requestId) || rec.method || null, status: rec.status || null, headers: rec.respHeaders || {}, label: "[" + label + "] " + rec.url, mime: rec.mimeType, url: raw, kind: "body", resourceType: rec.resourceType || null, storeRoot: ctx.storeRoot, contentKey: wantContent ? ctx.contentKey : null, sessionPass: !!useSession, cacheControl: rec.respHeaders ? (rec.respHeaders["cache-control"] || null) : null, truncated });
       const astJob = astSched.submitFor(ctx, { rec, text, b64, body: r, truncated }); // v3 M5 AST stage (second worker)

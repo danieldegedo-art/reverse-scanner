@@ -91,6 +91,9 @@ function createPassContext(ctx, spec) {
   // blocks) and per response body (documents, JSON). Dropped with the scan.
   const textMem = { loads: [], bodies: new Map() };
   P.totalBodyBytes = 0;
+  // Code files read in this pass (raw URLs, memory only); upgrade-path pages
+  // skip the code earlier passes of the scan already read.
+  P.codeRead = new Set(spec.skipCodeAlreadyRead && ctx.codeReadScan ? ctx.codeReadScan : []);
   P.bodiesQueued = 0;
   P.consoleCount = 0;
   P.popupCount = 0;

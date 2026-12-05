@@ -35,9 +35,9 @@ test("fragment duplicates are counted once and never consume the per-file cap", 
 });
 
 test("B3: per-file caps are disclosed in stats.dropped (no silent truncation)", () => {
-  const src = Array.from({ length: 700 }, (_, i) => 'fetch("/api/item' + i + '/x");').join("\n");
+  const src = Array.from({ length: 3100 }, (_, i) => 'fetch("/api/item' + i + '/x");').join("\n");
   const st = run(src);
-  assert.strictEqual(st.endpoints.length, 600);
+  assert.strictEqual(st.endpoints.length, 3000);
   assert.strictEqual(st.stats.dropped.endpoints, 100);
   const g = run(Array.from({ length: 650 }, (_, i) => 'var q' + i + '="query Op' + i + ' { a }";').join("\n"));
   assert.strictEqual(g.graphql.ops.length, 600);

@@ -42,7 +42,13 @@ const PROFILES = {
 // screenshots; session pages never do.
 PROFILES.auto = {
   label: "Automatic", etaMinutes: 6, loads: 12, sessionLoads: 4, betweenLoadsMs: 2500, adaptive: true,
-  caps: Object.assign({}, PROFILES.deep.caps, { minDwellMs: 3000, settleMaxMs: 15000, passDeadlineMs: 420000 }),
+  // Read ALL of the site's own code: a separate code budget (code files are
+  // read once per pass), every script source, every source map and lazily
+  // loaded chunk of the site and its code hosts (cookie-less, polite rate).
+  caps: Object.assign({}, PROFILES.deep.caps, { minDwellMs: 3000, settleMaxMs: 15000, passDeadlineMs: 600000,
+    maxCodeBodiesPerPass: 4000, maxCodeBytesPerPass: 250 * 1024 * 1024, maxBodiesPerPass: 1500, maxTotalBodyBytesPerPass: 120 * 1024 * 1024,
+    maxScriptSources: 4000, maxScriptSourceBytes: 250 * 1024 * 1024, maxSourceMaps: 400, maxSourceMapTotalBytes: 300 * 1024 * 1024,
+    lazyChunkMax: 3000, lazyChunkTotalBytes: 250 * 1024 * 1024, lazyChunkMaxBytes: 8 * 1024 * 1024, lazyChunkRps: 5, lazyChunkDepth: 3, astBudgetMs: 240000 }),
 };
 
 // opts: { profile, loads, caps (overrides) } -> { profile, loads, betweenLoadsMs, caps }

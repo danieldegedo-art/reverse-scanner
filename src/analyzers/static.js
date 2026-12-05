@@ -45,7 +45,7 @@ function collect(bundle, fp) {
 
 function run(view) {
   const bundle = view.bundle;
-  const fp = makeFirstParty(bundle.scan.target, (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(bundle.scan.target, require("../shared/codehosts").ownHostsOf(bundle));
   const items = collect(bundle, fp);
   const observed = new Set();
   const { templatePath } = require("../model/ids");
@@ -112,7 +112,11 @@ function run(view) {
   }
   // Source maps: inventories.
   for (const m of (bundle.sourceMaps && bundle.sourceMaps.results) || []) if (m.inventory) S.sourceMaps.push({ url: m.url, sourceCount: m.sourceCount, withContent: m.withContent || 0, inline: !!m.inline, partial: m.partial || null, inventory: m.inventory });
-  S.endpoints = Array.from(epMap.values()).sort((a, b) => (b.call - a.call) || a.url.localeCompare(b.url)).slice(0, 400);
+  // Every endpoint named in the code is kept (a hard ceiling only against
+  // pathological bundles, and then the count of the rest is recorded).
+  const allEps = Array.from(epMap.values()).sort((a, b) => (b.call - a.call) || a.url.localeCompare(b.url));
+  S.endpoints = allEps.slice(0, 5000);
+  S.endpointsTotal = allEps.length; S.endpointsDropped = Math.max(0, allEps.length - S.endpoints.length);
 
   // ---- findings ----
   const F = [];

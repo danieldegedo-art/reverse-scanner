@@ -154,6 +154,9 @@ function createProbes(P) {
       emit("rs.vendor", { step: i, dom: vd, globals: vg, domOk: !!vd, globalsOk: Array.isArray(vg) });
     }
 
+    // Where load 1 ended up (after redirects and in-page route changes):
+    // raw, memory only (the upgrade-path walk continues from it).
+    if (i === 1) { try { P.rawFinalUrl = P.win.webContents.getURL() || null; } catch (e) { P.rawFinalUrl = null; } }
     // Links on the page (opt-in crawl frontier): raw hrefs kept in memory, count journaled.
     if (i === 1 && spec.collectLinks && !fault("domscan")) {
       const l = await withTimeout(P.win.webContents.executeJavaScriptInIsolatedWorld(SCAN_WORLD_ID, [{ code: require("../crawl").LINKS_SOURCE }], false).catch(() => null), 4000, null);
@@ -228,7 +231,9 @@ async function endOfPassProbes(P) {
   if (P.attached) {
     if (P.scriptsMode === "source") {
       const sc = collectors.find((c) => c.name === "scripts");
-      const list = sc ? sc.pendingSources() : [];
+      // Scripts whose file was already read as a network body are not read again.
+      const all = sc ? sc.pendingSources() : [];
+      const list = all.filter((x) => !(x.url && P.codeRead && P.codeRead.has(x.url)));
       let fetched = 0, bytes = 0;
       if (list.length > (caps.maxScriptSources || 200)) capHit("script sources fetched", caps.maxScriptSources || 200, list.length - (caps.maxScriptSources || 200));
       for (const item of list.slice(0, caps.maxScriptSources || 200)) {
@@ -244,7 +249,7 @@ async function endOfPassProbes(P) {
           if (res.hits && res.hits.length) emit("rs.secrets", { source: "[" + label + "] script #" + item.scriptId + " " + (item.url || "(eval/inline)"), hits: res.hits.map((h) => Object.assign(h, { pass: label })) });
         }
       }
-      step("scriptSources", "ok", { fetched, bytes });
+      step("scriptSources", "ok", { fetched, bytes, alreadyRead: all.length - list.length });
     }
 
     // Storage inventory (names only).

@@ -53,7 +53,7 @@ function run(view, graphSources) {
   const facts = view.facts || {};
   const g = new BKG();
   const target = parseUrl(bundle.scan.target);
-  const fp = makeFirstParty(target ? target.hostname : "", (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(target ? target.hostname : "", require("../shared/codehosts").ownHostsOf(bundle));
   const by = "bkg@1";
   const passes = (bundle.passes || []).filter((p) => !isLeakPass(p, bundle));
   const counts = { endpoints: 0, hosts: 0, schemas: 0, dropped: 0 };

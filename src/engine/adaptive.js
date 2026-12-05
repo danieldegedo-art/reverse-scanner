@@ -14,6 +14,8 @@
 //   session   2 loads (more if the session itself meets a wall); stops at
 //             once when the session looks logged out (expired) or is
 //             challenged
+//   path      one load of an upgrade-path page (one more only after a
+//             429 / 5xx back-off); stops on a bot challenge
 // Both back off on 429 / 5xx: wait Retry-After (at most 30 s) once, then
 // stop. Every stop carries a plain reason for the report.
 
@@ -40,6 +42,7 @@ function createPolicy(opts) {
       if (!retried && (sum.retryAfterSec == null || sum.retryAfterSec <= RETRY_MAX_S)) { retried = true; return { stop: false, waitMs: Math.max(3000, (sum.retryAfterSec || 5) * 1000), reason: "backoff", plain: "the site answered " + sum.docStatus + "; waiting " + Math.max(3, sum.retryAfterSec || 5) + " s before one more try" }; }
       return stop("site-busy", "the site answered " + sum.docStatus + (sum.retryAfterSec ? " and asked us to wait " + sum.retryAfterSec + " s" : "") + "; we stopped loading to stay polite");
     }
+    if (o.kind === "path") return stop("done", "page visited");
     if (i >= o.maxLoads) return stop("cap", "the load limit (" + o.maxLoads + ") was reached");
     if (o.kind === "session") {
       if (i === 1 && sum.loginVerdict === "logged-out") return stop("expired", "the saved login looked logged out");

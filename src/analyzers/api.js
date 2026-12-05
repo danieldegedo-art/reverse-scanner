@@ -15,7 +15,7 @@ const C = require("../api/contract");
 const { passRole, isLeakPass } = require("../model/evidence");
 const { parseUrl, makeFirstParty } = require("./derive");
 
-const MAX_OPS = 400;
+const MAX_OPS = 2000;
 const MAX_SAMPLES_PER_OP = 200;
 const API_TYPE = /^(xhr|fetch|eventsource|websocket|other|preflight|ping)$/;
 const API_PATH = /\/(api|graphql|gql|rest|rpc|trpc|v\d+|odata|_next\/data|wp-json)(\/|$)|\.json($|\?)/i;
@@ -52,7 +52,7 @@ function run(view) {
   const bundle = view.bundle;
   const facts = view.facts || {};
   const target = parseUrl(bundle.scan.target);
-  const fp = makeFirstParty(target ? target.hostname : "", (bundle.scan.config && bundle.scan.config.scope && bundle.scan.config.scope.extraFirstPartyHosts) || []);
+  const fp = makeFirstParty(target ? target.hostname : "", require("../shared/codehosts").ownHostsOf(bundle));
   const samples = [];
   for (const p of bundle.passes || []) {
     if (isLeakPass(p, bundle)) continue;
@@ -116,14 +116,19 @@ function run(view) {
   const codePaths = [];
   // AST-decoded calls first (M5: base constants resolved, methods read from
   // the request options), then the tokenizer path; the first wins on a tie.
+  // A code expression inside a path: a whole segment is a parameter; one
+  // glued to a word ("side_question" + suffix) stays visible as {suffix} /
+  // {prefix} (it never becomes a literal letter of the name).
+  const PH = "rsexprph";
+  const unPlaceholder = (path) => String(path).split("/").map((seg) => (seg === PH ? "{param}" : seg.includes(PH) ? seg.replace(new RegExp("^" + PH), "{prefix}").replace(new RegExp(PH + "$"), "{suffix}").split(PH).join("{part}") : seg)).join("/");
   const ast = (facts.jsintel && facts.jsintel.endpoints) || [];
   for (const e of ast) {
     if (e.observed || !e.template || e.kind === "graphql") continue;
     const host = e.host || (target ? target.host : null);
     if (!host || (target && !fp(host.replace(/:\d+$/, "")))) continue;
-    const u = parseUrl((e.scheme || (target ? target.protocol.replace(":", "") : "https")) + "://" + host + String(e.template).replace(/(\{[^}]*\})+/g, "x").replace(/\?.*$/, ""));
+    const u = parseUrl((e.scheme || (target ? target.protocol.replace(":", "") : "https")) + "://" + host + String(e.template).replace(/(\{[^}]*\})+/g, PH).replace(/\?.*$/, ""));
     if (!u) continue;
-    const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
+    const tpl = unPlaceholder(templatePath(u.pathname));
     codePaths.push({ e: { method: e.method && e.methodVia !== "default" ? String(e.method).replace(/\?$/, "") : "?", tags: ["ast"].concat(e.via ? [String(e.via).slice(0, 30)] : []) }, u, tpl, n: normT(tpl) });
   }
   for (const e of st.endpoints || []) {
@@ -131,13 +136,14 @@ function run(view) {
     let url = e.url;
     if (!/^(https?:)?\/\//.test(url)) url = (target ? target.origin : "https://unknown.invalid") + (url.startsWith("/") ? "" : "/") + url;
     // Adjacent expressions ("/api/v1/" + name + query) are one unknown piece.
-    const u = parseUrl(url.replace(/(\{EXPR\})+/g, "x"));
+    const u = parseUrl(url.replace(/(\{EXPR\})+/g, PH));
     if (!u) continue;
-    const tpl = templatePath(u.pathname).replace(/\/x(?=\/|$)/g, "/{param}");
+    const tpl = unPlaceholder(templatePath(u.pathname));
     codePaths.push({ e, u, tpl, n: normT(tpl) });
   }
   const segSuffix = (a, b) => a === b || a.endsWith(b) && a[a.length - b.length] === "/" || a.endsWith(b) && b.startsWith("/");
   const codeOnly = [];
+  let codeOnlyDropped = 0;
   for (const c of codePaths) {
     if (c.e.observed) continue;
     const n = c.n;
@@ -159,7 +165,8 @@ function run(view) {
     // A route the client declared names a dynamic segment the code literal holds.
     const tpl = (() => { const hs = hints.get(u.host.toLowerCase()); return (hs && require("../model/ids").routeHintFor(c.tpl, Array.from(hs))) || c.tpl; })();
     if (tpl !== c.tpl && (Array.from(ops.values()).some((o) => normT(o.template) === normT(tpl)) || codeOnly.some((x) => normT(x.template) === normT(tpl)))) continue;
-    if (codeOnly.length < 200) codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
+    if (codeOnly.length >= 5000) { codeOnlyDropped++; continue; }
+    codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
   }
 
   // Per operation contract.
@@ -225,7 +232,7 @@ function run(view) {
   const opsForFacts = out.map((o) => Object.assign({}, o));
   return {
     findings: [],
-    facts: { api: { operations: opsForFacts, suggestedFirstParty, stats: { operations: out.filter((o) => !o.codeOnly).length, codeOnly: out.filter((o) => o.codeOnly).length, samples: samples.length, mergedBySchema: merges.size, droppedOps, caps: { operations: MAX_OPS, samplesPerOp: MAX_SAMPLES_PER_OP } }, graph } },
+    facts: { api: { operations: opsForFacts, suggestedFirstParty, stats: { operations: out.filter((o) => !o.codeOnly).length, codeOnly: out.filter((o) => o.codeOnly).length, codeOnlyDropped, samples: samples.length, mergedBySchema: merges.size, droppedOps, caps: { operations: MAX_OPS, samplesPerOp: MAX_SAMPLES_PER_OP } }, graph } },
   };
 }
 

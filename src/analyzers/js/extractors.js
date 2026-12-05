@@ -18,7 +18,7 @@ const { chunkUrls } = require("./chunkeval");
 
 // Per-file caps. Every drop is counted in stats.dropped (disclosed by the
 // report), and duplicates never consume a cap (deduplicated on insertion).
-const CAP = { endpoints: 600, graphql: 600, routes: 200, config: 120, flags: 120, infra: 120, buckets: 60, emails: 40, comments: 60, debug: 30, admin: 60, gating: 60, libs: 60, chunks: 2000 };
+const CAP = { endpoints: 3000, graphql: 600, routes: 200, config: 120, flags: 120, infra: 120, buckets: 60, emails: 40, comments: 60, debug: 30, admin: 60, gating: 60, libs: 60, chunks: 2000 };
 const push = (arr, x, cap) => { if (arr.length < cap) arr.push(x); else arr.dropped = (arr.dropped || 0) + 1; };
 const uniqBy = (arr, k) => { const s = new Set(); return arr.filter((x) => { const v = k(x); if (s.has(v)) return false; s.add(v); return true; }); };
 
