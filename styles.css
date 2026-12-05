@@ -91,3 +91,12 @@ kbd { font-family: inherit; border: 1px solid var(--border); border-bottom-width
 .list .item input { width: auto; flex: 1; padding: 4px 8px; font-size: 14px; }
 
 footer { padding: 8px 16px; color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); background: var(--card); }
+details.flow { margin: 14px 0 0; }
+details.flow summary { cursor: pointer; font-weight: 600; }
+.flow-lines { margin: 6px 0 0; padding-left: 18px; font-size: 13px; }
+.flow-lines li { margin: 3px 0; overflow-wrap: anywhere; }
+.flow-lines li.sub { list-style: circle; margin-left: 14px; color: var(--muted); }
+.coverage { margin: 14px 0 0; }
+.coverage h3 { font-size: 14px; margin: 0 0 4px; }
+.coverage ul { margin: 0; padding-left: 18px; font-size: 13px; }
+.coverage li { margin: 3px 0; }

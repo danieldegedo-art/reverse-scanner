@@ -132,7 +132,10 @@ function registerIpc(app) {
         last = res;
         for (const x of res.expiredSessions || []) if (x.id) app.sessions.markExpired(x.id, true);
         const g = (res.bundle.facts && res.bundle.facts.gate) || {};
+        const FL = require("../analyzers/gate/flow");
+        const names = {}; for (const st of g.states || []) names[st.label] = st.name || st.label;
         send("scan-done", { ok: true, scanId: path.basename(res.scanDir), site: authRec.site, answer: g.answer || [], next: g.next || null,
+          flow: g.flow ? FL.flowPlain(g.flow, names) : [], coverage: g.flow ? FL.coveragePlain(g.flow) : [],
           gates: (g.gates || []).slice(0, 4).map((x) => ({ id: x.id, typeName: x.typeName, verdict: x.verdict.name, label: x.verdict.label })),
           expired: (res.expiredSessions || []).map((x) => ({ id: x.id, name: x.name })), stopped: res.stopped || null, usedSessions: recs.map((r) => r.name),
           suggestion: recs.length ? null : "Add a logged-in session for " + authRec.site + " to see what an account unlocks.",
@@ -165,7 +168,7 @@ function registerIpc(app) {
         sessions: recs.map((rec) => ({ record: Object.assign({ storage: app.sessions.box.kind }, rec), exportState: app.sessions.loadExport(rec.id) })),
         profile: "standard", controller, record: { controller: recorder, chargeGuard: true, maxMs: 30 * 60 * 1000 }, authorization: Object.assign({}, authRec, { checks: false }),
       });
-      if (res && res.ok) { last = res; const g = (res.bundle.facts && res.bundle.facts.gate) || {}; send("scan-done", { ok: true, record: true, scanId: path.basename(res.scanDir), site: authRec.site, answer: g.answer || [], next: g.next || null, gates: [], expired: [], report: res.outputs && res.outputs.html ? "report.html" : null }); }
+      if (res && res.ok) { last = res; const g = (res.bundle.facts && res.bundle.facts.gate) || {}; const FL = require("../analyzers/gate/flow"); const names = {}; for (const st of g.states || []) names[st.label] = st.name || st.label; send("scan-done", { ok: true, record: true, scanId: path.basename(res.scanDir), site: authRec.site, answer: g.answer || [], next: g.next || null, flow: g.flow ? FL.flowPlain(g.flow, names) : [], coverage: g.flow ? FL.coveragePlain(g.flow) : [], gates: [], expired: [], report: res.outputs && res.outputs.html ? "report.html" : null }); }
       else send("scan-done", { ok: false, error: friendlyError(res && res.error) });
     } finally { scanning = false; controller = null; recorder = null; }
     return { success: true };
@@ -232,6 +235,39 @@ function registerIpc(app) {
     if (!file.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(file)) return { success: false, error: "This scan has no report." };
     const err = await shell.openPath(file);
     return err ? { success: false, error: err } : { success: true };
+  });
+  // Download results: the all-in-one results file (answer, paywall flow,
+  // every endpoint with its status, coverage, the full report and the
+  // data), saved straight to the Downloads folder and shown in Finder /
+  // Explorer. An older scan without one gets it built from its saved
+  // bundle and report (through the leak guard, like every output).
+  handle("download-results", async (id) => {
+    if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
+    const root = path.join(app.stateDir, "scans");
+    const dir = path.join(root, id);
+    if (!dir.startsWith(root + path.sep) || !fs.existsSync(dir)) return { success: false, error: "unknown scan" };
+    const R = require("../report/results");
+    const file = path.join(dir, "results.html");
+    let target = null, when = null;
+    try { const sm = JSON.parse(fs.readFileSync(path.join(dir, "summary.json"), "utf-8")); target = sm.target; when = sm.finishedAt || sm.startedAt; } catch (e) { /* older scan */ }
+    if (!fs.existsSync(file)) {
+      let bundle;
+      try { bundle = JSON.parse(fs.readFileSync(path.join(dir, "bundle.json"), "utf-8")); } catch (e) { return { success: false, error: "This scan has no saved results." }; }
+      let reportText = ""; try { reportText = fs.readFileSync(path.join(dir, "report.txt"), "utf-8"); } catch (e) {}
+      const { guardValue } = require("../redact/guard");
+      fs.writeFileSync(file, guardValue(R.renderResults(bundle, { reportText })), "utf-8");
+      target = target || (bundle.scan && bundle.scan.target); when = when || (bundle.scan && (bundle.scan.finishedAt || bundle.scan.startedAt));
+    }
+    let site = "site";
+    try { site = require("../shared/psl").registrableDomain(new URL(target).hostname) || new URL(target).hostname; } catch (e) {}
+    const base = String(site).replace(/[^a-z0-9.-]/gi, "_") + "-paywall-map-" + String(when || new Date().toISOString()).slice(0, 10);
+    const { app: eapp } = require("electron");
+    const downloads = app.testMode && process.env.RS_DOWNLOADS_DIR ? process.env.RS_DOWNLOADS_DIR : eapp.getPath("downloads");
+    let dest = path.join(downloads, base + ".html");
+    for (let k = 2; fs.existsSync(dest) && k < 100; k++) dest = path.join(downloads, base + " (" + k + ").html");
+    fs.copyFileSync(file, dest);
+    if (!app.testMode) { try { shell.showItemInFolder(dest); } catch (e) {} }
+    return { success: true, filePath: dest, name: path.basename(dest) };
   });
   // Save a copy of the report (the HTML report; every output is written
   // through the leak guard).

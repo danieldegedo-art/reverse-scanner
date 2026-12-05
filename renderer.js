@@ -13,6 +13,7 @@ const E = {
   loginWait: $("loginWait"), loginSite: $("loginSite"), loginDone: $("loginDone"),
   progress: $("progress"), progressTitle: $("progressTitle"), stages: $("stages"), progressNote: $("progressNote"), cancel: $("cancel"), recordStop: $("recordStop"),
   answer: $("answer"), answerTitle: $("answerTitle"), banner: $("banner"), card: $("card"), nextText: $("nextText"), nextAction: $("nextAction"), openReport: $("openReport"),
+  downloadResults: $("downloadResults"), walkThrough: $("walkThrough"), flowBox: $("flowBox"), flowLines: $("flowLines"), coverageBox: $("coverageBox"), covLines: $("covLines"),
   status: $("status"), loginList: $("loginList"), loginsEmpty: $("loginsEmpty"), notice: $("notice"), history: $("history"),
 };
 
@@ -135,7 +136,9 @@ async function startScan(url) {
   }
   runScan(url, st.site);
 }
+let scanUrl = null;
 async function runScan(url, site) {
+  scanUrl = url;
   renderStages({});
   E.progressTitle.textContent = "Mapping " + site;
   E.progressNote.textContent = "";
@@ -166,7 +169,7 @@ window.scanner.onScanProgress((d) => {
 });
 window.scanner.onScanDone((d) => {
   if (!d || !d.ok) { setState("IDLE"); say((d && d.error) || "The scan didn't finish.", "error"); E.url.focus(); return; }
-  lastScan = { scanId: d.scanId, site: d.site, next: d.next };
+  lastScan = { scanId: d.scanId, site: d.site, next: d.next, url: scanUrl };
   renderAnswer(d);
   setState("ANSWER");
   refreshLogins(); refreshHistory();
@@ -193,8 +196,17 @@ function renderAnswer(d) {
   if (d.stopped && d.stopped.reason === "bot-challenge") notes.push("The site's bot protection showed a challenge, so we stopped. We never solve or get around these.");
   E.banner.textContent = notes.join(" ");
   show(E.banner, notes.length > 0);
+  // The paywall flow and the coverage numbers (plain lines).
+  E.flowLines.textContent = "";
+  for (const l of d.flow || []) E.flowLines.appendChild(el("li", /^\s/.test(l) ? "sub" : null, l.trim()));
+  show(E.flowBox, (d.flow || []).length > 0);
+  E.covLines.textContent = "";
+  for (const l of d.coverage || []) E.covLines.appendChild(el("li", null, l));
+  show(E.coverageBox, (d.coverage || []).length > 0);
   const n = d.next || {};
   E.nextText.textContent = n.plain ? "Next: " + n.plain : "";
+  // The walk-through is always offered (the next step may already be it).
+  show(E.walkThrough, !!scanUrl && n.kind !== "record-upgrade" && !d.record);
   const action = { "login-again": "Log in again", "add-session": "Add a login for " + d.site, "add-paid-session": "Add a paid login for " + d.site, "record-upgrade": "Walk through the upgrade page", "rescan": "Scan again", "rescan-later": null, "retry-later": null, "other-page": null }[n.kind];
   E.nextAction.textContent = action || "";
   show(E.nextAction, !!action);
@@ -208,9 +220,15 @@ E.nextAction.addEventListener("click", async () => {
     setState("IDLE"); E.url.value = ""; E.hint.textContent = "Paste the login page of " + lastScan.site + " and press Enter."; E.url.focus(); return;
   }
   if (n.kind === "add-session" || n.kind === "add-paid-session") { setState("IDLE"); E.url.value = ""; override = "login"; E.hint.textContent = "Paste the login page of " + lastScan.site + " and press Enter."; E.url.focus(); return; }
-  if (n.kind === "record-upgrade") { const u = normalizeUrl(E.url.value); if (u) { renderStages({}); window.scanner.runRecord(u); } return; }
+  if (n.kind === "record-upgrade") { const u = (lastScan && lastScan.url) || normalizeUrl(E.url.value); if (u) { renderStages({}); window.scanner.runRecord(u); } return; }
   if (n.kind === "rescan") { const u = normalizeUrl(E.url.value); if (u) runScan(u, lastScan.site); }
 });
+E.downloadResults.addEventListener("click", async () => {
+  if (!lastScan) return;
+  const r = await window.scanner.downloadResults(lastScan.scanId);
+  if (r && r.success) say("Saved to your Downloads folder: " + r.name, "ok"); else say((r && r.error) || "The results could not be saved.", "warn");
+});
+E.walkThrough.addEventListener("click", () => { const u = (lastScan && lastScan.url) || normalizeUrl(E.url.value); if (u) { renderStages({}); window.scanner.runRecord(u); } });
 E.openReport.addEventListener("click", async () => { if (!lastScan) return; const r = await window.scanner.openReport(lastScan.scanId); if (!r || !r.success) say((r && r.error) || "The report could not be opened.", "warn"); });
 
 // ------------------------------------------------- saved logins, history
@@ -250,6 +268,9 @@ async function refreshHistory() {
     const b = el("button", "ghost", "Open report");
     b.addEventListener("click", async () => { const x = await window.scanner.openReport(h.id); if (!x || !x.success) say((x && x.error) || "The report could not be opened.", "warn"); });
     li.appendChild(b);
+    const dl = el("button", "ghost", "Download results");
+    dl.addEventListener("click", async () => { const x = await window.scanner.downloadResults(h.id); if (x && x.success) say("Saved to your Downloads folder: " + x.name, "ok"); else say((x && x.error) || "The results could not be saved.", "warn"); });
+    li.appendChild(dl);
     E.history.appendChild(li);
   }
 }

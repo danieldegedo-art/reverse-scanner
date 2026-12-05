@@ -439,6 +439,9 @@ async function performScan(targetUrl, emit, opts) {
     try {
       const model = reportModel(bundle, { diff });
       ctx.scanDir.writeText("report.html", renderHtml(model, bundle, { diff, diffText: diff ? diffLines(diff).join("\n") : null })); outputs.html = "report.html";
+      // The all-in-one results file (answer, flow, every endpoint, coverage,
+      // the full report and the data): what "Download results" saves.
+      try { ctx.scanDir.writeText("results.html", require("../report/results").renderResults(bundle, { reportText: report })); outputs.results = "results.html"; } catch (e) { bundle.diagnostics.push("Results file failed: " + e.message); }
       try { ctx.scanDir.writeText("atlas.html", require("../report/atlas").renderAtlas(bundle, { diff })); outputs.atlas = "atlas.html"; } catch (e) { bundle.diagnostics.push("Backend Atlas failed: " + e.message); }
       ctx.scanDir.writeText("report.md", renderMarkdown(bundle, { diffSummary: diff ? diffLines(diff).slice(0, 12) : null })); outputs.md = "report.md";
       ctx.scanDir.writeJson("findings.sarif", renderSarif(bundle, o.appVersion)); outputs.sarif = "findings.sarif";

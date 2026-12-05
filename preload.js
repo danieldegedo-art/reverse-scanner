@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("scanner", {
   openScanFolder: (id) => ipcRenderer.invoke("open-scan-folder", id),
   openAtlas: (id) => ipcRenderer.invoke("open-atlas", id),
   saveReport: () => ipcRenderer.invoke("save-report"),
+  downloadResults: (id) => ipcRenderer.invoke("download-results", id),
   evidenceLines: (scanId, refs) => ipcRenderer.invoke("evidence-lines", { scanId, refs }),
   onLoginOpen: (cb) => ipcRenderer.on("login-open", (_e, d) => cb(d)),
   onLoginCheck: (cb) => ipcRenderer.on("login-check", (_e, d) => cb(d)),

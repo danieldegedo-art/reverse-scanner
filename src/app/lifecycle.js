@@ -256,10 +256,21 @@ async function runUxProbe() {
     out.stages = await js("Array.from(document.querySelectorAll('#stages li')).map((li) => li.className.replace('stage ', '') + ':' + li.querySelector('.name').textContent)");
     out.settingsControls = await js("document.querySelectorAll('main select, main input[type=checkbox], main input[type=number], main details:not(.why)').length");
     out.status = await text("status");
+    // The paywall flow and coverage under the answer; "Download results"
+    // saves the all-in-one file to the Downloads folder.
+    out.flowLines = await js("document.querySelectorAll('#flowLines li').length");
+    out.coverageLines = await js("Array.from(document.querySelectorAll('#covLines li')).map((li) => li.textContent)");
+    out.walkThrough = await js("!document.getElementById('walkThrough').classList.contains('hidden') || /Walk through/.test(document.getElementById('nextAction').textContent)");
+    await js("document.getElementById('downloadResults').click(), true");
+    out.downloaded = await waitFor("/^Saved to your Downloads folder/.test(document.getElementById('status').textContent)", 15000);
+    out.downloadStatus = await text("status");
+    const dl = process.env.RS_DOWNLOADS_DIR;
+    out.downloads = dl && fs.existsSync(dl) ? fs.readdirSync(dl) : [];
     const scans = path.join(STATE_DIR, "scans");
     const ids = fs.existsSync(scans) ? fs.readdirSync(scans).sort() : [];
     out.scanDir = ids.length ? path.join(scans, ids[ids.length - 1]) : null;
     out.reportHtml = !!(out.scanDir && fs.existsSync(path.join(out.scanDir, "report.html")));
+    out.resultsHtml = !!(out.scanDir && fs.existsSync(path.join(out.scanDir, "results.html")));
     out.sessions = ctx.sessions.list().map((x) => ({ name: x.name, site: x.site, check: x.check ? x.check.verdict : null }));
   } catch (e) { out.error = String(e && e.stack || e); }
   console.log("[uxprobe] " + JSON.stringify(out));
