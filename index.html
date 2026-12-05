@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none';" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none';" />
   <title>Reverse Scanner</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
@@ -71,7 +71,9 @@
         <button id="btnDownload" class="hidden">Download</button>
         <button id="btnOpenFolder" class="hidden">Open scan folder</button>
         <button id="btnAtlas" class="hidden">Open Backend Atlas</button>
+        <button id="btnGraph" class="hidden">Knowledge graph</button>
       </div>
+      <div id="graphView" class="graph-view hidden" aria-label="Knowledge graph"></div>
       <div id="progressTree" class="tree hidden" aria-live="polite"></div>
     </section>
 

@@ -25,12 +25,17 @@ function registerAppScheme() {
   protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: false, corsEnabled: false } }]);
 }
 
+const UI_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 function serveAppScheme() {
   protocol.handle("app", (req) => {
     let u; try { u = new URL(req.url); } catch (e) { return new Response("bad request", { status: 400 }); }
     const entry = u.host === "ui" ? UI_FILES[u.pathname] : null;
     if (!entry) return new Response("not found", { status: 404 });
-    return new Response(fs.readFileSync(path.join(ROOT, entry.file)), { status: 200, headers: { "content-type": entry.type, "cache-control": "no-store" } });
+    // The CSP travels as a header too: frame-ancestors only works there
+    // (a <meta> CSP ignores it).
+    const headers = { "content-type": entry.type, "cache-control": "no-store" };
+    if (/html/.test(entry.type)) headers["content-security-policy"] = UI_CSP;
+    return new Response(fs.readFileSync(path.join(ROOT, entry.file)), { status: 200, headers });
   });
 }
 

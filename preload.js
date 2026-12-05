@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld("scanner", {
   openScanFolder: (id) => ipcRenderer.invoke("open-scan-folder", id),
   openAtlas: (id) => ipcRenderer.invoke("open-atlas", id),
   evidenceLines: (scanId, refs) => ipcRenderer.invoke("evidence-lines", { scanId, refs }),
+  graphPage: (scanId, opts) => ipcRenderer.invoke("graph-page", Object.assign({}, opts || {}, { scanId })),
   saveReport: (format) => ipcRenderer.invoke("save-report", format),
   pinBaseline: (id) => ipcRenderer.invoke("pin-baseline", id),
   unpinBaseline: (id) => ipcRenderer.invoke("unpin-baseline", id),

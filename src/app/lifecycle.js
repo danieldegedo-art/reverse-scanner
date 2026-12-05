@@ -208,6 +208,36 @@ async function runUiProbe() {
   setTimeout(() => app.exit(0), 100);
 }
 
+// Test mode: open the in-app knowledge graph of one scan, click a node and
+// drill into its neighbourhood; print what the window shows.
+async function runGraphProbe(scanId) {
+  createWindow();
+  const wc = mainWindow.webContents;
+  const errors = [];
+  wc.on("console-message", (_e, level, message) => { if (level >= 2) errors.push(String(message).slice(0, 200)); });
+  await new Promise((r) => wc.once("did-finish-load", r));
+  await new Promise((r) => setTimeout(r, 500));
+  const probe = await wc.executeJavaScript(`(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    lastScanId = ${JSON.stringify(String(scanId))};
+    document.getElementById("btnGraph").classList.remove("hidden");
+    document.getElementById("btnGraph").click();
+    for (let i = 0; i < 40 && !document.querySelector("#graphView .g-node"); i++) await sleep(100);
+    const out = { nodes: document.querySelectorAll("#graphView .g-node").length, edges: document.querySelectorAll("#graphView .g-edge").length, types: document.querySelectorAll("#graphView select option").length, pager: (document.querySelector("#graphView .graph-bar .muted") || {}).textContent || null };
+    const first = document.querySelector("#graphView .g-node:not(.g-ctx)");
+    if (first) { first.dispatchEvent(new MouseEvent("click", { bubbles: true })); await sleep(200); }
+    out.details = (document.querySelector("#graphView .graph-details") || {}).textContent || "";
+    const nb = Array.from(document.querySelectorAll("#graphView .graph-details button")).find((b) => b.textContent === "Neighbourhood");
+    if (nb) { nb.click(); for (let i = 0; i < 40 && !/neighbourhood/.test((document.querySelector("#graphView .graph-bar") || {}).textContent || ""); i++) await sleep(100); }
+    out.focusBar = (document.querySelector("#graphView .graph-bar") || {}).textContent || "";
+    out.focusNodes = document.querySelectorAll("#graphView .g-node").length;
+    return out;
+  })()`, true);
+  probe.consoleErrors = errors;
+  console.log("[graphprobe] " + JSON.stringify(probe));
+  setTimeout(() => app.exit(0), 100);
+}
+
 app.whenReady().then(() => {
   security.serveAppScheme();
   initSessions();
@@ -216,6 +246,7 @@ app.whenReady().then(() => {
   if (process.env.RS_SMOKE_URL) console.error("RS_SMOKE_URL ignored: the smoke runner only works in test mode (RS_TEST=1, unpackaged).");
   if (TEST_MODE && process.env.RS_UI_PROBE === "1") { runUiProbe(); return; }
   if (TEST_MODE && process.env.RS_ATLAS_PROBE) { runAtlasProbe(process.env.RS_ATLAS_PROBE); return; }
+  if (TEST_MODE && process.env.RS_GRAPH_PROBE) { runGraphProbe(process.env.RS_GRAPH_PROBE); return; }
   createWindow();
 });
 app.on("activate", () => { if (!(process.env.RS_SMOKE_URL && TEST_MODE) && BrowserWindow.getAllWindows().length === 0) createWindow(); });

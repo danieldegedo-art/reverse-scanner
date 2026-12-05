@@ -7,7 +7,7 @@ const els = {
   loginWait: $("loginWait"), btnConfirm: $("btnConfirm"), targetUrl: $("targetUrl"), authorized: $("authorized"),
   authText: $("authText"), btnStart: $("btnStart"), btnCancel: $("btnCancel"), btnDownload: $("btnDownload"), btnOpenFolder: $("btnOpenFolder"),
   profile: $("profile"), loads: $("loads"), extraHosts: $("extraHosts"), progressTree: $("progressTree"), results: $("results"),
-  log: $("log"), history: $("history"), exportFormat: $("exportFormat"), btnAtlas: $("btnAtlas"),
+  log: $("log"), history: $("history"), exportFormat: $("exportFormat"), btnAtlas: $("btnAtlas"), btnGraph: $("btnGraph"), graphView: $("graphView"),
   btnRecord: $("btnRecord"), btnMark: $("btnMark"), btnSnapshot: $("btnSnapshot"), btnStopRecord: $("btnStopRecord"), markLabel: $("markLabel"), chargeGuard: $("chargeGuard"), recordMulti: $("recordMulti"),
   optLazyChunks: $("optLazyChunks"), optMetadata: $("optMetadata"), optCrawl: $("optCrawl"), optNoJs: $("optNoJs"), optCrawlerUa: $("optCrawlerUa"), optAlternates: $("optAlternates"), optMapsSession: $("optMapsSession"), authBasis: $("authBasis"), authProgram: $("authProgram"), authExpires: $("authExpires"), leakAuthorized: $("leakAuthorized"), leakAuthText: $("leakAuthText"),
 };
@@ -185,7 +185,7 @@ els.btnStart.addEventListener("click", async () => {
   if (!els.authorized.checked) { log("Confirm that you are authorized to test this site.", "error"); return; }
   await persistSettings();
   els.results.classList.add("hidden"); els.results.textContent = "";
-  for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas]) b.classList.add("hidden");
+  for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas, els.btnGraph, els.graphView]) b.classList.add("hidden");
   els.log.textContent = ""; tree.clear(); renderTree(); els.progressTree.classList.remove("hidden"); { const lv = document.getElementById("liveDecode"); if (lv) lv.remove(); }
   setState("SCANNING");
   log("Starting scan of " + url, "info");
@@ -222,6 +222,77 @@ els.btnDownload.addEventListener("click", async () => {
 });
 els.btnOpenFolder.addEventListener("click", () => { if (lastScanId) window.scanner.openScanFolder(lastScanId); });
 els.btnAtlas.addEventListener("click", async () => { if (!lastScanId) return; const r = await window.scanner.openAtlas(lastScanId); if (!r || !r.success) log("Backend Atlas: " + ((r && r.error) || "could not open"), "warn"); });
+
+// In-app knowledge graph (v3 M10): pages of the scan's graph served by the
+// main process with a precomputed layout; SVG built with DOM calls only
+// (the window's CSP allows no inline script or style). Click a node for its
+// claims and evidence; "Neighbourhood" drills in.
+const SVG = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, String(v)); return e; };
+const graphState = { type: "", q: "", page: 0, focus: null };
+async function loadGraph() {
+  if (!lastScanId) return;
+  const view = els.graphView;
+  view.classList.remove("hidden");
+  let r = null;
+  try { r = await window.scanner.graphPage(lastScanId, { type: graphState.type || undefined, q: graphState.q, page: graphState.page, focus: graphState.focus || undefined }); } catch (e) { r = { success: false, error: e.message }; }
+  view.textContent = "";
+  if (!r || !r.success) { view.appendChild(el("div", "muted", "Knowledge graph unavailable: " + ((r && r.error) || "?"))); return; }
+  // Controls: type filter, search, pager, back from a drill-in.
+  const bar = el("div", "graph-bar");
+  const sel = el("select"); sel.setAttribute("aria-label", "Node type");
+  sel.appendChild(Object.assign(el("option", null, "all types"), { value: "" }));
+  for (const [t, n] of Object.entries(r.types).sort((a, b) => b[1] - a[1])) { const o = el("option", null, t + " (" + n + ")"); o.value = t; if (t === graphState.type) o.selected = true; sel.appendChild(o); }
+  sel.addEventListener("change", () => { graphState.type = sel.value; graphState.page = 0; graphState.focus = null; loadGraph(); });
+  const q = el("input"); q.type = "search"; q.placeholder = "search keys"; q.value = graphState.q; q.setAttribute("aria-label", "Search node keys");
+  q.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.stopPropagation(); graphState.q = q.value; graphState.page = 0; graphState.focus = null; loadGraph(); } });
+  bar.appendChild(sel); bar.appendChild(q);
+  if (r.focus) { const back = el("button", "ghost", "Back to pages"); back.addEventListener("click", () => { graphState.focus = null; loadGraph(); }); bar.appendChild(back); bar.appendChild(el("span", "muted", " neighbourhood of one node")); }
+  else {
+    const prev = el("button", "ghost", "Prev"); prev.disabled = r.page <= 0; prev.addEventListener("click", () => { graphState.page--; loadGraph(); });
+    const next = el("button", "ghost", "Next"); next.disabled = r.page >= r.pages - 1; next.addEventListener("click", () => { graphState.page++; loadGraph(); });
+    bar.appendChild(prev); bar.appendChild(el("span", "muted", " page " + (r.page + 1) + " / " + r.pages + " (" + r.total + " nodes) ")); bar.appendChild(next);
+  }
+  view.appendChild(bar);
+  const svg = svgEl("svg", { viewBox: "0 0 " + r.width + " " + r.height, class: "graph-svg", role: "img", "aria-label": "Knowledge graph page" });
+  const pos = new Map(r.nodes.map((n) => [n.id, n]));
+  for (const e of r.edges) { const a = pos.get(e.from), b = pos.get(e.to); if (!a || !b) continue; const line = svgEl("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y, class: "g-edge g-" + String(e.label).toLowerCase() }); const t = svgEl("title"); t.textContent = e.type; line.appendChild(t); svg.appendChild(line); }
+  const details = el("div", "graph-details muted", "Click a node for its claims and evidence.");
+  for (const n of r.nodes) {
+    const g = svgEl("g", { class: "g-node g-" + String(n.label).toLowerCase() + (n.neighbor ? " g-ctx" : ""), tabindex: "0" });
+    g.appendChild(svgEl("circle", { cx: n.x, cy: n.y, r: n.neighbor ? 4 : 7 }));
+    if (!n.neighbor) { const tx = svgEl("text", { x: n.x + 9, y: n.y + 4 }); tx.textContent = (n.type === "Endpoint" ? "" : n.type + ": ") + n.key.slice(0, 40); g.appendChild(tx); }
+    const tt = svgEl("title"); tt.textContent = n.type + " " + n.key + " (" + n.label + ")"; g.appendChild(tt);
+    const open = () => showNode(n, details);
+    g.addEventListener("click", open); g.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.stopPropagation(); open(); } });
+    svg.appendChild(g);
+  }
+  view.appendChild(svg);
+  view.appendChild(details);
+}
+function showNode(n, box) {
+  box.textContent = ""; box.className = "graph-details";
+  const h = el("div"); h.appendChild(el("span", "chip s-" + String(n.label).toLowerCase(), n.label === "UNKNOWN" ? "NOT DETERMINED" : n.label)); h.appendChild(document.createTextNode(" " + n.type + " " + n.key + (n.b != null ? "  (belief " + n.b + ")" : "")));
+  box.appendChild(h);
+  const dl = el("dl", "graph-attrs");
+  for (const [k, v] of Object.entries(n.attrs || {})) { dl.appendChild(el("dt", null, k)); dl.appendChild(el("dd", null, v)); }
+  if ((n.signals || []).length) { dl.appendChild(el("dt", null, "signals")); dl.appendChild(el("dd", null, n.signals.join(", "))); }
+  box.appendChild(dl);
+  const row = el("div", "row");
+  const nb = el("button", "ghost", "Neighbourhood"); nb.addEventListener("click", () => { graphState.focus = n.id; loadGraph(); });
+  row.appendChild(nb);
+  if ((n.ev || []).length) {
+    const eb = el("button", "ghost", "evidence (" + n.ev.length + ")"); const pane = el("pre", "evidence-pane hidden");
+    eb.addEventListener("click", async () => {
+      if (!pane.classList.contains("hidden")) { pane.classList.add("hidden"); return; }
+      pane.textContent = "loading..."; pane.classList.remove("hidden");
+      let r = null; try { r = await window.scanner.evidenceLines(lastScanId, n.ev); } catch (e) { r = { success: false, error: e.message }; }
+      pane.textContent = r && r.success ? r.items.map((it) => "[" + it.ref.t + " " + (it.ref.pass || "") + " " + it.ref.id + "]\n" + (it.lines.length ? it.lines.join("\n") : "  (" + (it.error || "no journal record") + ")")).join("\n\n") : "evidence unavailable: " + ((r && r.error) || "?");
+    });
+    row.appendChild(eb); box.appendChild(row); box.appendChild(pane);
+  } else box.appendChild(row);
+}
+els.btnGraph.addEventListener("click", () => { if (!els.graphView.classList.contains("hidden")) { els.graphView.classList.add("hidden"); return; } graphState.page = 0; graphState.focus = null; loadGraph(); });
 
 // The decoded backend, right after a scan: Part 0 sentences, the gate
 // summary, what to observe next, and first-party host suggestions (added to
@@ -313,7 +384,7 @@ window.scanner.onScanDone((d) => {
     els.results.appendChild(el("div", "muted", "Coverage warnings (NOT DETERMINED): " + (s.coverageWarnings || 0) + " · requests: " + (s.requests || 0) + " · hosts: " + (s.hosts || 0) + " · secrets: " + (s.confirmedSecrets || 0) + " confirmed, " + (s.suspectedSecrets || 0) + " suspected · session applied: " + (s.sessionApplied ? "yes" : "no")));
     renderDecoded(d.decoded);
     els.results.classList.remove("hidden");
-    for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas]) b.classList.remove("hidden");
+    for (const b of [els.btnDownload, els.btnOpenFolder, els.exportFormat, els.btnAtlas, els.btnGraph]) b.classList.remove("hidden");
     refreshHistory();
   } else log("Scan did not complete" + (d && d.error ? ": " + d.error : "."), "error");
 });

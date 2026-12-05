@@ -210,6 +210,30 @@ function registerIpc(app) {
     if (!dir.startsWith(path.join(app.stateDir, "scans") + path.sep) || !fs.existsSync(dir)) return { success: false, error: "unknown scan" };
     return { success: true, items: require("../store/evidence-lines").evidenceLines(dir, a.refs) };
   });
+  // In-app graph view: the knowledge graph in pages (validated arguments;
+  // the last loaded graph is kept in memory).
+  let graphCache = { id: null, graph: null };
+  handle("graph-page", async (arg) => {
+    const a = arg || {};
+    if (typeof a.scanId !== "string" || !/^[\w.-]{10,120}$/.test(a.scanId)) return { success: false, error: "invalid scan id" };
+    const opts = {
+      type: typeof a.type === "string" && /^[A-Za-z]{1,40}$/.test(a.type) ? a.type : null,
+      q: typeof a.q === "string" ? a.q.slice(0, 80) : "",
+      page: Number.isInteger(a.page) && a.page >= 0 && a.page < 10000 ? a.page : 0,
+      focus: typeof a.focus === "string" && a.focus.length <= 400 ? a.focus : null,
+    };
+    const dir = path.join(app.stateDir, "scans", a.scanId);
+    if (!dir.startsWith(path.join(app.stateDir, "scans") + path.sep)) return { success: false, error: "invalid scan id" };
+    if (graphCache.id !== a.scanId) {
+      let g = null;
+      try { g = JSON.parse(fs.readFileSync(path.join(dir, "bkg.json"), "utf-8")); } catch (e) {
+        try { g = JSON.parse(fs.readFileSync(path.join(dir, "bundle.json"), "utf-8")).graph || null; } catch (e2) { g = null; }
+      }
+      if (!g || !Array.isArray(g.nodes)) return { success: false, error: "this scan has no knowledge graph" };
+      graphCache = { id: a.scanId, graph: g };
+    }
+    return Object.assign({ success: true }, require("../store/graph-pages").graphPage(graphCache.graph, opts));
+  });
   handle("open-atlas", async (id) => {
     if (typeof id !== "string" || !/^[\w.-]{10,120}$/.test(id)) return { success: false, error: "invalid scan id" };
     const file = path.join(app.stateDir, "scans", id, "atlas.html");
