@@ -21,6 +21,7 @@ const path = require("path");
 const crypto = require("crypto");
 
 const LABELS = ["free", "subscriber", "custom"];
+const SITES = require("./sites");
 
 function createSessionManager(stateDir, box) {
   const dir = path.join(stateDir, "sessions");
@@ -54,23 +55,54 @@ function createSessionManager(stateDir, box) {
       const name = String(o.name || "session").trim().slice(0, 64) || "session";
       const label = LABELS.includes(o.label) ? o.label : "custom";
       const id = o.id || crypto.randomBytes(6).toString("hex");
-      const rec = { id, name, label, partition: "persist:rs-sess-" + id, createdAt: new Date().toISOString(), savedAt: null, cookieCount: 0, cookieNames: [], origins: [], uncapturedOrigins: [], loginHost: o.loginHost || null };
+      // A saved login belongs to a site (registrable domain); the login URL is
+      // kept without query or fragment (they can carry tokens or e-mails).
+      const loginUrl = o.loginUrl ? SITES.safeLoginUrl(o.loginUrl) : null;
+      const site = o.site || (o.loginUrl ? SITES.siteOf(o.loginUrl) : o.loginHost ? SITES.siteOf(o.loginHost) : null);
+      const rec = { id, name, label, partition: "persist:rs-sess-" + id, createdAt: new Date().toISOString(), savedAt: null, cookieCount: 0, cookieNames: [], origins: [], uncapturedOrigins: [], loginHost: o.loginHost || null, loginUrl, site, sites: site ? [site] : [], expiredAt: null, check: null };
       const idx = readIndex();
       idx.sessions = idx.sessions.filter((s) => s.id !== id).concat([rec]);
       writeIndex(idx);
       return rec;
     },
-    // Save the cookie/storage export (encrypted) and refresh the metadata.
-    saveExport(id, exp) {
+    // Save the cookie/storage export (encrypted) and refresh the metadata:
+    // the sites it belongs to (cookie domains, the pages the login went
+    // through), never a value. A fresh login clears the expired flag.
+    saveExport(id, exp, info) {
+      const i = info || {};
       const idx = readIndex();
       const rec = idx.sessions.find((s) => s.id === id);
       if (!rec) throw new Error("unknown session " + id);
       Object.assign(rec, metaFromExport(exp));
+      const sites = SITES.sitesOfExport(exp, [rec.loginUrl, i.finalUrl].filter(Boolean));
+      rec.site = SITES.primarySite(rec.loginUrl, i.finalUrl) || rec.site || sites[0] || null;
+      rec.sites = Array.from(new Set([rec.site].concat(sites, rec.sites || []).filter(Boolean))).slice(0, 20);
+      rec.expiredAt = null;
+      if (i.check) rec.check = { verdict: i.check.verdict, reason: i.check.reason, at: new Date().toISOString() };
       if (box.persistent) { ensure(); const f = path.join(dir, id + ".enc"); fs.writeFileSync(f, box.encrypt(JSON.stringify(exp))); try { fs.chmodSync(f, 0o600); } catch (e) {} }
       else memory.set(id, exp);
       writeIndex(idx);
       return rec;
     },
+    rename(id, name) {
+      const n = String(name || "").trim().slice(0, 64);
+      if (!n) throw new Error("empty name");
+      const idx = readIndex();
+      const rec = idx.sessions.find((s) => s.id === id);
+      if (!rec) throw new Error("unknown session " + id);
+      rec.name = n;
+      writeIndex(idx);
+      return rec;
+    },
+    markExpired(id, expired) {
+      const idx = readIndex();
+      const rec = idx.sessions.find((s) => s.id === id);
+      if (!rec) return null;
+      rec.expiredAt = expired ? new Date().toISOString() : null;
+      writeIndex(idx);
+      return rec;
+    },
+    forSite(url) { return SITES.matchSessions(api.list(), url); },
     loadExport(id) {
       if (memory.has(id)) return memory.get(id);
       const f = path.join(dir, id + ".enc");
