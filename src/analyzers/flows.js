@@ -125,6 +125,7 @@ function run(view) {
   return { findings: [], facts: { flows: {
     passes: seqs.map((s) => ({ label: s.label, state: s.state, steps: s.steps.length, soft: s.steps.filter((x) => x.soft).length })),
     reference: ref.label, rows: outRows, extra, dfg: edges, mermaid: mm.join("\n"), differences: diffs, graph,
+    mined: require("./flowmine").mine(seqs.map((s) => s.steps.map((x) => x.sig))),
   } } };
 }
 

@@ -33,6 +33,9 @@ test("record flow: steps on navigation / mark / snapshot, charge guard blocks th
     assert.deepStrictEqual(vias.slice(0, 2), ["start", "navigation"], JSON.stringify(ev.recordSteps));
     assert.ok(vias.includes("mark") && vias.includes("snapshot"), JSON.stringify(ev.recordSteps));
     assert.strictEqual(ev.recordSteps.find((s) => s.via === "mark").label, "after-checkout");
+    // Flow miner (M8 extension): a model of the recorded flow.
+    assert.ok(b.facts.flows && b.facts.flows.mined && b.facts.flows.mined.automaton.states >= 2, JSON.stringify(b.facts.flows && b.facts.flows.mined));
+    assert.match(res.report, /Flow model \(mined from 1 recording/);
     assert.ok(ev.loads.length >= 4, "every step analyzed: " + ev.loads.length);
     assert.ok(ev.chargeGuard.enabled);
     assert.deepStrictEqual(ev.chargeGuard.blocks.map((x) => x.rule), ["stripe.confirm"]);
