@@ -776,7 +776,26 @@ function run(view) {
   const PS = require("../protocols/proto-schema");
   const pbMethods = PS.finish(PB);
   if (PB.truncated) caps.push("protobuf methods (300)");
-  const protobuf = pbMethods.length ? { methods: pbMethods, protoFile: "schema.partial.proto", proto: PS.renderProto(pbMethods, { target: target ? target.host : null }) } : null;
+  // Join to the schema the client code ships (protobuf-es / connect-es / protobuf.js).
+  const pbDesc = PS.joinDescriptors(pbMethods, view.facts && view.facts.static && view.facts.static.protobuf);
+  if (pbDesc.summary) {
+    // Every declared rpc is a code-declared operation (called ones also carry the grpc-path claim).
+    for (const v of pbDesc.idx.svcs.values()) for (const dm of v.methods) g.node("Operation", "grpc:" + v.name + "/" + dm.name, { kind: "grpc", service: v.name }, { signal: "proto-descriptor", w: W.code, direct: false, family: "code-endpoint" }, null);
+    for (const m of pbMethods.filter((x) => x.descriptor)) {
+      const joinClaims = (j) => {
+        if (!j) return;
+        const sn = g.node("Schema", "proto:" + j.message, { kind: "protobuf-message" }, { signal: "proto-descriptor", w: W.code, direct: false, family: "schema" }, null);
+        for (const f of j.fields.filter((x) => x.name).slice(0, 200)) {
+          const fn = g.node("Field", "proto:" + j.message + "." + f.name, { name: f.name, number: f.no, type: f.declared }, f.status === "seen" && !f.contradicted ? { signal: "proto-descriptor+wire", w: W.direct, direct: true, family: "field" } : { signal: "proto-descriptor", w: W.code, direct: false, family: "field" }, null);
+          g.edge("partOf", fn, sn, null, { signal: "proto-descriptor", w: W.code }, null);
+          if (f.contradicted) g.node("Field", "proto:" + j.message + "." + f.name, null, { signal: "proto-wire-type-mismatch", w: W.direct, direct: true, against: true, family: "field" }, null);
+          if (f.nested) joinClaims(f.nested);
+        }
+      };
+      joinClaims(m.requestJoin); joinClaims(m.responseJoin);
+    }
+  }
+  const protobuf = pbMethods.length || pbDesc.summary ? { methods: pbMethods, descriptors: pbDesc.summary, protoFile: "schema.partial.proto", proto: PS.renderProto(pbMethods, { target: target ? target.host : null, descriptors: pbDesc.idx }) } : null;
 
   for (const [id, s] of Object.entries(S)) if (s.budgetExhausted) caps.push("decoder " + id + ": work budget exhausted on " + s.budgetExhausted + " input(s)");
   const out = {

@@ -140,10 +140,18 @@ function protobuf(push, pb) {
   if (!pb) return;
   push("");
   push("  Protobuf / gRPC-web / Connect methods: " + pb.methods.length + " (wire schemas: field numbers and wire types; names are not on the wire) -> " + pb.protoFile);
+  const d = pb.descriptors;
+  if (d) {
+    push("    Schema shipped in the client code (" + list(d.sources, 3) + "): " + d.files.length + " .proto file(s), " + d.messages + " message(s), " + d.enums + " enum(s), " + d.services + " service(s) with " + d.methodsDeclared + " rpc(s)" + (d.files.length ? "  [" + list(d.files, 4) + "]" : ""));
+    push("    Joined to observed calls: " + d.methodsJoined + " method(s); fields seen on the wire " + d.fieldsSeen + ", declared but not seen " + d.fieldsNotSeen + ", on the wire only " + d.wireOnly + (d.contradicted ? ", CONTRADICTED wire types " + d.contradicted : ""));
+  }
   const shape = (t) => (t ? t.fields.slice(0, 10).map((f) => f.no + ":" + (f.message ? "msg{" + f.message.fields.length + "}" : f.type) + (f.repeated ? "[]" : "")).join(",") + (t.fields.length > 10 ? ",+" + (t.fields.length - 10) : "") : "not observed");
   for (const m of pb.methods.slice(0, 30)) {
     push("    * " + (m.kind === "grpc" ? "/" + m.fullService + "/" + m.rpc : m.method + " " + m.host + m.template) + "  " + m.framing.join("/") + "  x" + m.calls + (m.serverStreaming ? "  server-streaming" : "") + (m.compressed ? "  compressed=" + m.compressed + " (not decoded)" : ""));
-    push("        request {" + (m.requestSeen ? shape(m.request) : "not observed") + "}  response {" + (m.responseSeen ? shape(m.response) : "not observed") + "}");
+    if (m.descriptor) {
+      const names = (j) => (j ? j.fields.slice(0, 10).map((f) => (f.name || "field_" + f.no) + "=" + f.no + (f.status === "seen" ? "" : f.status === "not seen" ? "(not seen)" : "(wire only)") + (f.contradicted ? "(CONTRADICTED)" : "")).join(",") + (j.fields.length > 10 ? ",+" + (j.fields.length - 10) : "") : "not observed");
+      push("        " + (m.descriptor.request || "?") + " {" + names(m.requestJoin) + "} -> " + (m.descriptor.response || "?") + " {" + names(m.responseJoin) + "}  [" + m.descriptor.label + ": " + (m.descriptor.how === "declared" ? "the client's service declares this rpc" : "matched by the Request / Response naming convention") + "]");
+    } else push("        request {" + (m.requestSeen ? shape(m.request) : "not observed") + "}  response {" + (m.responseSeen ? shape(m.response) : "not observed") + "}");
   }
 }
 

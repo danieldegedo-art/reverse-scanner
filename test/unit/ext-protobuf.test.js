@@ -118,3 +118,83 @@ test("names: gRPC paths and HTTP operation names", () => {
   assert.strictEqual(PS.grpcName("/api/v1/users"), null);
   assert.strictEqual(PS.httpOpName("POST", "/api/v1/users/{id}/orders"), "PostApiV1UsersByOrders");
 });
+
+// ---- schema recovery from client code + join to the wire ------------------
+const D = require("../../src/protocols/proto-desc");
+const { roomsFileDescriptor, roomsPbJs } = require("../lib/proto-build");
+
+test("client schema: protobuf-es v2 fileDesc, protobuf-es v1, protobuf.js", () => {
+  const v2 = D.extractProtoDescriptors(roomsPbJs());
+  assert.strictEqual(v2.files.length, 1);
+  const f = v2.files[0];
+  assert.deepStrictEqual([f.file, f.pkg, f.syntax], ["acme/chat/v1/rooms.proto", "acme.chat.v1", "proto3"]);
+  const room = f.messages.find((m) => m.name === "acme.chat.v1.Room");
+  assert.deepStrictEqual(room.fields.map((x) => x.name + "=" + x.no + ":" + x.type + (x.oneof ? "@" + x.oneof : "")), ["id=1:string", "name=2:string", "member=3:bool", "owner=4:message", "status=5:enum", "labels=6:message", "public_link=7:string@visibility", "invite_only=8:bool@visibility"]);
+  assert.ok(f.messages.find((m) => m.name === "acme.chat.v1.Room.LabelsEntry").mapEntry);
+  assert.deepStrictEqual(f.enums[0].values.map((x) => x.name), ["ROOM_STATUS_UNSPECIFIED", "ROOM_STATUS_OPEN"]);
+  assert.deepStrictEqual(f.services[0].methods.map((x) => x.name + "(" + x.input + ")"), ["ListRooms(acme.chat.v1.ListRoomsRequest)", "DeleteRoom(acme.chat.v1.DeleteRoomRequest)"]);
+  const v1 = D.extractProtoDescriptors('const R=n.proto3.makeMessageType("acme.chat.v1.Room",()=>[{no:1,name:"id",kind:"scalar",T:9},{no:2,name:"tags",kind:"scalar",T:9,repeated:!0},{no:4,name:"owner",kind:"message",T:O}]);const S={typeName:"acme.chat.v1.RoomService",methods:{listRooms:{name:"ListRooms",I:a,O:b,kind:c.MethodKind.Unary},watch:{name:"Watch",I:a,O:b,kind:c.MethodKind.ServerStreaming}}};');
+  assert.deepStrictEqual(v1.messages[0].fields.map((x) => x.name + ":" + x.type + ":" + x.label), ["id:string:optional", "tags:string:repeated", "owner:message:optional"]);
+  assert.deepStrictEqual(v1.services[0].methods.map((x) => x.name + ":" + x.serverStreaming), ["ListRooms:false", "Watch:true"]);
+  const pj = D.extractProtoDescriptors('var d={nested:{acme:{nested:{Room:{fields:{id:{type:"string",id:1},tags:{rule:"repeated",type:"string",id:2},owner:{type:"Owner",id:4},labels:{keyType:"string",type:"string",id:6}}}}}}};');
+  assert.deepStrictEqual(pj.messages[0].fields.map((x) => x.name + ":" + x.type + ":" + (x.typeName || "")), ["id:string:", "tags:string:", "owner:message:Owner", "labels:map:"]);
+  assert.strictEqual(D.decodeFileDescriptor(Buffer.from("not a descriptor")), null);
+  assert.strictEqual(D.extractProtoDescriptors('x="C' + "A".repeat(60) + '"; fileDesc').files.length, 0, "random base64 is not a descriptor");
+});
+
+test("join: declared names on observed fields, not seen, wire only, contradicted; .proto uses the names", () => {
+  const roomWire = (extra) => Buffer.concat([vStr(1, "r-1"), vStr(2, "Lobby"), vInt(3, 1), vLen(4, Buffer.concat([vStr(1, "Pat"), vInt(2, 9)])), vInt(9, 77)].concat(extra || []));
+  const reqs = [grpcReq("1", "/acme.chat.v1.RoomService/ListRooms", Buffer.concat([vStr(1, "x@y"), vInt(2, 20)]), [Buffer.concat([vLen(1, roomWire()), vLen(1, roomWire()), vStr(2, "next-token")])])];
+  const staticFacts = { protobuf: D.extractProtoDescriptors(roomsPbJs()) };
+  const pr = protocols.run({ bundle: bundleWith(reqs), facts: { static: staticFacts } }).facts.protocols;
+  const pb = pr.protobuf;
+  const m = pb.methods.find((x) => x.rpc === "ListRooms");
+  assert.deepStrictEqual([m.descriptor.how, m.descriptor.label, m.descriptor.request, m.descriptor.response], ["declared", "CONFIRMED", "acme.chat.v1.ListRoomsRequest", "acme.chat.v1.ListRoomsResponse"]);
+  const res = m.responseJoin;
+  assert.deepStrictEqual(res.fields.map((f) => f.name + ":" + f.status), ["rooms:seen", "next_page_token:seen", "total:not seen"]);
+  const room = res.fields[0].nested;
+  assert.strictEqual(room.message, "acme.chat.v1.Room");
+  const st = Object.fromEntries(room.fields.map((f) => [f.name || "field_" + f.no, f.status]));
+  assert.deepStrictEqual(st, { id: "seen", name: "seen", member: "seen", owner: "seen", status: "not seen", labels: "not seen", public_link: "not seen", invite_only: "not seen", field_9: "wire only" });
+  assert.deepStrictEqual(room.fields.find((f) => f.name === "owner").nested.fields.map((f) => f.name + ":" + f.status), ["display_name:seen", "user_id:seen"]);
+  assert.deepStrictEqual([pb.descriptors.methodsJoined, pb.descriptors.wireOnly, pb.descriptors.contradicted], [1, 1, 0]);
+  const proto = pb.proto;
+  assert.match(proto, /service RoomService \{\n  rpc ListRooms \(ListRoomsRequest\) returns \(ListRoomsResponse\);  \/\/ grpc-web, 1 call\(s\)\n  rpc DeleteRoom \(DeleteRoomRequest\) returns \(DeleteRoomResponse\);  \/\/ declared in client code, not called\n\}/);
+  assert.match(proto, /message Room \{[\s\S]*?message Owner \{\n    string display_name = 1;\n    int64 user_id = 2;\n  \}[\s\S]*?string id = 1;\n  string name = 2;\n  bool member = 3;\n  Room\.Owner owner = 4;\n  RoomStatus status = 5;  \/\/ not seen on the wire\n  map<string, string> labels = 6;  \/\/ not seen on the wire\n  oneof visibility \{\n    string public_link = 7;  \/\/ not seen on the wire\n    bool invite_only = 8;  \/\/ not seen on the wire\n  \}\n  int64 field_9 = 9;  \/\/ on the wire, not in the client's descriptor/);
+  assert.match(proto, /enum RoomStatus \{\n  ROOM_STATUS_UNSPECIFIED = 0;\n  ROOM_STATUS_OPEN = 1;\n\}/);
+  assert.match(proto, /message DeleteRoomRequest \{  \/\/ declared in client code; not observed on the wire/);
+  assert.ok(!/LabelsEntry/.test(proto), "map entries print as map<,>");
+  assert.ok(!/message ListRoomsRequest \{\n  int64 field_1/.test(proto), "no synthetic message where the client declares one");
+  for (const v of ["x@y", "Lobby", "Pat", "next-token", "r-1"]) assert.ok(!proto.includes(v) && !JSON.stringify(pr).includes(v), v);
+  // Field claims: seen + declared fields are direct.
+  assert.ok(pr.graph.nodes.some((n) => n.type === "Field" && n.key === "proto:acme.chat.v1.Room.member"));
+  assert.ok(pr.graph.nodes.some((n) => n.type === "Operation" && n.key === "grpc:acme.chat.v1.RoomService/DeleteRoom"));
+  // Contradiction: member declared bool, sent as a string.
+  const bad = [grpcReq("2", "/acme.chat.v1.RoomService/ListRooms", vInt(2, 5), [vLen(1, Buffer.concat([vStr(1, "r"), vStr(3, "yes-text")]))])];
+  const pb2 = protocols.run({ bundle: bundleWith(bad), facts: { static: staticFacts } }).facts.protocols.protobuf;
+  assert.strictEqual(pb2.descriptors.contradicted, 1);
+  assert.match(pb2.proto, /bool member = 3;  \/\/ CONTRADICTED on the wire: seen as string/);
+});
+
+test("join by naming convention when no service is declared (INFERRED)", () => {
+  const staticFacts = { protobuf: { files: [], services: [], messages: [{ name: "shop.v1.GetCartRequest", fields: [{ name: "cart_id", no: 1, type: "string", label: "optional" }], source: "protobuf-es v1" }, { name: "shop.v1.GetCartResponse", fields: [{ name: "items", no: 1, type: "message", label: "repeated" }], source: "protobuf-es v1" }] } };
+  const reqs = [grpcReq("1", "/shop.v1.CartService/GetCart", vStr(1, "c-1"), [vLen(1, vStr(1, "sku"))])];
+  const pb = protocols.run({ bundle: bundleWith(reqs), facts: { static: staticFacts } }).facts.protocols.protobuf;
+  const m = pb.methods[0];
+  assert.deepStrictEqual([m.descriptor.how, m.descriptor.label], ["naming convention", "INFERRED"]);
+  assert.match(pb.proto, /rpc GetCart \(GetCartRequest\) returns \(GetCartResponse\);  \/\/ grpc-web, 1 call\(s\), joined to the client schema by naming convention \(INFERRED\)/);
+  assert.match(pb.proto, /repeated bytes items = 1;  \/\/ its message type was not resolved from the code/);
+});
+
+test("schema recovery is bounded on hostile or huge scripts", () => {
+  let big = "";
+  for (let i = 0; i < 30000; i++) big += "var a" + i + "=\"Cg" + "x".repeat(40) + i + "\";";
+  big += roomsPbJs();
+  let t0 = Date.now();
+  assert.strictEqual(D.extractProtoDescriptors(big).files.length, 1, "decoy base64 strings do not hide the real descriptor");
+  assert.ok(Date.now() - t0 < 1000);
+  t0 = Date.now();
+  D.extractProtoDescriptors("var q={id:1};" + "A:{fields:{".repeat(20000));
+  D.extractProtoDescriptors("newFieldList " + "x.typeName=\"a.B\",y=newFieldList([".repeat(10000));
+  assert.ok(Date.now() - t0 < 1000, "unbalanced openers stay linear");
+});

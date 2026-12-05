@@ -12,6 +12,7 @@
 
 const { html, json, send, wsAccept } = require("../server");
 const { makeCanaries } = require("../../lib/canary");
+const { roomsPbJs } = require("../../lib/proto-build");
 
 const C = makeCanaries("m4rt");
 const ACTION_ID = "7f3a9c0b1d2e3f405162738495a6b7c8d9e0f1a2";
@@ -26,10 +27,11 @@ const TRUTH = {
   postgrest: { tables: ["messages"], embeds: ["profiles"], fk: "messages_author_id_fkey", total: 57, rpc: "search_messages", rejected: "secret_flag", filters: ["room_id.eq"] },
   trpc: { "room.list": "query", "user.me": "query", "message.send": "mutation" },
   next: { action: ACTION_ID, route: "/rooms/{roomId}", component: "LikeButton" },
-  grpc: { service: "acme.chat.v1.RoomService", rpc: "ListRooms", request: [[1, "string"], [2, "int64"]], room: [[1, "string"], [2, "string"], [3, "bool"], [4, "message"]] },
+  grpc: { service: "acme.chat.v1.RoomService", rpc: "ListRooms", request: [[1, "string"], [2, "int64"]], room: [[1, "string"], [2, "string"], [3, "bool"], [4, "message"]],
+    declared: { request: ["owner_email:seen", "page_size:seen"], response: ["rooms:seen", "next_page_token:seen", "total:not seen"] } },
 };
 
-const page = `<!doctype html><html><head><title>Realtime bench</title></head><body><h1>Realtime bench</h1>
+const page = `<!doctype html><html><head><title>Realtime bench</title><script src="/static/rooms_pb.js"></script></head><body><h1>Realtime bench</h1>
 <script>
 (async () => {
   const seed = await (await fetch("/seed.json")).json();
@@ -141,6 +143,8 @@ module.exports = {
     }
     if (p === "/api/chat") return aiStream(res);
     if (p === "/acme.chat.v1.RoomService/ListRooms" && req.method === "POST") return grpcRooms(res);
+    // protobuf-es v2 generated module: the schema as fileDesc("<base64>").
+    if (p === "/static/rooms_pb.js") return send(res, 200, "application/javascript", roomsPbJs(), { "cache-control": "public, max-age=600" });
     return json(res, { error: "not found" }, 404);
   },
 };

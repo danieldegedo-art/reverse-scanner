@@ -360,6 +360,8 @@ function extract(src, tok, opts) {
   out.manifest = bundleManifest(text, o);
   // Client-side validation rules (zod / yup / Joi chains): field names + rule kinds.
   try { out.validation = require("./validation").extractValidation(src); } catch (e) { out.validation = []; }
+  // Protobuf schemas shipped by generated client code (protobuf-es / connect-es / protobuf.js).
+  try { const pd = require("../../protocols/proto-desc").extractProtoDescriptors(src); if (pd.files.length || pd.messages.length || pd.services.length) out.protobuf = pd; } catch (e) { /* best effort */ }
   return out;
 }
 

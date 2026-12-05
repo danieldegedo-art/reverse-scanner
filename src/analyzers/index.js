@@ -53,7 +53,7 @@ const ANALYZERS_DECL = [
   { id: "infra", version: 1, inputs: ["api"], outputs: ["infra"], run: (view) => require("./infra").run(view) },
   { id: "datamodel", version: 1, inputs: ["api"], outputs: ["datamodel"], run: (view) => require("./datamodel").run(view) },
   { id: "jsintel", version: 1, inputs: [], outputs: ["jsintel"], run: (view) => require("./jsintel").run(view) },
-  { id: "protocols", version: 1, inputs: [], outputs: ["protocols"], run: (view) => require("./protocols").run(view) },
+  { id: "protocols", version: 1, inputs: ["static"], outputs: ["protocols"], run: (view) => require("./protocols").run(view) },
   { id: "bkg", version: 1, inputs: ["static", "paywall", "posture", "summary", "loginVerdicts"].concat(GRAPH_SOURCES), outputs: ["bkg"], run: (view) => require("./bkg").run(view, GRAPH_SOURCES) },
 ];
 

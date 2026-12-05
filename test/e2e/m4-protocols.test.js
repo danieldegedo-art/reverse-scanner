@@ -130,6 +130,12 @@ test("M4 realtime bench: Socket.IO + Supabase map, AsyncAPI, PostgREST, tRPC, se
     assert.ok(rooms && rooms.repeated && rooms.message, JSON.stringify(gm.response));
     assert.deepStrictEqual(rooms.message.fields.map((f) => [f.no, f.message ? "message" : f.type]), T.grpc.room);
     assert.match(pb.proto, /rpc ListRooms \(ListRoomsRequest\) returns \(ListRoomsResponse\);/);
+    // Joined to the schema the page's generated client ships (fileDesc).
+    assert.ok(gm.descriptor && gm.descriptor.how === "declared", JSON.stringify(gm.descriptor) + " " + JSON.stringify(pb.descriptors));
+    assert.deepStrictEqual(gm.requestJoin.fields.map((f) => f.name + ":" + f.status), T.grpc.declared.request);
+    assert.deepStrictEqual(gm.responseJoin.fields.map((f) => f.name + ":" + f.status), T.grpc.declared.response);
+    assert.match(pb.proto, /string owner_email = 1;/);
+    assert.match(pb.proto, /rpc DeleteRoom \(DeleteRoomRequest\) returns \(DeleteRoomResponse\);  \/\/ declared in client code, not called/);
     assert.ok(require("fs").existsSync(require("path").join(res.scanDir, "schema.partial.proto")), "schema.partial.proto written");
     assert.match(res.report, /Protobuf \/ gRPC-web \/ Connect methods: /);
     assert.match(res.report, /Real-time capability map/);
