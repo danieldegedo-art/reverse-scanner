@@ -43,6 +43,13 @@ function buildCycloneDx(bundle, opts) {
     if (seen.has(ref)) continue; seen.add(ref);
     components.push({ type: t.attrs && t.attrs.layer === "frontend" ? "framework" : "platform", "bom-ref": ref, name: t.attrs && t.attrs.name ? t.attrs.name : t.key, version: (t.attrs && t.attrs.version) || undefined, properties: [{ name: "rs:label", value: t.label }, { name: "rs:layer", value: (t.attrs && t.attrs.layer) || "unknown" }], evidence: { identity: [{ field: "name", confidence: CONF[t.label] || 0.3, methods: [{ technique: "other", confidence: CONF[t.label] || 0.3, value: "knowledge-graph claim fusion" }] }] } });
   }
+  // WebAssembly modules the page loaded (hash, toolchain, languages).
+  for (const m of ((b.facts && b.facts.wasm && b.facts.wasm.modules) || []).slice(0, 50)) {
+    const ref = "wasm:" + (m.sha256 || m.key);
+    if (seen.has(ref)) continue; seen.add(ref);
+    const name = (m.url && m.url.split("/").pop()) || "module.wasm";
+    components.push({ type: "file", "bom-ref": ref, name, hashes: m.sha256 ? [{ alg: "SHA-256", content: m.sha256 }] : undefined, properties: [{ name: "rs:kind", value: "webassembly " + (m.kind || "module") }, { name: "rs:url", value: m.url || "" }, { name: "rs:size", value: String(m.size || 0) }].concat(m.toolchains.map((t) => ({ name: "rs:toolchain", value: t })), m.languages.map((l) => ({ name: "rs:language", value: l })), m.libraries.map((l) => ({ name: "rs:embedded-library", value: l.name }))) });
+  }
   // SaaS BOM: vendors, then third-party hosts grouped by registrable domain.
   const opsByHost = {};
   for (const op of (b.facts && b.facts.api && b.facts.api.operations) || []) if (!op.firstParty) opsByHost[op.host] = (opsByHost[op.host] || 0) + 1;

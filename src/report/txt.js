@@ -475,6 +475,7 @@ function buildReportModel(data) {
   require("./pricing-section").renderPricingSection(push, data.pricing);
   require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
   require("./jsintel-section").render(push, data.jsintel); // v3 M5
+  require("./wasm-section").render(push, data.wasm);
   require("./protocol-section").renderProtocols(push, data.protocols);
   require("./infra-section").renderInfra(section, push, data.infra);
 

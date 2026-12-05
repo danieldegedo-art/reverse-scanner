@@ -459,6 +459,7 @@ function run(view) {
   const TR = new Map(), JR = new Map(), FS = new Map();
   const NX = { flight: { responses: 0, rows: 0, errors: 0, serverRefs: 0, textBytes: 0, components: new Map(), routes: new Set(), actionResults: 0, parseErrors: 0, truncated: 0 }, actions: new Map(), routerRoutes: new Set(), rscRequests: 0, prefetches: 0 };
   const AI = new Map();
+  const PB = require("../protocols/proto-schema").createAgg();
   let requestsSeen = 0, requestsDecoded = 0, channelsDecoded = 0;
   const caps = [];
 
@@ -502,6 +503,20 @@ function run(view) {
       if (hdr["next-router-prefetch"] === "1") NX.prefetches++;
       if (!recs.length) continue;
       requestsDecoded++;
+
+      // ---- Protobuf (gRPC-web / Connect / application/x-protobuf): wire schemas per method.
+      if (recs.some((x) => x.kind === "protobuf.message")) {
+        const pm = require("../protocols/proto-schema").addRequest(PB, { records: recs, method, host: u.host.toLowerCase(), pathname: u.pathname, template: templatePath(u.pathname), status: r.status || null, pass: p.label });
+        if (pm) {
+          const proto = pm.framing.has("connect-stream") || (pm.kind === "grpc" && pm.framing.has("protobuf")) ? "connect" : Array.from(pm.framing).some((f) => /grpc/.test(f)) ? "grpc-web" : "protobuf";
+          const opEp = g.node("Endpoint", endpointKey(method, r.url, pm.kind === "grpc" ? pm.rpc : undefined), { method, host: u.host.toLowerCase(), template: templatePath(u.pathname), operation: pm.kind === "grpc" ? pm.rpc : undefined, protocol: proto }, { signal: "protobuf-body", w: W.direct, direct: true, family: "endpoint" }, ref);
+          if (pm.kind === "grpc") {
+            const op = g.node("Operation", "grpc:" + pm.fullService + "/" + pm.rpc, { kind: "grpc", service: pm.fullService }, { signal: "grpc-path", w: W.direct, direct: true, family: "operation" }, ref);
+            g.edge("partOf", op, opEp, null, { signal: "grpc-path", w: W.direct, direct: true }, ref);
+          }
+          g.node("Technology", proto === "connect" ? "Connect RPC" : proto === "grpc-web" ? "gRPC-Web" : "Protocol Buffers", { layer: "backend" }, { signal: "protobuf-body", w: W.direct, direct: true }, ref);
+        }
+      }
 
       // ---- GraphQL: pair operations with responses by batch index.
       const gops = recs.filter((x) => x.kind === "graphql.operation");
@@ -758,12 +773,17 @@ function run(view) {
 
   const ai = AI.size ? Array.from(AI.values()).map((a) => ({ endpoint: a.endpoint, providers: arr(a.providers), streams: a.streams, frames: a.frames, models: arr(a.models, 20), tools: Array.from(a.tools.values()).map((t) => ({ name: t.name, calls: t.calls, argKeys: arr(t.argKeys, 30) })), text: { deltas: a.deltas, chars: a.chars }, reasoning: a.reasoning || undefined, finish: arr(a.finish), structural: a.structural, sdkHeader: a.sdkHeader || undefined, passes: arr(a.passes) })) : null;
 
+  const PS = require("../protocols/proto-schema");
+  const pbMethods = PS.finish(PB);
+  if (PB.truncated) caps.push("protobuf methods (300)");
+  const protobuf = pbMethods.length ? { methods: pbMethods, protoFile: "schema.partial.proto", proto: PS.renderProto(pbMethods, { target: target ? target.host : null }) } : null;
+
   for (const [id, s] of Object.entries(S)) if (s.budgetExhausted) caps.push("decoder " + id + ": work budget exhausted on " + s.budgetExhausted + " input(s)");
   const out = {
     version: 1,
     stats: { requests: requestsSeen, requestsDecoded, channelsDecoded, decoders: S },
     caps: Array.from(new Set(caps)),
-    graphql, realtime, baas, next, ai,
+    graphql, realtime, baas, next, ai, protobuf,
     graph: g.toJSON(),
   };
   return { findings: [], facts: { protocols: out } };

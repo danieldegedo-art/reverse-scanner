@@ -18,8 +18,8 @@ function renderProtocols(push, pr) {
   const st = pr.stats || {};
   const dec = Object.entries(st.decoders || {});
   push("  Decoders: " + (dec.length ? dec.map(([id, s]) => id + " " + (s.inputs || 0) + " body(ies)" + (s.frames ? "/" + s.frames + " frame(s)" : "") + " -> " + (s.records || 0) + " record(s)" + (s.errors ? " [" + s.errors + " error(s)]" : "")).join("; ") : "none matched") + "  (requests decoded " + (st.requestsDecoded || 0) + "/" + (st.requests || 0) + ", channels decoded " + (st.channelsDecoded || 0) + ")");
-  if (!pr.graphql && !pr.realtime && !pr.baas && !pr.next && !pr.ai) {
-    push("    No GraphQL, real-time framing, PostgREST / tRPC / JSON-RPC / Firestore, RSC or AI-stream traffic was recognised in the captured bodies and frames.");
+  if (!pr.graphql && !pr.realtime && !pr.baas && !pr.next && !pr.ai && !pr.protobuf) {
+    push("    No GraphQL, real-time framing, PostgREST / tRPC / JSON-RPC / Firestore, RSC, AI-stream or protobuf / gRPC-web traffic was recognised in the captured bodies and frames.");
     push("    (NOT DETERMINED for traffic whose bodies were not captured.)");
   }
   graphql(push, pr.graphql);
@@ -27,6 +27,7 @@ function renderProtocols(push, pr) {
   baas(push, pr.baas);
   next(push, pr.next);
   ai(push, pr.ai);
+  protobuf(push, pr.protobuf);
   if ((pr.caps || []).length) push("  Caps hit (output truncated): " + pr.caps.join("; "));
 }
 
@@ -132,6 +133,17 @@ function ai(push, a) {
   for (const e of a.slice(0, 20)) {
     push("    * " + e.endpoint + "  format=" + list(e.providers, 3) + "  streams=" + e.streams + (e.models.length ? "  models=" + list(e.models, 5) : "") + "  text=" + e.text.chars + " chars/" + e.text.deltas + " deltas" + (e.finish.length ? "  finish=" + list(e.finish, 4) : "") + (e.structural ? "" : "  (single frame type: INFERRED)"));
     if (e.tools.length) push("        tools: " + list(e.tools.map((t) => t.name + "(" + list(t.argKeys, 6) + ") x" + t.calls), 10));
+  }
+}
+
+function protobuf(push, pb) {
+  if (!pb) return;
+  push("");
+  push("  Protobuf / gRPC-web / Connect methods: " + pb.methods.length + " (wire schemas: field numbers and wire types; names are not on the wire) -> " + pb.protoFile);
+  const shape = (t) => (t ? t.fields.slice(0, 10).map((f) => f.no + ":" + (f.message ? "msg{" + f.message.fields.length + "}" : f.type) + (f.repeated ? "[]" : "")).join(",") + (t.fields.length > 10 ? ",+" + (t.fields.length - 10) : "") : "not observed");
+  for (const m of pb.methods.slice(0, 30)) {
+    push("    * " + (m.kind === "grpc" ? "/" + m.fullService + "/" + m.rpc : m.method + " " + m.host + m.template) + "  " + m.framing.join("/") + "  x" + m.calls + (m.serverStreaming ? "  server-streaming" : "") + (m.compressed ? "  compressed=" + m.compressed + " (not decoded)" : ""));
+    push("        request {" + (m.requestSeen ? shape(m.request) : "not observed") + "}  response {" + (m.responseSeen ? shape(m.response) : "not observed") + "}");
   }
 }
 

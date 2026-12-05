@@ -120,6 +120,18 @@ test("M4 realtime bench: Socket.IO + Supabase map, AsyncAPI, PostgREST, tRPC, se
     assert.ok(pr.next.actions.some((a) => a.id === T.next.action), JSON.stringify(pr.next));
     assert.ok(pr.next.routerRoutes.includes(T.next.route), JSON.stringify(pr.next.routerRoutes));
     assert.ok(pr.next.flight && pr.next.flight.components.some((c) => c.name === T.next.component && c.routes.includes(T.next.route)), JSON.stringify(pr.next.flight));
+    // gRPC-web: wire schemas of request and response, and the partial .proto.
+    const pb = pr.protobuf;
+    assert.ok(pb, "facts.protocols.protobuf: " + JSON.stringify(pr.stats));
+    const gm = pb.methods.find((m) => m.fullService === T.grpc.service && m.rpc === T.grpc.rpc);
+    assert.ok(gm && gm.requestSeen && gm.responseSeen, JSON.stringify(pb.methods.map((m) => [m.key, m.requestSeen, m.responseSeen])));
+    assert.deepStrictEqual(gm.request.fields.map((f) => [f.no, f.type]), T.grpc.request);
+    const rooms = gm.response.fields.find((f) => f.no === 1);
+    assert.ok(rooms && rooms.repeated && rooms.message, JSON.stringify(gm.response));
+    assert.deepStrictEqual(rooms.message.fields.map((f) => [f.no, f.message ? "message" : f.type]), T.grpc.room);
+    assert.match(pb.proto, /rpc ListRooms \(ListRoomsRequest\) returns \(ListRoomsResponse\);/);
+    assert.ok(require("fs").existsSync(require("path").join(res.scanDir, "schema.partial.proto")), "schema.partial.proto written");
+    assert.match(res.report, /Protobuf \/ gRPC-web \/ Connect methods: /);
     assert.match(res.report, /Real-time capability map/);
     assert.match(res.report, /PostgREST \/ Supabase/);
     assert.deepStrictEqual(valueFree(res, rtSite.CANARIES), []);

@@ -33,11 +33,17 @@ how its backend works, and says how sure it is of every statement
   (public, personalized, login, plan / role, server redaction, client-side
   only, inconsistent), bot-management / WAF / CAPTCHA / rate-limit posture,
   and multi-session Record Flow aligned step by step.
+- **Binary protocols and modules**: gRPC-web / Connect / `application/x-protobuf`
+  bodies decoded to wire schemas (field numbers, wire types, nesting,
+  streaming; field names never travel on the wire), and WebAssembly modules
+  parsed for their JS interface, memory, toolchain (wasm-bindgen, Emscripten,
+  Go, TinyGo, AssemblyScript, WASI, .NET), languages and embedded libraries.
 - **Outputs**: `atlas.html` (an offline, CSP-locked explorer with an "Ask"
   box answering questions deterministically), OpenAPI 3.1, `.d.ts`, Postman,
-  AsyncAPI 3.0, GraphQL SDL, Mermaid ERD and DBML, CycloneDX 1.7 (libraries +
-  third-party services), the knowledge graph, a change radar against the
-  previous scan, and a disclosure draft the tool never sends.
+  AsyncAPI 3.0, GraphQL SDL, a partial `.proto`, Mermaid ERD and DBML,
+  CycloneDX 1.7 (libraries, WebAssembly modules + third-party services), the
+  knowledge graph, a change radar against the previous scan, and a disclosure
+  draft the tool never sends.
 
 Opt-in digital twin: `npm run twin -- <scanDir>` serves the decoded API on
 127.0.0.1 with synthesized responses only (it never contacts the real site),

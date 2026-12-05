@@ -27,7 +27,7 @@ const posture = require("./posture");
 // Fact namespaces whose `.graph` (nodes / edges / attrs with claims) the
 // knowledge-graph builder ingests. A decoder analyzer adds its output name
 // here and its entry to ANALYZERS_DECL; it never edits the builder.
-const GRAPH_SOURCES = ["api", "authz", "botwall", "flows", "infra", "datamodel", "jsintel", "protocols", "provenance", "experiments", "pricing"];
+const GRAPH_SOURCES = ["api", "authz", "botwall", "flows", "infra", "datamodel", "jsintel", "protocols", "provenance", "experiments", "pricing", "wasm"];
 
 const ANALYZERS_DECL = [
   { id: "auth-context", version: 1, inputs: [], outputs: ["authContext"], run: auth.run },
@@ -46,6 +46,7 @@ const ANALYZERS_DECL = [
   { id: "experiments", version: 1, inputs: ["static"], outputs: ["experiments"], run: (view) => require("./experiments").run(view) },
   { id: "pricing", version: 1, inputs: [], outputs: ["pricing"], run: (view) => require("./pricing").run(view) },
   { id: "meter", version: 1, inputs: ["paywall"], outputs: ["meter"], run: (view) => require("./meter").run(view) },
+  { id: "wasm", version: 1, inputs: [], outputs: ["wasm"], run: (view) => require("./wasm").run(view) },
   { id: "validation", version: 1, inputs: ["static", "api"], outputs: ["validation"], run: (view) => require("./validation").run(view) },
   { id: "tiers", version: 1, inputs: ["authz", "experiments", "meter", "pricing"], outputs: ["tiers"], run: (view) => require("./tiers").run(view) },
   { id: "decoded", version: 1, inputs: ["api", "bkg", "paywall", "authz", "botwall", "provenance", "experiments", "pricing", "meter", "tiers"], outputs: ["decoded"], run: (view) => require("./decoded").run(view) },

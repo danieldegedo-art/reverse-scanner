@@ -182,6 +182,7 @@ function createNetworkCollector() {
           if (p.inlineMap) rec.inlineMap = p.inlineMap;
           if (p.content) rec.content = p.content;
           if (p.static) rec.static = p.static;
+          if (p.wasm) rec.wasm = p.wasm;
           if (p.pii) rec.pii = p.pii;
           if (p.errors) rec.errorDisclosure = p.errors;
           if (p.jsonp) rec.jsonp = true;

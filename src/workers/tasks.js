@@ -160,6 +160,7 @@ function runTask(t) {
     const stats = {};
     return { hits: secrets.scanText(text, t.label, { kind: t.kind || "none", stats }), stats };
   }
+  if (t.op === "shape" && t.b64) return { shape: null, decoded: decodeWith(t, null, Buffer.from(String(t.b64), "base64"), "request") };
   if (t.op === "shape") return { shape: jsonShape(text, t.fpKey), decoded: decodeWith(t, text, null, "request") };
   if (t.op === "frames") return { decoded: protocols.decodeFrames(t.frames || [], { url: t.url || "", wsProtocol: t.wsProtocol || null, mime: t.mime || "" }, { fpKey: t.fpKey || null, state: t.state || {} }), state: t.state || {} };
   if (t.op === "blocks") {
@@ -227,7 +228,11 @@ function runBodyUncached(t, text, buf, code, h) {
     if (js.static.manifest) out.memChunks = { publicPath: js.static.manifest.publicPath, chunks: js.static.manifest.chunks.slice(), manifests: js.static.manifest.manifests.slice() };
   }
   if (isJson) { out.topKeys = topLevelKeys(text); const js = jsonShape(text, t.fpKey, { idVolume: !!t.idVolume }); if (js) out.shape = js; }
-  if (!isJs && !isCss) { try { const d = decodeWith(t, text, buf, "response"); if (d) out.decoded = d; } catch (e) { out.decoded = { records: [], stats: { registry: { error: String(e && e.message || e).slice(0, 120) } } }; } }
+  // WebAssembly modules: structure, imports / exports, toolchain (value-free).
+  if (buf && (/wasm/i.test(t.mime || "") || /\.wasm(\?|$)/i.test(t.url || ""))) {
+    try { const w = require("../analyzers/wasm-parse").parse(buf); if (w.ok) out.wasm = Object.assign(w, { bodyTruncated: !!t.truncated }); } catch (e) { out.wasm = { ok: false, error: String(e && e.message || e).slice(0, 120) }; }
+  }
+  if (!isJs && !isCss && !out.wasm) { try { const d = decodeWith(t, text, buf, "response"); if (d) out.decoded = d; } catch (e) { out.decoded = { records: [], stats: { registry: { error: String(e && e.message || e).slice(0, 120) } } }; } }
   if (isJs || isCss) {
     const ref = findSourceMapRef(text, isCss ? "css" : "js");
     if (ref && ref.startsWith("data:")) {

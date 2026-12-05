@@ -54,6 +54,8 @@ const TEXT_MIME = /(javascript|json|html|xml|css|text\/|ecmascript|graphql|x-com
 // Binary API payloads (protobuf / gRPC-web / Connect / MessagePack / CBOR /
 // multipart). Captured as bytes for hashing and size now; the protocol
 // decoders (v3 M4) consume them in memory. Never stored.
+const WASM_MIME = /application\/wasm/i;
+const isWasmRec = (rec) => WASM_MIME.test(rec.mimeType || "") || (/\.wasm(\?|$)/i.test(rec.url || "") && /^(application\/octet-stream|binary\/octet-stream|)$/i.test(rec.mimeType || ""));
 const BIN_API_MIME = /(grpc|protobuf|x-protobuf|\/proto\b|msgpack|cbor|bson|avro|thrift|x-java-serialized|hessian|multipart\/mixed|x-gwt-rpc|connect\+proto)/i;
 // Streaming responses read chunk by chunk with Network.streamResourceContent.
 const STREAM_MIME = /(text\/event-stream|x-ndjson|application\/jsonl|application\/json-seq|text\/x-component|multipart\/mixed|grpc-web)/i;
@@ -152,7 +154,7 @@ async function runPass(ctx, spec) {
   // Body budget: code (script / stylesheet) may use at most 40% of the bytes
   // and of the body count, so late API responses are not starved by bundles.
   const budget = { codeBytes: 0, codeCount: 0 };
-  const isCodeBody = (rec) => /^(script|stylesheet)$/.test(rec.resourceType || "") || /(javascript|ecmascript|css)/i.test(rec.mimeType || "");
+  const isCodeBody = (rec) => /^(script|stylesheet)$/.test(rec.resourceType || "") || /(javascript|ecmascript|css)/i.test(rec.mimeType || "") || isWasmRec(rec);
   const childWindows = [];
 
   const keyOf = (sid, requestId) => (sid ? sid + "|" + requestId : requestId);
@@ -262,7 +264,7 @@ async function runPass(ctx, spec) {
     if (!rec.status && via === "loadingFinished") { bs.deferred = true; bodyState.set(rec.requestId, bs); return; }
     const mark = () => { bs.queued = true; bodyState.set(rec.requestId, bs); };
     if (!rec.status || rec.status === 204 || rec.status === 304 || (rec.status >= 300 && rec.status < 400)) { mark(); return bodyEvent(rec, "skippedNoBody", "no body"); }
-    if (!TEXT_MIME.test(rec.mimeType || "") && !BIN_API_MIME.test(rec.mimeType || "")) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
+    if (!TEXT_MIME.test(rec.mimeType || "") && !BIN_API_MIME.test(rec.mimeType || "") && !isWasmRec(rec)) { mark(); return bodyEvent(rec, "skippedType", "not text (" + (rec.mimeType || "?") + ")"); }
     const code = isCodeBody(rec);
     if (totalBodyBytes >= caps.maxTotalBodyBytesPerPass || bodiesQueued >= caps.maxBodiesPerPass) { mark(); capHit("bodies per pass", caps.maxBodiesPerPass + " bodies / " + caps.maxTotalBodyBytesPerPass + " bytes"); return bodyEvent(rec, "skippedCap", "skipped (pass cap)"); }
     if (code && (budget.codeBytes >= caps.maxTotalBodyBytesPerPass * 0.4 || budget.codeCount >= Math.ceil(caps.maxBodiesPerPass * 0.4))) { mark(); capHit("code bodies (40% share)", "40% of the body budget"); return bodyEvent(rec, "skippedCap", "skipped (code share of the body budget reached; 60% is reserved for API responses)"); }
@@ -313,7 +315,7 @@ async function runPass(ctx, spec) {
       bodyEvent(rec, "captured", (truncated ? "captured (truncated)" : "captured") + (via === "sweep" ? " (late, via " + source + ")" : /stream/.test(source) ? " (streamed)" : ""), {
         via, truncated, sha256: r.sha256 || null, sri384: r.sri384 || null, hmac: r.hmac || null, hashBasis: r.hashBasis || null, size: r.size, stored: !!r.stored, storeSkipped: r.storeSkipped || null, topKeys: r.topKeys || [],
         shape: r.shape || null, decoded: r.decoded || null, sourceMapRef: mapRef, inlineMap: r.inlineMap ? Object.assign({}, r.inlineMap, { static: r.inlineMap.static ? redactStatic(r.inlineMap.static) : null }) : null, hitCount: (r.hits || []).length, content: r.content || null,
-        static: r.static && !r.static.error ? redactStatic(r.static) : null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
+        static: r.static && !r.static.error ? redactStatic(r.static) : null, wasm: r.wasm || null, pii: r.pii || null, errors: r.errors || null, jsonp: !!r.jsonp, secretStats: r.secretStats && (r.secretStats.suppressed || r.secretStats.partial || r.secretStats.obfuscator) ? r.secretStats : null,
       });
       if (r.hits && r.hits.length) emit("rs.secrets", { source: "[" + label + "] " + rec.url, requestId: rec.requestId, hits: r.hits.map((h) => Object.assign(h, { pass: label })) });
     })().catch((e) => bodyEvent(rec, "failed", "error: " + e.message, { via })));
@@ -374,6 +376,17 @@ async function runPass(ctx, spec) {
       rawMethod.set(k, params.request.method || "GET");
       if (urlNeedsSecretScan(params.request.url)) scanForSecrets(String(params.request.url).slice(0, MAX_URL_SCAN), "[" + label + "] request URL: " + redactUrl(params.request.url), "url");
       if (params.request.postData && /json/i.test(JSON.stringify(params.request.headers || {}))) requestShape(k, params.request.postData, sid);
+      else if (params.request.postData != null || (params.request.postDataEntries || []).length) {
+        // Inline protobuf / gRPC-web / Connect body: the exact bytes come from
+        // postDataEntries (base64); postData is Chromium's UTF-8 rendering.
+        const h = params.request.headers || {};
+        const ct = String(h["Content-Type"] || h["content-type"] || "");
+        if (/grpc|protobuf|\/proto\b|connect\+proto/i.test(ct)) {
+          const ents = (params.request.postDataEntries || []).filter((e) => e && typeof e.bytes === "string");
+          const bytes = ents.length ? Buffer.concat(ents.map((e) => Buffer.from(e.bytes, "base64"))) : Buffer.from(String(params.request.postData), "utf-8");
+          if (!params.redirectResponse) requestProto(k, bytes, ct, sid);
+        }
+      }
       if (params.request.postData) scanForSecrets(params.request.postData, "[" + label + "] request body: " + (params.request.method || "POST") + " " + redactUrl(params.request.url), /json/i.test(JSON.stringify(params.request.headers || {})) ? "json" : "url");
       // Value provenance (v3 M8): keyed fingerprints of what this request
       // sends back (path / query values, anti-CSRF headers) and of what a
@@ -465,6 +478,11 @@ async function runPass(ctx, spec) {
     pending.push(ctx.pool.run({ op: "shape", text: String(text), fpKey: ctx.runKey, url: rawUrl.get(key) || "", method: rawMethod.get(key) || "POST", mime: "application/json" }).then((r) => { if (r && (r.shape || r.decoded)) emit("rs.reqShape", { requestId: key, shape: r.shape || null, decoded: r.decoded || null }, sidExtra(sid)); }));
   }
 
+  function requestProto(key, bytes, mime, sid) {
+    if (bytes.length > 4 * 1024 * 1024) return;
+    pending.push(ctx.pool.run({ op: "shape", b64: bytes.toString("base64"), fpKey: ctx.runKey, url: rawUrl.get(key) || "", method: rawMethod.get(key) || "POST", mime }).then((r) => { if (r && r.decoded) emit("rs.reqShape", { requestId: key, shape: null, decoded: r.decoded }, sidExtra(sid)); }));
+  }
+
   function fetchPostData(mux, sid, cdpSid, requestId, req) {
     pending.push((async () => {
       const r = await mux.send("Network.getRequestPostData", { requestId }, { sessionId: cdpSid, timeoutMs: 5000 });
@@ -476,6 +494,8 @@ async function runPass(ctx, spec) {
       const pk = bytes && !/(json|x-www-form-urlencoded|text\/)/i.test(String(ct || "")) ? { keys: [], bodyType: "binary" } : extractPostKeys(text, ct);
       emit("rs.postData", { requestId: keyOf(sid, requestId), ok: true, length: bytes ? bytes.length : text.length, keys: pk.keys, bodyType: pk.bodyType, binary: !!bytes }, sidExtra(sid));
       if (!bytes && /json/i.test(String(ct || ""))) requestShape(keyOf(sid, requestId), text, sid);
+      // Protobuf / gRPC-web / Connect request bodies: wire schema only (value-free).
+      else if (/grpc|protobuf|\/proto\b|connect\+proto/i.test(String(ct || ""))) requestProto(keyOf(sid, requestId), bytes || Buffer.from(text, "utf-8"), String(ct), sid);
       scanForSecrets(text, "[" + label + "] request body: " + (req.method || "POST") + " " + redactUrl(req.url), /json/i.test(String(ct || "")) ? "json" : "url");
     })());
   }

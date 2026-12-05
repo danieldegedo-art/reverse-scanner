@@ -5,7 +5,8 @@
 // postgres_changes subscription and change event, a Vercel AI SDK v5 SSE
 // chat stream with a tool call, PostgREST reads (select + embed + filters +
 // Content-Range), an rpc call and a rejected column, a tRPC batch query and
-// mutation, and a Next.js server action / RSC Flight response. Personal-
+// mutation, a gRPC-web call (binary protobuf), and a Next.js server
+// action / RSC Flight response. Personal-
 // looking values (CANARIES) travel only at runtime; none may reach decoder
 // records, facts.protocols or the report.
 
@@ -25,6 +26,7 @@ const TRUTH = {
   postgrest: { tables: ["messages"], embeds: ["profiles"], fk: "messages_author_id_fkey", total: 57, rpc: "search_messages", rejected: "secret_flag", filters: ["room_id.eq"] },
   trpc: { "room.list": "query", "user.me": "query", "message.send": "mutation" },
   next: { action: ACTION_ID, route: "/rooms/{roomId}", component: "LikeButton" },
+  grpc: { service: "acme.chat.v1.RoomService", rpc: "ListRooms", request: [[1, "string"], [2, "int64"]], room: [[1, "string"], [2, "string"], [3, "bool"], [4, "message"]] },
 };
 
 const page = `<!doctype html><html><head><title>Realtime bench</title></head><body><h1>Realtime bench</h1>
@@ -53,6 +55,13 @@ const page = `<!doctype html><html><head><title>Realtime bench</title></head><bo
   // tRPC batch query + mutation
   await fetch("/api/trpc/room.list,user.me?batch=1&input=" + encodeURIComponent(JSON.stringify({ 0: { json: { owner: seed.email } }, 1: { json: null, meta: { values: ["undefined"] } } })));
   await fetch("/api/trpc/message.send", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ json: { room: seed.room, text: seed.text } }) });
+  // gRPC-web: binary protobuf in 5-byte frames (request and response)
+  const enc = new TextEncoder();
+  const vi = (n) => { const o = []; do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return o; };
+  const str = (no, s) => { const b = Array.from(enc.encode(s)); return vi(no * 8 + 2).concat(vi(b.length), b); };
+  const pbMsg = [].concat(str(1, seed.email), vi(2 * 8), vi(20));
+  const g = await fetch("/acme.chat.v1.RoomService/ListRooms", { method: "POST", headers: { "content-type": "application/grpc-web+proto", "x-grpc-web": "1" }, body: new Uint8Array([0, 0, 0, 0, pbMsg.length].concat(pbMsg)) });
+  await g.arrayBuffer();
   // Next.js server action (Flight response)
   await (await fetch("/rooms/" + encodeURIComponent(seed.room), { method: "POST", headers: { "next-action": "${ACTION_ID}", accept: "text/x-component", "next-router-state-tree": encodeURIComponent(JSON.stringify(["", { children: ["rooms", { children: [["roomId", seed.room, "d"], { children: ["__PAGE__", {}] }] }] }, null, null, true])), "content-type": "text/plain;charset=UTF-8" }, body: JSON.stringify([seed.text]) })).text();
   // Vercel AI SDK v5 UI message stream
@@ -61,6 +70,20 @@ const page = `<!doctype html><html><head><title>Realtime bench</title></head><bo
   document.title = "Realtime bench done";
 })();
 </script></body></html>`;
+
+// Protobuf writer (server side of the gRPC-web call).
+const pbVarint = (n) => { const o = []; do { let b = n & 0x7f; n = Math.floor(n / 128); if (n) b |= 0x80; o.push(b); } while (n); return Buffer.from(o); };
+const pbLen = (no, buf) => Buffer.concat([pbVarint(no * 8 + 2), pbVarint(buf.length), buf]);
+const pbStr = (no, s) => pbLen(no, Buffer.from(s, "utf-8"));
+const pbInt = (no, n) => Buffer.concat([pbVarint(no * 8), pbVarint(n)]);
+const pbFrame = (buf, flags) => { const h = Buffer.alloc(5); h[0] = flags || 0; h.writeUInt32BE(buf.length, 1); return Buffer.concat([h, buf]); };
+function grpcRooms(res) {
+  const room = (id, name, member) => pbLen(1, Buffer.concat([pbStr(1, id), pbStr(2, name), pbInt(3, member ? 1 : 0), pbLen(4, Buffer.concat([pbStr(1, C.personName), pbInt(2, 9)]))]));
+  const msg = Buffer.concat([room(C.uuid7, C.search, true), room("room-2", "General chat", false), pbStr(2, "next-page-" + C.uuid7)]);
+  const body = Buffer.concat([pbFrame(msg), pbFrame(Buffer.from("grpc-status:0\r\ngrpc-message:\r\n"), 0x80)]);
+  res.writeHead(200, { "content-type": "application/grpc-web+proto", "cache-control": "no-store" });
+  res.end(body);
+}
 
 function aiStream(res) {
   res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-vercel-ai-ui-message-stream": "v1" });
@@ -117,6 +140,7 @@ module.exports = {
       return send(res, 200, "text/x-component", flight, { vary: "RSC, Next-Router-State-Tree, Next-Router-Prefetch", "x-action-revalidated": "[[],0,0]" });
     }
     if (p === "/api/chat") return aiStream(res);
+    if (p === "/acme.chat.v1.RoomService/ListRooms" && req.method === "POST") return grpcRooms(res);
     return json(res, { error: "not found" }, 404);
   },
 };
