@@ -821,3 +821,26 @@ Decisions (operator-approved plan, 8 points):
   endpoint, coverage, lifecycle, could-not-check, next step, the full text
   report and the data as JSON (`rs.results/1`). "Download results" saves it
   to the Downloads folder as `<site>-paywall-map-<date>.html`.
+
+### Measured results (second run)
+Linux container, 4 cores, Electron 43 under xvfb, on this branch:
+
+| Suite | Result |
+|---|---|
+| Unit | 391 / 391 pass (first run 368): code hosts, upgrade-path link rules and walk (depth, caps, back-off, challenge stop, failed page, query actions), the flow map and its text, coverage numbers, login gate, crawler check, feature switches, busy pages, the results file |
+| End to end | 42 / 42 pass; the scripted UX test now also clicks "Download results" and checks the saved file, the flow list, the coverage lines and the walk-through button |
+| Gate bench (25 scenarios) | verdict accuracy 1.00 for every type, now including login required (1/1); type, states and limits 1.00; wrong CONFIRMED 0; planted values in any output 0 |
+| Upgrade-flow scenario | upgrade pages walked 9 / 9 (both states), paywall endpoints 12 / 12 (8 called incl. the payment provider, 4 code-only from a code file, a lazy file and a source map), requests to buy / confirm / cancel / log-out pages 0, hosted checkout recorded and not opened, the site's code 13 / 13 read from its separate asset domain |
+| Original 14 decoder fixtures | all ratchets pass (bench-procgen passed in this run) |
+| Full bench | 39 scans, about 15.5 min of scanning (median 28 s per scan) |
+| Replay of the first real scan | the answer is now "Login required" (guest sent to the login page; the account sees the upgrade page); 7 called paywall endpoints, 11 payment-provider calls, 52 code-only paywall endpoints (the first report listed 7, from a list capped at 200); coverage 96 of 140 code files read, 44 not read because of the first run's reading limit - now named under "what couldn't be checked" |
+
+Known limits (second run):
+- Steps that need a click (choosing a plan in a dialog, opening the payment
+  form) are only seen in the operator's walk-through; the walk only follows
+  links (`<a href>`), not buttons that navigate by script.
+- An upgrade path wider than 15 pages per state or deeper than two links is
+  cut, and the cut is counted ("N linked upgrade pages were not opened").
+- Code-only endpoints come from the code that was read; the "possibly
+  missed" bound counts unread code files, not the requests they might name.
+- The upgrade-flow fixture is one synthetic app; real sites vary more.
