@@ -6,8 +6,8 @@
 //   scan journal events  -> reduceScanEvents()
 //   pass journal events  -> collectors (src/collectors) -> passEvidence()
 //   both                 -> assembleBundle()
-// toLegacyData() adapts a bundle (+ analyzer facts) to the data shape the
-// text report renders.
+// The report templates read the bundle and its facts directly;
+// primaryEvidence() and guestEvidence() give them the pass views.
 
 const { BUNDLE_SCHEMA } = require("./schema");
 
@@ -196,70 +196,13 @@ function loginVerdict(dom) {
   return { verdict: "undetermined", reason: "no login/logout/account controls found" };
 }
 
-function toLegacyData(bundle, facts) {
-  const f = facts || bundle.facts || {};
-  const primary = primaryOf(bundle);
-  const guest = guestOf(bundle);
-  const pe = primary ? primary.evidence : { requests: [], bodyStats: {} };
-  const si = bundle.scan.sessionInfo;
-  const applied = sessionApplied(bundle);
-  return {
-    meta: { name: bundle.tool.name, version: bundle.tool.version, generatedAt: bundle.scan.finishedAt || bundle.scan.startedAt },
-    scan: {
-      targetUrl: bundle.scan.target,
-      startedAt: bundle.scan.startedAt,
-      finishedAt: bundle.scan.finishedAt,
-      durationMs: bundle.scan.durationMs,
-      usedSession: applied,
-      sessionPresent: bundle.scan.sessionPresent,
-      sessionRestore: pe.sessionRestore || null,
-      sessionInfo: si,
-      sessionCookieNames: si ? (si.cookieNames || []) : [],
-      authContext: f.authContext || { observed: [], inferred: [], mechanisms: [] },
-      caps: bundle.scan.caps,
-      notes: bundle.scan.notes,
-      authorization: bundle.scan.authorization || null,
-      config: bundle.scan.config || null,
-      cancelled: !!bundle.scan.cancelled,
-      passLabels: bundle.passes.map((p) => p.label),
-    },
-    engineSupport: (bundle.tool && bundle.tool.engineSupport) || null,
-    graphStats: (bundle.graph && bundle.graph.stats) || (f.bkg && f.bkg.stats) || null,
-    passes: bundle.passes.map((p) => p.evidence),
-    auth: pe,
-    guest: guest ? Object.assign({ attempted: true }, guest.evidence) : { attempted: false, skippedReason: bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" },
-    network: pe.requests,
-    bodies: { capturedCount: (pe.bodyStats && pe.bodyStats.captured) || 0, stats: pe.bodyStats },
-    sourceMaps: bundle.sourceMaps.results,
-    sourceMapInfo: { overCap: bundle.sourceMaps.overCap, skippedThirdParty: bundle.sourceMaps.skippedThirdParty, error: bundle.sourceMaps.error },
-    secrets: f.secrets || [],
-    coverage: bundle.passes.map((p) => p.coverage),
-    diagnostics: bundle.diagnostics,
-    activeRequests: bundle.activeRequests || [],
-    content: bundle.content || { overlap: null, leakChannels: [] },
-    paywall: f.paywall || null,
-    static: f.static || null,
-    api: f.api || null,
-    authz: f.authz || null,
-    flows: f.flows || null,
-    provenance: f.provenance || null,
-    experiments: f.experiments || null,
-    pricing: f.pricing || null,
-    meter: f.meter || null,
-    tiers: f.tiers || null,
-    validation: f.validation || null,
-    wasm: f.wasm || null,
-    decoded: f.decoded || null,
-    trust: (() => { try { return require("./trust").trustTable(bundle.graph || f.bkg || null, require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json")); } catch (e) { return null; } })(),
-    datamodel: f.datamodel || null,
-    jsintel: f.jsintel || null,
-    secretStats: f.secretStats || null,
-    chunks: bundle.chunks || null,
-    posture: f.posture || null,
-    protocols: f.protocols || null,
-    crawl: bundle.crawl || null,
-    infra: f.infra || null,
-  };
+// Pass views the report templates read: the primary pass's evidence, and
+// the guest pass's (or why there is none).
+function primaryEvidence(bundle) { const p = primaryOf(bundle); return p ? p.evidence : { requests: [], bodyStats: {} }; }
+function guestEvidence(bundle) {
+  const g = guestOf(bundle);
+  if (g) return Object.assign({ attempted: true }, g.evidence);
+  return { attempted: false, skippedReason: bundle.scan && bundle.scan.sessionPresent ? "guest pass did not run" : "no saved session - the primary pass already is the guest view" };
 }
 
-module.exports = { passEvidence, reduceScanEvents, assembleBundle, toLegacyData, primaryOf, guestOf, sessionPassesOf, sessionApplied, sessionAppliedTo, loginVerdict, passRole, roleFromLabel, isStatePass, isSessionPass, isGuestPass, isLeakPass };
+module.exports = { passEvidence, reduceScanEvents, assembleBundle, primaryEvidence, guestEvidence, primaryOf, guestOf, sessionPassesOf, sessionApplied, sessionAppliedTo, loginVerdict, passRole, roleFromLabel, isStatePass, isSessionPass, isGuestPass, isLeakPass };

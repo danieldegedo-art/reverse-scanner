@@ -137,7 +137,7 @@ console.log("\n[report] full build with synthetic evidence");
   };
   data.network = data.auth.requests;
 
-  const report = buildReport(data);
+  const report = buildReport(require("./fixtures/synthetic-evidence").toBundle(data));
   ok("report is a non-trivial string", typeof report === "string" && report.length > 1500);
   // Each numbered section heading must start its own line (v1's check matched
   // "1. " inside "11. " and passed trivially).

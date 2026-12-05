@@ -5,11 +5,10 @@
 // network. A failing analyzer never takes the scan down: it is recorded in
 // runs.analyzers and surfaces as an `unknown` coverage finding.
 //
-// view = { bundle, data } where `data` is the report data shape
-// (src/model/evidence.js toLegacyData) built from the bundle.
+// view = { bundle, facts, findingsSoFar }: the bundle and the read-only facts
+// written by the analyzers this one declares as inputs.
 
 const { makeFinding, sortFindings } = require("../model/finding");
-const { toLegacyData } = require("../model/evidence");
 const secrets = require("./secrets");
 const auth = require("./auth-context");
 const summary = require("./summary");
@@ -33,7 +32,7 @@ const ANALYZERS_DECL = [
   { id: "auth-context", version: 1, inputs: [], outputs: ["authContext"], run: auth.run },
   { id: "secrets", version: 3, inputs: [], outputs: ["secrets", "secretStats"], run: secrets.run },
   { id: "static", version: 1, inputs: [], outputs: ["static"], run: staticJs.run },
-  { id: "summary", version: 1, inputs: ["authContext", "secrets"], outputs: ["summary"], run: (view) => { const s = summary.buildSummary(view.data); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
+  { id: "summary", version: 1, inputs: ["authContext", "secrets"], outputs: ["summary"], run: (view) => { const s = summary.buildSummary(view.bundle, view.facts); return { findings: s.findings, facts: { summary: { lists: s.lists } } }; } },
   { id: "session-verdict", version: 1, inputs: [], outputs: ["loginVerdicts"], run: sessionVerdict.run },
   { id: "paywall", version: 1, inputs: [], outputs: ["paywall"], run: paywall.run },
   { id: "posture", version: 1, inputs: ["secrets", "static", "paywall"], outputs: ["posture"], run: posture.run },
@@ -86,7 +85,7 @@ function runAnalyzers(bundle) {
   for (const a of ANALYZERS) {
     const t0 = Date.now();
     try {
-      const view = { bundle, facts, findingsSoFar: findings.slice(), data: Object.assign(toLegacyData(bundle, facts), { summary: facts.summary }) };
+      const view = { bundle, facts, findingsSoFar: findings.slice() };
       const r = a.run(view, facts) || {};
       for (const [k, v] of Object.entries(r.facts || {})) {
         if (Object.prototype.hasOwnProperty.call(facts, k)) throw new Error("facts." + k + " already written (by another analyzer)");

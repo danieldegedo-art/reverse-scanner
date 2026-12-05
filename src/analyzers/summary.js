@@ -2,27 +2,30 @@
 
 // Confidence-categorized summary (report section 17) as real Findings.
 //
-// buildSummary(data) works on the report data shape (src/model/evidence.js
-// toLegacyData) so the text report and the bundle always carry the same
-// statements. Each statement becomes a Finding with evidence references.
+// buildSummary(bundle, facts) reads the bundle's passes and the facts so far
+// (the same template input as the text report), so the report and the
+// bundle always carry the same statements. Each statement becomes a Finding
+// with evidence references.
 
 const { makeFinding } = require("../model/finding");
+const { primaryEvidence, guestEvidence } = require("../model/evidence");
 const { redactUrl } = require("../redact/mask");
 const { parseUrl, hostPath, apiEndpoints, hostCounts, makeFirstParty, isFalseLike } = require("./derive");
 
 const ANALYZER = "summary@1";
 
-function buildSummary(data) {
-  const scan = data.scan || {};
-  const auth = data.auth || {};
-  const guest = data.guest || {};
-  const net = Array.isArray(data.network) ? data.network : [];
-  const secrets = Array.isArray(data.secrets) ? data.secrets : [];
-  const targetUrl = scan.targetUrl || auth.requestedUrl || "(unknown)";
+function buildSummary(bundle, factsArg) {
+  const facts = factsArg || bundle.facts || {};
+  const scan = bundle.scan || {};
+  const auth = primaryEvidence(bundle);
+  const guest = guestEvidence(bundle);
+  const net = Array.isArray(auth.requests) ? auth.requests : [];
+  const secrets = Array.isArray(facts.secrets) ? facts.secrets : [];
+  const targetUrl = scan.target || auth.requestedUrl || "(unknown)";
   const targetHost = (parseUrl(targetUrl) || {}).hostname || "";
   const firstParty = makeFirstParty(targetHost);
-  const pass = auth.label || (scan.usedSession ? "session" : "guest-primary");
-  const sessionApplied = !!scan.usedSession;
+  const pass = auth.label || (scan.sessionApplied ? "session" : "guest-primary");
+  const sessionApplied = !!scan.sessionApplied;
   const reachable = auth.reachable != null ? auth.reachable : auth.ok;
   const dom = auth.dom || {};
   const domOk = !!(auth.dom && auth.dom.ok);
@@ -75,8 +78,8 @@ function buildSummary(data) {
     if (families.length >= 2) add("inferred", "paywall.surface", "paywall", "Page exhibits paywall characteristics from " + families.length + " independent signal families (" + families.join(", ") + ") -> this is a gated/paywalled surface (INFERENCE from combined signals).", [domRef("paywall")]);
     else if (families.length === 1) add("unverified", "paywall.single-signal", "paywall", "Only one paywall signal family observed (" + families[0] + ") - not enough to infer a paywall.", [domRef("paywall")]);
   }
-  if (scan.authContext && scan.authContext.inferred && scan.authContext.inferred.length)
-    add("inferred", "auth.storage-tokens", "auth", "Authentication may use: " + scan.authContext.inferred.join("; ") + " (INFERENCE from storage key names).", [domRef("storage")]);
+  if ((facts.authContext || { observed: [], inferred: [], mechanisms: [] }) && (facts.authContext || { observed: [], inferred: [], mechanisms: [] }).inferred && (facts.authContext || { observed: [], inferred: [], mechanisms: [] }).inferred.length)
+    add("inferred", "auth.storage-tokens", "auth", "Authentication may use: " + (facts.authContext || { observed: [], inferred: [], mechanisms: [] }).inferred.join("; ") + " (INFERENCE from storage key names).", [domRef("storage")]);
   susp.forEach((f) => add("inferred", "secret.suspected", "secrets", "Possible secret near '" + (f.keyName || "?") + "' in " + f.source + " - low confidence, treat as INFERENCE until verified.", [{ t: "evt", pass: f.pass || pass, id: f.evt }], f.severity));
 
   // UNVERIFIED (observed but not confirmed)
@@ -84,10 +87,10 @@ function buildSummary(data) {
     const u = parseUrl(r.url);
     add("unverified", "network.body-not-captured", "coverage", "Endpoint observed but response body not captured" + (r.bodyStatus ? " (" + r.bodyStatus + ")" : "") + ": " + (r.method || "GET") + " " + (u ? hostPath(u) : redactUrl(r.url)) + ".", [reqRef(r)]);
   });
-  const bs = (data.bodies && data.bodies.stats) || null;
+  const bs = auth.bodyStats || null;
   if (bs && bs.truncated) add("unverified", "coverage.bodies-truncated", "coverage", bs.truncated + " response bodies were truncated at the per-body cap; only their first part was secret-scanned.", [stepRef("bodies")]);
   if (bs && (bs.skippedCap || bs.failed)) add("unverified", "coverage.bodies-missing", "coverage", (bs.skippedCap || 0) + " body(ies) skipped by the per-pass cap and " + (bs.failed || 0) + " body fetch(es) failed - those resources were NOT secret-scanned.", [stepRef("bodies")]);
-  if (data.bodies && data.bodies.skipped) add("unverified", "coverage.bodies-skipped", "coverage", data.bodies.skipped + " response bodies were skipped (size/type caps) and not secret-scanned.", [stepRef("bodies")]);
+  if (bs && bs.skipped) add("unverified", "coverage.bodies-skipped", "coverage", bs.skipped + " response bodies were skipped (size/type caps) and not secret-scanned.", [stepRef("bodies")]);
 
   // UNKNOWN / NOT OBSERVED
   add("unknown", "access.server-side-enforcement", "access", "Server-side entitlement/authorization logic: NOT OBSERVABLE from the client. This tool cannot confirm whether the server enforces access - only what the browser sees.");

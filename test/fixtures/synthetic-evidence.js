@@ -76,7 +76,31 @@ function syntheticEvidence() {
     diagnostics: ["Authenticated navigation completed."],
   };
   data.network = data.auth.requests;
-  return data;
+  return toBundle(data);
 }
 
-module.exports = { syntheticEvidence, T0 };
+// The readable shape above -> the bundle (rs.bundle/2) the report templates
+// read: scan, passes (evidence + coverage), facts, sourceMaps, findings.
+function toBundle(d) {
+  const passOf = (label, ev) => ({ label, evidence: ev, coverage: (d.coverage || []).find((c) => c.pass === label) || null });
+  const bodyStats = Object.assign({ captured: (d.bodies && d.bodies.capturedCount) || 0 }, d.bodies && d.bodies.skipped ? { skipped: d.bodies.skipped } : {});
+  const auth = Object.assign({}, d.auth, { sessionRestore: d.scan.sessionRestore || null, bodyStats });
+  const passes = [passOf(d.auth.label || "session", auth)];
+  if (d.guest && d.guest.attempted) { const g = Object.assign({}, d.guest); delete g.attempted; passes.push(passOf(g.label || "guest", g)); }
+  return {
+    tool: { name: d.meta.name, version: d.meta.version },
+    scan: {
+      target: d.scan.targetUrl, startedAt: d.scan.startedAt, finishedAt: d.scan.finishedAt || d.meta.generatedAt, durationMs: d.scan.durationMs,
+      sessionApplied: !!d.scan.usedSession, sessionPresent: !!d.scan.sessionPresent,
+      sessionInfo: d.scan.sessionInfo ? Object.assign({}, d.scan.sessionInfo, { cookieNames: d.scan.sessionCookieNames || [] }) : null,
+      authorization: d.scan.authorization || null, caps: d.scan.caps, notes: d.scan.notes, config: d.scan.config || null,
+    },
+    passes,
+    facts: { authContext: d.scan.authContext, secrets: d.secrets || [] },
+    sourceMaps: { results: d.sourceMaps || [] },
+    diagnostics: d.diagnostics || [],
+    findings: [],
+  };
+}
+
+module.exports = { syntheticEvidence, toBundle, T0 };

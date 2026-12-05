@@ -136,9 +136,9 @@ Verify every finding before acting on it.
 ------------------------------------------------------------------------------
   API / data endpoints (XHR/fetch/WebSocket/JSON/GraphQL), all passes: 2
     [1P] GET   news.example.com/api/v2/entitlements
-          status=200  type=application/json  params=[articleId]
+          passes=session,guest  status=200/403  type=application/json  x2  params=[articleId]
     [3P] POST  api.stripe.com/v1/payment_intents
-          status=200  type=application/json  params=[amount,currency]
+          passes=session  status=200  type=application/json  params=[amount,currency]
 
   DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):
   NOT DETERMINED: the API decoder did not run.

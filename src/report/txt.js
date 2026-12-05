@@ -1,8 +1,9 @@
 "use strict";
 
-// Report builder. Pure: takes the collected scan `data` and returns the
-// structured .txt report as a string. No conclusion is emitted unless the
-// underlying evidence is present in `data` (nothing is hardcoded or invented).
+// Report builder. Pure: a template over the bundle (rs.bundle/2: scan,
+// passes, facts, graph) that returns the structured .txt report as a string.
+// No conclusion is emitted unless the underlying evidence is present in the
+// bundle (nothing is hardcoded or invented).
 // Every URL is printed through redactUrl(); a capture step that failed or was
 // capped is reported as NOT CAPTURED (reason), never as "none found".
 
@@ -23,13 +24,13 @@ const {
 } = require("../analyzers/derive");
 const ru = (u) => redactUrl(u);
 const { buildSummary } = require("../analyzers/summary");
-const { loginVerdict: loginVerdictOf } = require("../model/evidence");
+const { loginVerdict: loginVerdictOf, primaryEvidence, guestEvidence } = require("../model/evidence");
 const { renderPaywallSection } = require("./paywall-section");
 const SS = require("./static-section");
 
 // Coverage helpers ----------------------------------------------------------
-function stepOf(data, pass, name) {
-  const cov = (data.coverage || []).find((c) => c.pass === pass);
+function stepOf(bundle, pass, name) {
+  const cov = (bundle.passes || []).map((p) => p.coverage).find((c) => c && c.pass === pass);
   return cov && cov.steps ? cov.steps[name] : null;
 }
 function stepText(st) {
@@ -43,7 +44,14 @@ function notCaptured(reason) { return "  NOT CAPTURED (" + reason + ") - absence
 // Report model: { title, header: [lines], sections: [{ n, title, lines }], footer: [lines] }.
 // buildReportModel() builds it; renderTxt() turns it into the .txt report.
 // Other renderers (Markdown/HTML) consume the same model, so formats agree.
-function buildReportModel(data) {
+function trustOf(bundle) { try { return require("../model/trust").trustTable(bundle.graph || null, require("../shared/vendor-data").loadJson("calibration/decoder-bench-v1.json")); } catch (e) { return null; } }
+
+// bundle: rs.bundle/2 (scan, passes, facts, graph, findings); opts: { diff }
+function buildReportModel(bundle, opts) {
+  const o = opts || {};
+  const facts = bundle.facts || {};
+  const passEvs = (bundle.passes || []).map((p) => p.evidence);
+  const trust = trustOf(bundle);
   const model = { title: "REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT", header: [], sections: [], footer: [] };
   let L = model.header;
   const push = (s) => L.push(s == null ? "" : s);
@@ -55,24 +63,24 @@ function buildReportModel(data) {
     L = sec.lines;
   };
   const footer = () => { L = model.footer; };
-  const meta = data.meta || {};
-  const scan = data.scan || {};
-  const auth = data.auth || {};
-  const guest = data.guest || {};
-  const net = Array.isArray(data.network) ? data.network : [];
-  const secrets = Array.isArray(data.secrets) ? data.secrets : [];
-  const targetUrl = scan.targetUrl || auth.requestedUrl || "(unknown)";
+  const toolInfo = bundle.tool || {};
+  const scan = bundle.scan || {};
+  const auth = primaryEvidence(bundle);
+  const guest = guestEvidence(bundle);
+  const net = Array.isArray(auth.requests) ? auth.requests : [];
+  const secrets = Array.isArray(facts.secrets) ? facts.secrets : [];
+  const targetUrl = scan.target || auth.requestedUrl || "(unknown)";
   const targetHost = (parseUrl(targetUrl) || {}).hostname || "";
   const targetReg = regDomain(targetHost);
-  const sessionApplied = !!scan.usedSession;
+  const sessionApplied = !!scan.sessionApplied;
   const primaryLabel = auth.label || (sessionApplied ? "session" : "guest-primary");
   const passName = sessionApplied ? "SESSION" : "PRIMARY (no session - guest view)";
   const reachable = auth.reachable != null ? auth.reachable : auth.ok;
   const dom = auth.dom || {};
   const domOk = !!(auth.dom && auth.dom.ok);
-  const domStep = stepOf(data, primaryLabel, "domscan");
+  const domStep = stepOf(bundle, primaryLabel, "domscan");
   const domReason = "DOM scan " + (domStep ? domStep.status : (auth.dom && auth.dom.errors && auth.dom.errors[0]) || "not run");
-  const dbgStep = stepOf(data, primaryLabel, "debugger");
+  const dbgStep = stepOf(bundle, primaryLabel, "debugger");
   const netOk = !dbgStep || dbgStep.status === "ok";
 
   const firstParty = (host) => {
@@ -82,12 +90,12 @@ function buildReportModel(data) {
 
   // ---------------------------------------------------------------- Header
   push(h1("REVERSE SCANNER - PAYWALL STRUCTURE & SECURITY ANALYSIS REPORT"));
-  push(kv("Tool", (meta.name || "reverse-scanner") + " v" + (meta.version || "1.0.0")));
-  const es = data.engineSupport;
+  push(kv("Tool", (toolInfo.name || "reverse-scanner") + " v" + (toolInfo.version || "1.0.0")));
+  const es = (bundle.tool && bundle.tool.engineSupport) || null;
   if (es && /end-of-life/.test(es.status || "")) push("  WARNING: the browser engine (Electron " + (es.major || "?") + ") is " + es.status + ": it no longer receives Chromium security fixes. Scan only targets you trust, and move to a supported engine (see docs/V3_PLAN.md decision D1).");
-  push(kv("Generated", meta.generatedAt || new Date().toISOString()));
+  push(kv("Generated", scan.finishedAt || scan.startedAt || new Date().toISOString()));
   push(kv("Target URL", ru(targetUrl)));
-  const rs = scan.sessionRestore;
+  const rs = auth.sessionRestore;
   const si0 = scan.sessionInfo || {};
   const sessName = si0.name ? "session \"" + si0.name + "\"" + (si0.label ? " [" + si0.label + "]" : "") + ", " : "";
   let sessLine;
@@ -122,8 +130,8 @@ function buildReportModel(data) {
   // One evidence index for the whole report: Part 0 sentences first, then
   // findings (the same E-numbers are used in Part 0 and the appendices).
   const { buildEvidenceIndex } = require("./evidence-index");
-  const decodedPart = data.decoded || null;
-  const EV = buildEvidenceIndex({ passes: (data.passes || []).map((e) => ({ label: e.label, evidence: e })), findings: (decodedPart ? decodedPart.sentences.map((s) => ({ id: s.id, evidence: s.evidence })) : []).concat(data.findings || []) });
+  const decodedPart = facts.decoded || null;
+  const EV = buildEvidenceIndex({ passes: passEvs.map((e) => ({ label: e.label, evidence: e })), findings: (decodedPart ? decodedPart.sentences.map((s) => ({ id: s.id, evidence: s.evidence })) : []).concat(bundle.findings || []) });
 
   // ---------------------------------------------- 0. Decoded backend (Part 0)
   section("0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)");
@@ -134,9 +142,9 @@ function buildReportModel(data) {
     push("  Reconstructed from what the browser observed (observe-only); not the site's own documentation.");
   }
   // How much to trust this decode: labels per claim family + bench precision.
-  if (data.trust && data.trust.length) {
+  if (trust && trust.length) {
     push("  How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):");
-    for (const r of data.trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench && r.bench.n ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) + (r.bench.calibration ? "; beliefs avg " + r.bench.calibration.meanBelief + " vs bench accuracy " + r.bench.calibration.accuracy + " (ECE " + r.bench.calibration.ece + (r.bench.calibration.meanBelief < r.bench.calibration.accuracy ? ", under-confident" : "") + ")" : "") : r.bench ? "no bench data yet - " + (r.bench.note && /corroboration/.test(r.bench.note) ? r.bench.note : "capped at INFERRED") : "not benchmarked"));
+    for (const r of trust) push("    " + r.family.padEnd(13) + " CONFIRMED " + r.CONFIRMED + ", INFERRED " + r.INFERRED + (r.CONTRADICTED ? ", CONTRADICTED " + r.CONTRADICTED : "") + (r.UNKNOWN ? ", UNKNOWN " + r.UNKNOWN : "") + "   " + (r.family === "observation" ? "direct observation (not inferred)" : r.bench && r.bench.n ? "bench " + r.bench.tp + "/" + r.bench.n + " (LB " + r.bench.wilsonLB + ")" + (r.bench.allowConfirmed ? "" : " - CONFIRMED not allowed: " + (r.bench.note || "insufficient data")) + (r.bench.calibration ? "; beliefs avg " + r.bench.calibration.meanBelief + " vs bench accuracy " + r.bench.calibration.accuracy + " (ECE " + r.bench.calibration.ece + (r.bench.calibration.meanBelief < r.bench.calibration.accuracy ? ", under-confident" : "") + ")" : "") : r.bench ? "no bench data yet - " + (r.bench.note && /corroboration/.test(r.bench.note) ? r.bench.note : "capped at INFERRED") : "not benchmarked"));
   }
   // What to observe next (coverage-guided Record Flow; never done by the tool).
   const planned = decodedPart && decodedPart.plan && decodedPart.plan.suggestions || [];
@@ -176,7 +184,7 @@ function buildReportModel(data) {
   if (cfg) {
     push("  Profile: " + cfg.profile + "   loads per state: " + cfg.loads + (cfg.betweenLoadsMs && cfg.loads > 1 ? " (" + cfg.betweenLoadsMs / 1000 + "s apart)" : "") + "   states: " + (cfg.states || []).map((x) => x.label + (x.name ? " (\"" + x.name + "\" " + (x.kind || "") + ", " + (x.mode || "?") + ")" : "")).join(", "));
   }
-  const covs = data.coverage || [];
+  const covs = (bundle.passes || []).map((p) => p.coverage).filter(Boolean);
   if (!covs.length) push("  No per-step coverage was recorded for this scan.");
   covs.forEach((c) => {
     push("  Pass \"" + c.pass + "\":");
@@ -194,7 +202,7 @@ function buildReportModel(data) {
     if (pc) push("  DOM paywall scan: " + pc.scanned + " of " + pc.total + " candidate elements" + (pc.capped ? " (CAPPED - remaining elements not scanned)" : ""));
     if (ic) push("  Inline scripts captured for secret scan: " + ic.captured + " of " + ic.inline + (ic.truncated ? " (" + ic.truncated + " truncated)" : "") + (ic.dropped ? " (" + ic.dropped + " dropped over cap)" : ""));
   }
-  const smi = data.sourceMapInfo || {};
+  const smi = bundle.sourceMaps || {};
   if (smi.overCap) push("  Source maps: " + smi.overCap + " first-party reference(s) over the cap were NOT fetched.");
   if (smi.skippedThirdParty && smi.skippedThirdParty.length) push("  Source maps: " + smi.skippedThirdParty.length + " third-party reference(s) not fetched (out of scope).");
   if (smi.error) push("  Source map step error: " + smi.error);
@@ -214,11 +222,11 @@ function buildReportModel(data) {
     const nl = pe.netlog;
     if (nl && nl.ok) push("  Chromium net log (" + (pe.label || "?") + "): " + nl.requests + " URL request(s), " + nl.hostCount + " host(s), " + nl.http2Sessions + " HTTP/2 and " + nl.quicSessions + " QUIC session(s)" + (nl.truncated ? " (log truncated)" : "") + "; raw log deleted after summarizing.");
   }
-  const capsOf = (data.passes || []).map((pe) => pe.capabilities).find(Boolean);
+  const capsOf = passEvs.map((pe) => pe.capabilities).find(Boolean);
   if (capsOf) push("  Capture engine: Electron " + (capsOf.electron || "?") + " / Chromium " + (capsOf.chromium || "?") + "; optional CDP features: " + Object.entries(capsOf.features || {}).map(([k, v]) => k + "=" + v).join(", ") + " (unsupported features are NOT DETERMINED, never \"none\").");
-  const gs = data.graphStats;
+  const gs = (bundle.graph && bundle.graph.stats) || null;
   if (gs) push("  Backend knowledge graph (rs.bkg/1): " + gs.nodes + " node(s), " + gs.edges + " edge(s) - " + Object.entries(gs.byType || {}).sort((a, b) => b[1] - a[1]).map(([k, v]) => k + " " + v).join(", ") + "; labels: " + ["CONFIRMED", "INFERRED", "CONTRADICTED", "UNKNOWN"].filter((k) => (gs.byLabel || {})[k]).map((k) => k + " " + gs.byLabel[k]).join(", ") + (gs.caps && gs.caps.dropped ? " (" + gs.caps.dropped + " item(s) beyond caps not graphed)" : "") + ".");
-  const tool = data.activeRequests || [];
+  const tool = bundle.activeRequests || [];
   push("  Requests made by the scanner itself (not by the page): " + (tool.length ? tool.length : "none"));
   tool.slice(0, 20).forEach((a) => push("    * " + ru(a.url) + " - " + (a.purpose || "?") + (a.status != null ? " (HTTP " + a.status + ")" : "") + (a.error ? " (sent; failed: " + a.error + ")" : "") + (a.credentials ? " [credentials: " + (a.credentials === "session" ? "session cookies" : "none") + "]" : "") + ((a.redirects || []).length ? " [" + a.redirects.length + " redirect(s)]" : "")));
   if (tool.length > 20) push("    ... and " + (tool.length - 20) + " more.");
@@ -307,11 +315,11 @@ function buildReportModel(data) {
   }
 
   push("");
-  renderPaywallSection(push, data.paywall, { leakConfig: scan.config && scan.config.leakChannels, meter: data.meter });
+  renderPaywallSection(push, facts.paywall || null, { leakConfig: scan.config && scan.config.leakChannels, meter: facts.meter || null });
 
   // ------------------------------- 5. Access states & content loading
   section("5. ACCESS STATES & CONTENT-LOADING (" + (sessionApplied ? "session vs guest" : "guest view only") + ")");
-  const allPasses = data.passes || [];
+  const allPasses = passEvs;
   if (allPasses.length && allPasses.some((pe) => (pe.loads || []).length > 1 || allPasses.length > 2)) {
     push("  States x loads (same partition per state; meters accumulate across loads):");
     push("    " + pad("state", 22) + pad("load", 6) + pad("HTTP", 6) + pad("words", 8) + pad("indicators", 12) + pad("overlays", 10) + pad("blur", 6) + "login/logout");
@@ -390,7 +398,7 @@ function buildReportModel(data) {
     push("  Main-frame redirect chain (guest):");
     guest.redirectChain.forEach((r, i) => push("    " + (i + 1) + ". [" + (r.status || "-") + "] " + ru(r.url)));
   }
-  for (const pe of data.passes || []) {
+  for (const pe of passEvs) {
     if (!(pe.recordSteps || []).length) continue;
     push("  Recorded flow (Record Flow mode, " + pe.label + "): " + pe.recordSteps.length + " step(s) - every navigation cut a step; the operator drove the window, the tool never clicked or typed:");
     pe.recordSteps.forEach((st) => push("    " + st.step + ". [" + st.via + (st.soft ? " (soft: SPA route)" : "") + (st.label ? ": " + st.label : "") + "] " + (st.url || "?")));
@@ -400,8 +408,8 @@ function buildReportModel(data) {
       (cg.blocks || []).slice(0, 20).forEach((b) => push("    * BLOCKED " + b.method + " " + b.url + "  (rule " + b.rule + ")"));
     }
   }
-  require("./flows-section").renderFlowsSection(push, data.flows);
-  const cr = data.crawl;
+  require("./flows-section").renderFlowsSection(push, facts.flows || null);
+  const cr = bundle.crawl || null;
   if (cr) {
     if (cr.error) push("  Bounded crawl (opt-in): FAILED - " + cr.error);
     else {
@@ -463,21 +471,21 @@ function buildReportModel(data) {
     push("  Failed requests (" + failedReqs.length + "):");
     failedReqs.slice(0, 15).forEach((r) => push("    * " + (r.method || "GET") + " " + hostPath(parseUrl(r.url) || r.url) + "  " + [r.failed.errorText, r.failed.blockedReason && "blocked=" + r.failed.blockedReason, r.failed.corsError && "cors=" + r.failed.corsError].filter(Boolean).join("  ")));
   }
-  SS.renderStaticEndpoints(push, data.static);
+  SS.renderStaticEndpoints(push, facts.static || null);
   push("");
   push("  DECODED API CONTRACT (templates, schemas per status, auth, pagination, limits, errors):");
-  require("./api-section").renderApiSection(push, data.api);
-  require("./authz-section").renderAuthzSection(push, data.authz);
-  require("./authz-section").renderTiers(push, data.tiers);
-  require("./authz-section").renderValidation(push, data.validation);
-  require("./provenance-section").renderProvenanceSection(push, data.provenance);
-  require("./experiments-section").renderExperimentsSection(push, data.experiments);
-  require("./pricing-section").renderPricingSection(push, data.pricing);
-  require("./datamodel-section").renderDatamodelSection(push, data.datamodel);
-  require("./jsintel-section").render(push, data.jsintel); // v3 M5
-  require("./wasm-section").render(push, data.wasm);
-  require("./protocol-section").renderProtocols(push, data.protocols);
-  require("./infra-section").renderInfra(section, push, data.infra);
+  require("./api-section").renderApiSection(push, facts.api || null);
+  require("./authz-section").renderAuthzSection(push, facts.authz || null);
+  require("./authz-section").renderTiers(push, facts.tiers || null);
+  require("./authz-section").renderValidation(push, facts.validation || null);
+  require("./provenance-section").renderProvenanceSection(push, facts.provenance || null);
+  require("./experiments-section").renderExperimentsSection(push, facts.experiments || null);
+  require("./pricing-section").renderPricingSection(push, facts.pricing || null);
+  require("./datamodel-section").renderDatamodelSection(push, facts.datamodel || null);
+  require("./jsintel-section").render(push, facts.jsintel || null); // v3 M5
+  require("./wasm-section").render(push, facts.wasm || null);
+  require("./protocol-section").renderProtocols(push, facts.protocols || null);
+  require("./infra-section").renderInfra(section, push, facts.infra || null);
 
   // ---------------------------- 8. Payment / billing flow map
   section("8. PAYMENT / BILLING FLOW MAP (observed endpoints, identifiers & order)");
@@ -598,11 +606,11 @@ function buildReportModel(data) {
     }
   }
 
-  SS.renderStaticScripts(push, data.static, data.chunks);
+  SS.renderStaticScripts(push, facts.static || null, bundle.chunks || null);
 
   // ---------------------------- 12. Source maps
   section("12. SOURCE MAPS");
-  const sm = data.sourceMaps || [];
+  const sm = (bundle.sourceMaps && bundle.sourceMaps.results) || [];
   if (sm.length) {
     sm.forEach((s) => {
       push("  * " + (s.inline ? s.url : ru(s.url)) + (s.via ? "   (via " + s.via + ")" : ""));
@@ -614,7 +622,7 @@ function buildReportModel(data) {
     });
     push("  NOTE: Exposed source maps let anyone reconstruct original (pre-minified) source.");
   } else push("  No first-party source maps were referenced" + (smi.skippedThirdParty && smi.skippedThirdParty.length ? " (third-party references not fetched: " + smi.skippedThirdParty.length + ")" : "") + ".");
-  SS.renderSourceMapInventory(push, data.static);
+  SS.renderSourceMapInventory(push, facts.static || null);
 
   // ---------------------------- 13. Network activity & data flows
   section("13. NETWORK ACTIVITY & DATA FLOWS");
@@ -656,7 +664,7 @@ function buildReportModel(data) {
   // ---------------------------- 15. Cookies & storage
   section("15. COOKIES & BROWSER STORAGE (names/keys only; values redacted)");
   push("  Session cookies applied for scan: " + (rs ? rs.applied + " of " + rs.total : scan.sessionInfo ? "(not recorded)" : 0));
-  if (scan.sessionCookieNames && scan.sessionCookieNames.length) push("    saved cookie names: " + scan.sessionCookieNames.join(", "));
+  if (((scan.sessionInfo && scan.sessionInfo.cookieNames) || []) && ((scan.sessionInfo && scan.sessionInfo.cookieNames) || []).length) push("    saved cookie names: " + ((scan.sessionInfo && scan.sessionInfo.cookieNames) || []).join(", "));
   if (!domOk) push(notCaptured(domReason));
   else {
     const st = dom.storage || {};
@@ -682,7 +690,7 @@ function buildReportModel(data) {
   if (sinv) push("  IndexedDB databases: " + ((sinv.indexedDB || []).join(", ") || "(none)") + "   Cache Storage: " + ((sinv.cacheStorage || []).join(", ") || "(none)") + (sinv.errors && sinv.errors.length ? "   (partial: " + sinv.errors.join("; ") + ")" : ""));
   const sws = stor.serviceWorkers || {};
   if (sws.registrations && sws.registrations.length) push("  Service workers: " + sws.registrations.filter((r) => !r.isDeleted).map((r) => "scope " + ru(r.scopeURL)).join(", ") + (sws.versions && sws.versions.length ? "  scripts: " + Array.from(new Set(sws.versions.map((v) => ru(v.scriptURL)))).slice(0, 5).join(", ") : ""));
-  const ac2 = scan.authContext || {};
+  const ac2 = (facts.authContext || { observed: [], inferred: [], mechanisms: [] }) || {};
   if ((ac2.observed && ac2.observed.length) || (ac2.inferred && ac2.inferred.length)) {
     push("  Authentication evidence:");
     (ac2.observed || []).forEach((m) => push("    * OBSERVED: " + m));
@@ -691,7 +699,7 @@ function buildReportModel(data) {
 
   // ---------------------------- 16. Secret exposure
   section("16. SENSITIVE CREDENTIAL & SECRET EXPOSURE FINDINGS");
-  const bodiesStep = stepOf(data, primaryLabel, "bodies");
+  const bodiesStep = stepOf(bundle, primaryLabel, "bodies");
   if (bodiesStep && bodiesStep.status !== "ok") push("  NOTE: response-body capture was '" + bodiesStep.status + "' - some resources were not secret-scanned (see section 2).");
   if (!secrets.length) {
     push("  No credential/secret patterns matched in observed resources.");
@@ -720,12 +728,12 @@ function buildReportModel(data) {
     render("SUSPECTED (verify manually)", groups.suspected);
     render("INFORMATIONAL / public-by-design", groups.informational.concat(groups.confirmed.filter((f) => f.publicByDesign)));
   }
-  SS.renderSecretTotals(push, data.secretStats);
+  SS.renderSecretTotals(push, facts.secretStats || null);
 
   // ---------------------------- 17. Confidence-categorized findings
   section("17. FINDINGS BY CONFIDENCE");
   // Statements come from the summary analyzer (shared with bundle.json).
-  const { confirmed, inferred, unverified, unknown } = (data.summary && data.summary.lists) || buildSummary(data).lists;
+  const { confirmed, inferred, unverified, unknown } = (facts.summary && facts.summary.lists) || buildSummary(bundle).lists;
 
   const renderList = (title, arr) => { push("  " + title + ":"); if (!arr.length) { push("    (none)"); } else arr.forEach((x) => push("    - " + x)); push(""); };
   renderList("CONFIRMED (directly observed)", confirmed);
@@ -762,21 +770,21 @@ function buildReportModel(data) {
   if (auth.env && auth.env.userAgent) push("  User agent presented: " + auth.env.userAgent);
   if (dom.inlineSourceMaps && dom.inlineSourceMaps.length) push("  Inline sourceMappingURL references: " + dom.inlineSourceMaps.map((m) => (m.startsWith("data:") ? "(inline data: URI)" : ru(m))).join(", "));
   if (dom.errors && dom.errors.length) push("  In-page analyzer non-fatal errors: " + dom.errors.slice(0, 8).join(" | "));
-  if (data.diagnostics && data.diagnostics.length) data.diagnostics.forEach((d) => push("  * " + d));
+  if (bundle.diagnostics && bundle.diagnostics.length) bundle.diagnostics.forEach((d) => push("  * " + d));
   if (auth.loadError) push("  Primary load error: " + auth.loadError);
   push("");
 
   // ---------------------------- Part II: security posture (19-32)
-  require("./posture-section").renderPosture(section, push, data.posture, data.findings || []);
+  require("./posture-section").renderPosture(section, push, facts.posture || null, bundle.findings || []);
   push("");
 
   // ---------------------------- Appendices (unnumbered)
-  if (data.diff) {
-    section("APPENDIX A - CHANGES SINCE THE BASELINE SCAN" + (data.diff.baseline.pinned ? " (pinned baseline)" : " (previous scan of this target)"));
-    require("../model/diff").diffLines(data.diff).forEach((l) => push("  " + l));
+  if (o.diff) {
+    section("APPENDIX A - CHANGES SINCE THE BASELINE SCAN" + (o.diff.baseline.pinned ? " (pinned baseline)" : " (previous scan of this target)"));
+    require("../model/diff").diffLines(o.diff).forEach((l) => push("  " + l));
   }
   {
-    const findingsList = data.findings || [];
+    const findingsList = bundle.findings || [];
     section("APPENDIX B - FINDINGS WITH EVIDENCE REFERENCES (" + findingsList.length + ")");
     findingsList.forEach((f) => push("  [" + String(f.severity).toUpperCase() + "/" + f.confidence + "] " + f.title + "  " + EV.cite(f.id)));
     section("APPENDIX C - EVIDENCE INDEX (" + EV.index.length + ")");
@@ -805,6 +813,6 @@ function renderTxt(model) {
   return out.join("\n") + "\n";
 }
 
-function buildReport(data) { return renderTxt(buildReportModel(data)); }
+function buildReport(bundle, opts) { return renderTxt(buildReportModel(bundle, opts)); }
 
 module.exports = { buildReport, buildReportModel, renderTxt, regDomain, classifyThirdParty, payStages, payClassify, tokensOf };
