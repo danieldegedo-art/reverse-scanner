@@ -21,7 +21,7 @@ function summarizeDom(step, d) {
 function createPassCollector() {
   const steps = {};
   let label = null, url = null, restore = null, dom = null, end = null, role = null, caps = [], capabilities = null;
-  const popups = [], permissions = [], downloads = [], domSteps = [], recordSteps = [], guardBlocks = [];
+  const popups = [], permissions = [], downloads = [], domSteps = [], recordSteps = [], guardBlocks = [], adaptive = [];
   let guardState = null;
   return {
     name: "pass",
@@ -41,6 +41,7 @@ function createPassCollector() {
           if (!p.step || p.step === 1) dom = p.result;
           domSteps.push(summarizeDom(p.step || 1, p.result));
           break;
+        case "rs.adaptive": if (adaptive.length < 40) adaptive.push({ step: p.step, wall: !!p.wall, stop: !!p.stop, reason: p.reason || null, plain: p.plain || null, nextUrl: p.nextUrl || null, waitMs: p.waitMs || null }); break;
         case "rs.recordStep": recordSteps.push({ step: p.step, via: p.via, label: p.label || null, url: p.url || null, soft: !!p.soft }); break;
         case "rs.chargeGuard": if (guardBlocks.length < 200) guardBlocks.push({ rule: p.rule, method: p.method, url: p.url, resourceType: p.resourceType || null, evt: ev.seq }); break;
         case "rs.chargeGuardState": guardState = p; break;
@@ -49,7 +50,7 @@ function createPassCollector() {
       }
     },
     finalize() {
-      return { status: end && !end.error ? "ok" : "partial", data: { label, url, role, caps, capabilities, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end, recordSteps, chargeGuard: guardState ? Object.assign({}, guardState, { blocks: guardBlocks }) : null } };
+      return { status: end && !end.error ? "ok" : "partial", data: { label, url, role, caps, capabilities, coverage: { pass: label, steps }, sessionRestore: restore, popupsBlocked: popups, permissionsDenied: permissions, downloadsCancelled: downloads, dom, domSteps, end, recordSteps, adaptive, chargeGuard: guardState ? Object.assign({}, guardState, { blocks: guardBlocks }) : null } };
     },
   };
 }
@@ -111,4 +112,4 @@ function finalizeAll(cs) {
   return out;
 }
 
-module.exports = { COLLECTORS, createCollectors, reduceEvents, finalizeAll };
+module.exports = { COLLECTORS, createCollectors, reduceEvents, finalizeAll, summarizeDom };

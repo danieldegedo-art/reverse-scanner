@@ -57,7 +57,7 @@ async function runPass(ctx, spec) {
     await release(P);
   }
   const journalSummary = await journal.close();
-  return { label, collectors: finalizeAll(collectors), journal: journalSummary, error: P.passError ? String(P.passError.message || P.passError) : null, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: P.rawLinks } };
+  return { label, collectors: finalizeAll(collectors), journal: journalSummary, error: P.passError ? String(P.passError.message || P.passError) : null, adaptiveStop: P.adaptiveStop || null, raw: { mapRefs, rawUrl, text: textMem, chunks: rawChunks, links: P.rawLinks } };
 }
 
 module.exports = { runPass, loadWithTimeout, cleanUserAgent };

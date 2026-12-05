@@ -106,4 +106,4 @@ function run(view) {
   return { findings, facts: { botwall: { vendors, challenged, rateLimit, graph } } };
 }
 
-module.exports = { run, VENDORS };
+module.exports = { run, VENDORS, CHALLENGE_TITLE };

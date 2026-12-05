@@ -38,6 +38,12 @@ function run(view) {
   const jar = (guest && guest.evidence.storage && guest.evidence.storage.cookies) || [];
   const loads = Math.max(0, ...((gm.walls || []).map((w) => w.step)), ...([].concat(gm.series.apis, gm.series.cookies, gm.series.storage).flatMap((s) => (s.values || []).map((v) => v.step))));
   const wallAt = ((gm.walls || []).filter((w) => w.shown).map((w) => w.step).sort((a, b) => a - b))[0] || null;
+  // Loads of other articles (the meter probe): the free limit counts distinct
+  // articles, not page loads.
+  const docUrl = (step) => { const l = ((guest && guest.evidence.loads) || []).find((x) => x.step === step); return l && l.document && l.document.url ? String(l.document.url).split("#")[0] : null; };
+  const urls = ((guest && guest.evidence.loads) || []).map((l) => docUrl(l.step)).filter(Boolean);
+  const multiUrl = new Set(urls).size > 1;
+  const freeBefore = (w) => (multiUrl ? new Set(((guest && guest.evidence.loads) || []).filter((l) => l.step < w).map((l) => docUrl(l.step)).filter(Boolean)).size : w - 1);
   const counters = [];
   const add = (kind, location, s, extra) => {
     const vals = (s.values || []).filter((v) => typeof v.value === "number").sort((a, b) => a.step - b.step);
@@ -50,8 +56,8 @@ function run(view) {
     const rule = { counter: s.key || s.path, kind, location, direction, step: consistent ? Math.abs(d) : null, consistent, wallAt };
     // Limit.
     if (wallAt) {
-      const free = wallAt - 1;
-      rule.limit = { value: free, status: consistent ? "CONFIRMED" : "INFERRED", basis: "the wall appeared on guest load " + wallAt + " after " + free + " free view(s)" + (consistent ? " while the counter moved by " + Math.abs(d) + " per view" : "") };
+      const free = freeBefore(wallAt);
+      rule.limit = { value: free, status: consistent ? "CONFIRMED" : "INFERRED", basis: "the wall appeared on guest load " + wallAt + " after " + free + " free " + (multiUrl ? "article(s)" : "view(s)") + (consistent ? " while the counter moved by " + Math.abs(d) + " per view" : "") };
     } else if (direction === "down" && consistent) {
       const atFirst = vals[0].value;
       rule.limit = { value: atFirst + Math.abs(d) * (vals[0].step), status: "INFERRED", basis: "a remaining-views counter that would reach 0 after " + (atFirst / Math.abs(d)) + " more view(s); no wall within " + loads + " load(s)" };
@@ -77,8 +83,8 @@ function run(view) {
   for (const c of gm.series.cookies || []) add("cookie", c.serverSet && c.httpOnly ? "server" : c.serverSet ? "server-set, readable by the page" : "client", c);
   for (const s of gm.series.storage || []) add("storage", "client", s);
   const best = counters.slice().sort((x, y) => (y.limit.status === "CONFIRMED") - (x.limit.status === "CONFIRMED") || (y.location === "server") - (x.location === "server"))[0] || null;
-  const summary = best ? { limit: best.limit, step: best.step, direction: best.direction, reset: best.reset, location: best.location, counter: best.counter } : wallAt ? { limit: { value: wallAt - 1, status: "INFERRED", basis: "the wall appeared on guest load " + wallAt + "; no counter was observed" } } : null;
-  return { findings: [], facts: { meter: { loads, wallAt, counters: counters.slice(0, 20), rule: summary } } };
+  const summary = best ? { limit: best.limit, step: best.step, direction: best.direction, reset: best.reset, location: best.location, counter: best.counter } : wallAt ? { limit: { value: freeBefore(wallAt), status: multiUrl ? "CONFIRMED" : "INFERRED", basis: "the wall appeared on guest load " + wallAt + " after " + freeBefore(wallAt) + " free " + (multiUrl ? "article(s)" : "view(s)") + "; no counter was observed" } } : null;
+  return { findings: [], facts: { meter: { loads, wallAt, distinctArticles: multiUrl ? new Set(urls).size : null, counters: counters.slice(0, 20), rule: summary } } };
 }
 
 module.exports = { run, windowOf };

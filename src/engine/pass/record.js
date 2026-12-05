@@ -9,6 +9,38 @@ const { redactUrl } = require("../../redact/mask");
 const { settle } = require("../settle");
 const { loadWithTimeout } = require("./shared");
 
+// Value-free summary of load i for the adaptive policy: the same wall
+// detector the paywall analyzer uses, the document's status (and wait time),
+// a bot challenge, the login verdict, view counters in storage / cookies.
+const COUNTERISH = /(meter|view|count|article|read|visit|pv|quota|remaining|left|limit|credit)/i;
+function liveSummary(P, i) {
+  const { wallAt } = require("../../analyzers/paywall");
+  const { summarizeDom } = require("../../collectors");
+  const { loginVerdict } = require("../../model/evidence");
+  const dom = P.liveSteps.dom[i] || null;
+  const pe = { loads: [summarizeDom(i, dom)], text: P.liveSteps.text[i] ? [P.liveSteps.text[i]] : [], mutationsByLoad: P.liveSteps.mut[i] ? [P.liveSteps.mut[i]] : [] };
+  let wall = false;
+  try { wall = !!wallAt(pe, i).shown; } catch (e) {}
+  const doc = (P.net.state && P.net.state.docSteps && P.net.state.docSteps[i]) || null;
+  let rec = null;
+  if (doc) for (const r of P.net.requests.values()) if (r.requestId === doc.requestId) { rec = r; break; }
+  const h = (rec && rec.respHeaders) || {};
+  const ra = parseInt(h["retry-after"], 10);
+  const title = String((dom && dom.title) || "").trim();
+  const { CHALLENGE_TITLE } = require("../../analyzers/botwall");
+  const challenged = /challenge/i.test(String(h["cf-mitigated"] || "")) || /captcha|challenge|block/i.test(String(h["x-amzn-waf-action"] || "")) || (CHALLENGE_TITLE.test(title) && (!doc || [200, 403, 429, 503].includes(doc.status)));
+  const counters = {};
+  const snap = P.liveSteps.snap[i];
+  if (snap) {
+    for (const x of snap.items || []) if (x.num != null && COUNTERISH.test(x.key)) counters["s:" + x.key] = x.num;
+    for (const c of snap.cookies || []) if (c.num != null && COUNTERISH.test(c.name)) counters["c:" + c.name] = c.num;
+  }
+  const words = dom && dom.content ? dom.content.wordCountApprox || 0 : 0;
+  const ld = (dom && dom.jsonld) || [];
+  return { wall, docStatus: doc ? doc.status : null, retryAfterSec: Number.isFinite(ra) ? ra : null, challenged, loginVerdict: loginVerdict(dom).verdict, counters,
+    articleLike: words >= 150 || ld.some((x) => /Article|Posting|Story/i.test(String(x.type || ""))) || ((dom && dom.paywall && dom.paywall.totalIndicators) || 0) > 0 };
+}
+
 async function runSteps(P) {
   const { caps, ctx, emit, label, net, spec, step, targetUrl } = P;
   // ---- loads 1..N in the same partition (meters accumulate) ----------------
@@ -26,7 +58,7 @@ async function runSteps(P) {
     if (i > 1 && spec.betweenLoadsMs) await new Promise((r) => setTimeout(r, spec.betweenLoadsMs));
     ctx.phase && ctx.phase(label, i, "navigate", "running");
     emit("rs.load.start", { step: i });
-    const navI = await loadWithTimeout(P.win, targetUrl, caps.navTimeoutMs);
+    const navI = await loadWithTimeout(P.win, (i > 1 && P.nextUrl) || targetUrl, caps.navTimeoutMs);
     if (i === 1) P.nav = navI;
     step("navigation" + sfx, navI.timedOut ? "timeout" : navI.ok ? "ok" : "failed: " + navI.error);
     if (i === 1) await P.shoot("load");
@@ -41,6 +73,17 @@ async function runSteps(P) {
     await P.analyzeStep(i, sfx);
     P.loadsDone = i;
     ctx.phase && ctx.phase(label, i, "load", "done");
+    // Adaptive plan: the policy decides from a value-free summary of this load.
+    if (spec.adaptive) {
+      if (i === 1 && spec.siblingsFor && Array.isArray(P.rawLinks)) { try { spec.adaptive.setSiblings(spec.siblingsFor(P.rawLinks)); } catch (e) {} }
+      const sum = liveSummary(P, i);
+      const d = spec.adaptive.after(i, sum) || {};
+      emit("rs.adaptive", { step: i, wall: !!sum.wall, stop: !!d.stop, reason: d.reason || null, plain: d.plain || null, nextUrl: d.nextUrl ? redactUrl(d.nextUrl) : null, waitMs: d.waitMs || null });
+      if (d.stop) { P.adaptiveStop = d; break; }
+      if (d.waitMs) await new Promise((r) => setTimeout(r, Math.min(d.waitMs, 30000)));
+      if (d.nextUrl) P.nextUrl = d.nextUrl;
+      else if (d.reason !== "backoff") P.nextUrl = P.nextUrl || null;
+    }
   }
   if (rec0) {
     // ---- Record Flow: the operator drives a visible window; the tool never
@@ -138,4 +181,4 @@ async function runSteps(P) {
   } else step("loads", P.loadsDone === loads ? "ok" : "partial", { requested: loads, completed: P.loadsDone });
 }
 
-module.exports = { runSteps };
+module.exports = { runSteps, liveSummary };

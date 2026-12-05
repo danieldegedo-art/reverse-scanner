@@ -34,18 +34,29 @@ const PROFILES = {
   },
 };
 
+// The one plan the app runs (zero configuration): the deepest safe capture
+// (deep caps: bodies, script sources, stylesheets, source maps, AST budget,
+// tall viewport) with adaptive loads instead of a fixed count - guests up to
+// 12 loads, sessions up to 4 (src/engine/adaptive.js decides) - and a
+// shorter dwell, since loads repeat until the wall shows. Guest pages get
+// screenshots; session pages never do.
+PROFILES.auto = {
+  label: "Automatic", etaMinutes: 6, loads: 12, sessionLoads: 4, betweenLoadsMs: 2500, adaptive: true,
+  caps: Object.assign({}, PROFILES.deep.caps, { minDwellMs: 3000, settleMaxMs: 15000, passDeadlineMs: 420000 }),
+};
+
 // opts: { profile, loads, caps (overrides) } -> { profile, loads, betweenLoadsMs, caps }
 function resolveProfile(opts) {
   const o = opts || {};
   const name = PROFILES[o.profile] ? o.profile : "standard";
   const p = PROFILES[name];
-  const loads = Math.max(1, Math.min(10, parseInt(o.loads, 10) || p.loads));
+  const loads = Math.max(1, Math.min(p.adaptive ? 12 : 10, parseInt(o.loads, 10) || p.loads));
   const caps = Object.assign({}, DEFAULT_CAPS, p.caps, o.caps || {});
-  return { profile: name, label: p.label, etaMinutes: p.etaMinutes, loads, betweenLoadsMs: o.betweenLoadsMs != null ? o.betweenLoadsMs : p.betweenLoadsMs, caps };
+  return { profile: name, label: p.label, etaMinutes: p.etaMinutes, loads, sessionLoads: p.sessionLoads || loads, adaptive: !!p.adaptive, betweenLoadsMs: o.betweenLoadsMs != null ? o.betweenLoadsMs : p.betweenLoadsMs, caps };
 }
 
 function listProfiles() {
-  return Object.entries(PROFILES).map(([id, p]) => ({ id, label: p.label, etaMinutes: p.etaMinutes, loads: p.loads }));
+  return Object.entries(PROFILES).filter(([id]) => id !== "auto").map(([id, p]) => ({ id, label: p.label, etaMinutes: p.etaMinutes, loads: p.loads }));
 }
 
 module.exports = { PROFILES, resolveProfile, listProfiles };

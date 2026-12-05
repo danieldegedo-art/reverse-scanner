@@ -20,6 +20,24 @@ const ASSET = /\.(png|jpe?g|gif|webp|svg|ico|css|js|mjs|map|json|xml|txt|pdf|zip
 const LINKS_SOURCE = `(() => { const out = []; for (const a of document.querySelectorAll("a[href]")) { if (out.length >= 500) break; if (a.hasAttribute("download")) continue; const h = a.href; if (!/^https?:/i.test(h)) continue; out.push(h); } return out; })()
 //# sourceURL=__rs_scanner__/links.js`;
 
+// robots.txt of the target origin (cookie-less, listed). RFC 9309: 2xx parse,
+// 4xx allow everything, 5xx / unreachable crawl NOTHING.
+async function fetchRobots(ctx, targetUrl, emitScan, purpose, extraHosts) {
+  const target = new URL(targetUrl);
+  const hostNames = new Set([target.hostname.toLowerCase()].concat((extraHosts || []).map((h) => String(h).toLowerCase().replace(/:\d+$/, ""))));
+  let groups = [], policy = null, info = null;
+  try {
+    const { session } = require("electron");
+    const ses = session.fromPartition("rs-metadata");
+    const r = await toolFetch({ url: target.origin + "/robots.txt", ses, timeoutMs: 10000, maxBytes: 512 * 1024, credentials: "omit", allowHost: (h) => hostNames.has(h), purpose: purpose || "robots.txt", emitScan });
+    policy = robotsPolicy(r.status, r.body, null);
+    groups = policy.mode === "parsed" ? parseRobots(r.body) : [];
+    info = { status: r.status, groups: groups.length, rules: groups.reduce((a, g) => a + g.rules.length, 0), mode: policy.mode, reason: policy.reason };
+  } catch (e) { policy = robotsPolicy(null, null, e.message); info = { error: e.message, mode: policy.mode, reason: policy.reason }; }
+  const allows = (pathAndQuery) => policy.mode !== "disallow-all" && robotsAllows(groups, pathAndQuery).allowed;
+  return { groups, policy, info, allows, crawlDelay: (robotsAllows(groups, "/").crawlDelay || 0) };
+}
+
 // opts: { targetUrl, startLinks (raw hrefs from the primary pass), maxPages,
 //   maxDepth, delayMs, extraHosts, runPage(url, label) -> { pass, raw } }
 async function crawl(ctx, opts, emitScan) {
@@ -96,4 +114,4 @@ function interestOf(ev) {
     (ev.requests || []).filter((r) => /^(xhr|fetch)$/.test(r.resourceType || "")).length + ((d.jsonld || []).some((j) => j.isAccessibleForFree === false || j.isAccessibleForFree === "False") ? 10 : 0);
 }
 
-module.exports = { crawl, parseRobots, robotsAllows, robotsPolicy, denyReason, LINKS_SOURCE, DENY, interestOf };
+module.exports = { crawl, fetchRobots, parseRobots, robotsAllows, robotsPolicy, denyReason, LINKS_SOURCE, DENY, interestOf };

@@ -11,7 +11,8 @@ const { runPass } = require("./pass");
 const { processSourceMaps } = require("./sourcemaps");
 const { fetchLazyChunks } = require("./lazychunks");
 const { fetchMetadata } = require("./metadata");
-const { crawl } = require("./crawl");
+const { crawl, fetchRobots } = require("./crawl");
+const { createPolicy, siblingLinks } = require("./adaptive");
 const { passEvidence, reduceScanEvents } = require("../model/evidence");
 const { finishBundle, renderReport, reportModel } = require("../model/pipeline");
 const { renderHtml } = require("../report/html");
@@ -89,7 +90,22 @@ async function performScan(targetUrl, emit, opts) {
   resetGuardStats();
   if (o.salt) setFingerprintSalt(o.salt);
   const prof = resolveProfile({ profile: o.profile, loads: o.loads, caps: o.caps });
-  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller, optIns: o.optIns });
+  // The automatic plan: adaptive loads (src/engine/adaptive.js). The per-site
+  // authorization covers the bounded extra checks: they run on their own and
+  // every one is listed in the report.
+  const auto = !!prof.adaptive;
+  const siteChecks = auth.checks === true && !o.record;
+  const optIns = Object.assign({}, o.optIns || {}, siteChecks ? { lazyChunks: true, metadataFiles: true } : {});
+  const ctx = createScanContext({ rootDir: o.rootDir, host: target.hostname, emit, startedAt, caps: prof.caps, testMode: o.testMode, salt: o.salt, saltStable: o.saltStable, controller: o.controller, optIns });
+  // Progress in seven plain stages (done / working / skipped with a reason).
+  const STAGES = [["load", "Loading the page"], ["identity", "Checking who you are"], ["requests", "Watching the content requests"], ["decision", "Finding the access decision"], ["compare", "Comparing guest and your account"], ["hidden", "Looking for hidden endpoints"], ["report", "Preparing your report"]];
+  const stageState = {};
+  const stage = (id, status, reason) => {
+    if (stageState[id] && stageState[id].status === status && !reason) return;
+    stageState[id] = { status, reason: reason || null };
+    const name = (STAGES.find((x) => x[0] === id) || [id, id])[1];
+    try { emit && emit({ kind: "stage", stage: id, name, status, reason: reason || null, text: name + ": " + status + (reason ? " (" + reason + ")" : "") }); } catch (e) {}
+  };
   // "The backend is materializing": what the passes so far revealed (counts
   // and templates only), sent to the UI after every pass.
   ctx.materialize = (passesSoFar) => {
@@ -108,7 +124,10 @@ async function performScan(targetUrl, emit, opts) {
       emit && emit({ kind: "live", text: "Backend materializing: " + ops.size + " operation(s), " + hosts.size + " host(s), " + chans.size + " channel(s), " + states.size + " state(s)", live: { operations: ops.size, hosts: hosts.size, channels: chans.size, states: Array.from(states), passes: passesSoFar.length, sample: Array.from(ops).slice(0, 8) } });
     } catch (e) { /* progress only */ }
   };
-  ctx.phase = (pass, stepNo, phase, status) => { try { emit && emit({ kind: "phase", pass, step: stepNo, phase, status, text: pass + " load " + stepNo + ": " + phase + " (" + status + ")" }); } catch (e) {} };
+  ctx.phase = (pass, stepNo, phase, status) => {
+    try { emit && emit({ kind: "phase", pass, step: stepNo, phase, status, text: pass + " load " + stepNo + ": " + phase + " (" + status + ")" }); } catch (e) {}
+    if (phase === "load" && status === "done" && !(stageState.load && stageState.load.status === "done")) { stage("load", "done"); stage("requests", "working"); }
+  };
   const emitScan = (m, p) => ctx.scanJournal.append({ t: Date.now(), m, p });
 
   // State matrix: every selected named session, then the guest view.
@@ -130,7 +149,9 @@ async function performScan(targetUrl, emit, opts) {
   const exportState = first ? first.exportState : null;
   const mode = first ? first.mode : null;
   const state = mode ? (exportState || { cookies: [], origins: [] }) : null;
-  const leakPlan = recordMode ? { wanted: [], authorized: false, reason: "not available in Record Flow" } : leakChannelPlan(o, target);
+  const leakPlan = recordMode ? { wanted: [], authorized: false, reason: "not available in Record Flow" }
+    : siteChecks ? { wanted: ["noJs", "crawlerUa", "alternates"], authorized: true, ack: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: "per-site authorization (" + (auth.by || "operator") + ")" } }
+    : leakChannelPlan(o, target);
   const crawlOn = !!(o.optIns && o.optIns.crawl) && !recordMode;
   const recordSpec = recordMode ? { controller: o.record.controller, chargeGuard: o.record.chargeGuard !== false, maxMs: o.record.maxMs || 30 * 60 * 1000, driverJs: o.testMode && typeof o.record.driverJs === "string" ? o.record.driverJs : null } : null;
   emitScan("rs.scan.start", { meta: {
@@ -141,7 +162,8 @@ async function performScan(targetUrl, emit, opts) {
     config: { mode: recordMode ? "record" : "scan", record: recordMode ? { chargeGuard: recordSpec.chargeGuard, maxMinutes: Math.round(recordSpec.maxMs / 60000), multiSession: multiRecord } : null, profile: prof.profile, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, includeGuest,
       states: usable.map((x) => ({ label: x.label, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode })).concat(includeGuest ? [{ label: usable.length ? "guest" : "guest-primary", kind: "guest" }] : []),
       scope: o.scope || null,
-      optIns: { lazyChunks: !!(o.optIns && o.optIns.lazyChunks), metadataFiles: !!(o.optIns && o.optIns.metadataFiles), crawl: !!(o.optIns && o.optIns.crawl) && !recordMode, sourceMapsWithSession: !!(o.optIns && o.optIns.sourceMapsWithSession) },
+      optIns: { lazyChunks: !!optIns.lazyChunks, metadataFiles: !!optIns.metadataFiles, crawl: !!optIns.crawl && !recordMode, sourceMapsWithSession: !!optIns.sourceMapsWithSession },
+      plan: auto ? "auto" : prof.profile, siteChecks, adaptive: auto ? { guestMaxLoads: prof.loads, sessionMaxLoads: prof.sessionLoads, meterProbe: siteChecks ? "up to 8 other articles of the site (robots.txt honoured)" : "off (no per-site authorization)" } : null,
       leakChannels: { requested: leakPlan.wanted, authorized: leakPlan.authorized, reason: leakPlan.reason || null, authorization: leakPlan.ack || null } },
     sessions: states.map((x) => ({ label: x.label || null, name: x.record ? x.record.name : null, kind: x.record ? x.record.label : null, mode: x.mode, usable: !!x.mode })),
     authorization: { host: target.hostname, acknowledged: true, at: auth.at || startedAt.toISOString(), by: auth.by || "operator", basis: auth.basis || null, programUrl: auth.programUrl ? redactUrl(auth.programUrl) : null, expires: auth.expires || null, scope: { registrableDomain: regDomain(target.hostname), hosts: [target.hostname].concat((o.scope && o.scope.extraFirstPartyHosts) || []) } },
@@ -150,20 +172,38 @@ async function performScan(targetUrl, emit, opts) {
 
   try {
     ctx.progress("Target: " + redactUrl(targetUrl), "muted");
-    ctx.progress("Profile: " + prof.label + " (" + prof.loads + " load(s) per state, about " + prof.etaMinutes + " min). States: " + usable.map((x) => x.label).concat(includeGuest ? [usable.length ? "guest" : "guest-primary"] : []).join(", ") + ".", "muted");
+    stage("load", "working");
+    if (!usable.length && !recordMode) stage("identity", "skipped", "no saved login for this site");
+    else if (!recordMode) stage("identity", "working");
+    ctx.progress(auto ? "Automatic plan: loads adapt to what the page shows (up to " + prof.loads + " as a guest, " + prof.sessionLoads + " per saved login). States: " + usable.map((x) => x.label).concat(includeGuest ? [usable.length ? "guest" : "guest-primary"] : []).join(", ") + "." : "Profile: " + prof.label + " (" + prof.loads + " load(s) per state, about " + prof.etaMinutes + " min). States: " + usable.map((x) => x.label).concat(includeGuest ? [usable.length ? "guest" : "guest-primary"] : []).join(", ") + ".", "muted");
     for (const x of states.filter((y) => !y.mode)) ctx.progress("Session \"" + (x.record ? x.record.name : "?") + "\" has no login data yet - skipped.", "warn");
     if (!usable.length) ctx.progress("No usable session selected - scanning as a guest only.", "warn");
+
+    // robots.txt first: the meter probe only visits articles it allows.
+    let robots = null;
+    if (auto && siteChecks && includeGuest && !ctx.signal.aborted) {
+      robots = await fetchRobots(ctx, targetUrl, emitScan, "robots.txt (meter probe: other articles of the site)", (o.scope && o.scope.extraFirstPartyHosts) || []);
+      emitScan("rs.robots", robots.info);
+    }
+    let stopAll = null;
+    const expiredSessions = [];
+    const loggedIn = [];
 
     // 1) Session passes (each named session, in selection order), then guest.
     const passes = [];
     const raws = [];
     for (const st of usable) {
-      if (ctx.signal.aborted) break;
+      if (ctx.signal.aborted || stopAll) break;
       const live = st.mode === "partition";
       const sstate = st.exportState || { cookies: [], origins: [] };
       ctx.progress("Session pass \"" + (st.record ? st.record.name : st.label) + "\" (" + (live ? "live session partition" : "cookie restore from encrypted export") + ")...", "info");
       if (multiRecord && usable.length > 1) ctx.progress("Multi-session Record Flow: session " + (usable.indexOf(st) + 1) + " of " + usable.length + (usable.indexOf(st) ? " - repeat the SAME flow as before (same pages, same order), then Stop." : " - record the flow, then Stop; you will repeat it in the next session."), "info");
-      const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0] });
+      const pr = await runPass(ctx, { label: st.label, role: { state: "session", kind: recordMode ? "record" : st === usable[0] ? "primary" : "compare", sessionId: st.record ? st.record.id || null : null }, partition: live ? st.record.partition : SCAN_PARTITION, live, useSession: true, state: sstate, targetUrl, loads: auto ? prof.sessionLoads : prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && st === usable[0],
+        adaptive: auto && !recordMode ? createPolicy({ kind: "session", maxLoads: prof.sessionLoads }) : null });
+      const why = pr.adaptiveStop;
+      if (why && why.reason === "expired") { expiredSessions.push({ id: st.record ? st.record.id : null, name: st.record ? st.record.name : st.label }); ctx.progress("Your saved login \"" + (st.record ? st.record.name : st.label) + "\" looks logged out; it may have expired. Log in again to include it.", "warn"); }
+      else if (!recordMode) loggedIn.push(st.label);
+      if (why && why.reason === "bot-challenge") stopAll = why;
       if (pr.error) ctx.progress(st.label + " pass ended early (partial): " + pr.error, "warn");
       emitScan("rs.pass.done", { label: pr.label, journal: pr.journal });
       const evp = passEvidence(pr.label, pr.collectors, pr.journal);
@@ -173,12 +213,17 @@ async function performScan(targetUrl, emit, opts) {
       else if (rs0) ctx.progress("Session cookies applied: " + rs0.applied + " of " + rs0.total + (rs0.failed.length ? " (" + rs0.failed.length + " failed: " + rs0.failed.map((f) => f.name).slice(0, 6).join(", ") + ")" : "") + (rs0.skipped.length ? " (" + rs0.skipped.length + " skipped)" : ""), rs0.failed.length || !rs0.applied ? "warn" : "ok");
       ctx.progress(st.label + " pass: HTTP " + (evp.evidence.status || "?") + " | " + evp.evidence.requests.length + " requests | " + (evp.evidence.bodyStats.captured || 0) + " bodies captured", evp.evidence.reachable ? "ok" : "warn");
     }
-    if (includeGuest && !ctx.signal.aborted) {
+    if (!recordMode && usable.length) stage("identity", "done", expiredSessions.length ? expiredSessions.length + " saved login(s) looked logged out" : null);
+    if (includeGuest && !ctx.signal.aborted && !stopAll) {
       const gl = usable.length ? "guest" : "guest-primary";
       ctx.progress((usable.length ? "Guest comparison pass" : "Primary pass (guest, no session)") + " - same capture and timing...", "info");
       if (multiRecord && usable.length) ctx.progress("Multi-session Record Flow: now as a guest - repeat the same flow as far as a guest can, then Stop.", "info");
       try {
-        const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec, collectLinks: crawlOn && !usable.length });
+        const pg = await runPass(ctx, { label: gl, role: { state: "guest", kind: recordMode ? "record" : usable.length ? "compare" : "primary" }, partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, useSession: false, state: null, targetUrl, loads: prof.loads, betweenLoadsMs: prof.betweenLoadsMs, record: recordSpec,
+          collectLinks: (crawlOn && !usable.length) || (auto && !recordMode),
+          adaptive: auto && !recordMode ? createPolicy({ kind: "guest", maxLoads: prof.loads, allowProbe: !!(robots && robots.policy && robots.policy.mode !== "disallow-all") }) : null,
+          siblingsFor: auto && robots ? (links) => siblingLinks(targetUrl, links, robots.allows, 8) : null });
+        if (pg.adaptiveStop && pg.adaptiveStop.reason === "bot-challenge") stopAll = pg.adaptiveStop;
         emitScan("rs.pass.done", { label: pg.label, journal: pg.journal });
         const evg = passEvidence(pg.label, pg.collectors, pg.journal);
         passes.push(evg); raws.push(pg); ctx.materialize(passes);
@@ -186,11 +231,15 @@ async function performScan(targetUrl, emit, opts) {
       } catch (e) { emitScan("rs.diag", { text: "Guest pass failed: " + e.message }); }
     }
     if (!passes.length) throw new Error(ctx.signal.aborted ? "scan cancelled before any pass completed" : "no pass completed");
+    if (stopAll) {
+      ctx.progress("The site's bot protection showed a challenge. We stopped here: the tool never solves or gets around these checks.", "warn");
+      emitScan("rs.diag", { text: "Scan stopped after a bot challenge (" + (stopAll.plain || stopAll.reason) + "); remaining page loads and extra checks were not run." });
+    }
 
     // 2) Opt-in leak channels: a no-JS load, a load declaring a crawler user
     //    agent, and the page's own advertised alternates (first party only).
     if (leakPlan.wanted.length && !leakPlan.authorized) ctx.progress("Leak-channel checks requested but skipped: " + leakPlan.reason + ".", "warn");
-    if (leakPlan.authorized && !ctx.signal.aborted) {
+    if (leakPlan.authorized && !ctx.signal.aborted && !stopAll) {
       const runLeak = async (label, channel, url, extra) => {
         if (ctx.signal.aborted) return;
         ctx.progress("Leak channel \"" + channel + "\" (opt-in): " + redactUrl(url), "info");
@@ -220,7 +269,7 @@ async function performScan(targetUrl, emit, opts) {
 
     // 2b) Opt-in bounded crawl in the primary state; the most interesting
     //     pages are re-scanned in the other states.
-    if (crawlOn && !ctx.signal.aborted) {
+    if (crawlOn && !ctx.signal.aborted && !stopAll) {
       const CRAWL_CAPS = { settleMaxMs: 8000, minDwellMs: 1000, screenshots: false, passDeadlineMs: 60000, netLog: false, maxSourceMaps: 0 };
       const stateSpec = (st) => st ? { partition: st.mode === "partition" ? st.record.partition : SCAN_PARTITION, live: st.mode === "partition", useSession: true, state: st.exportState || { cookies: [], origins: [] } }
         : { partition: usable.length ? GUEST_PARTITION : SCAN_PARTITION, live: false, useSession: false, state: null };
@@ -265,19 +314,22 @@ async function performScan(targetUrl, emit, opts) {
     if (ev1.evidence.navTimedOut) emitScan("rs.diag", { text: "Primary navigation hit the " + ctx.caps.navTimeoutMs / 1000 + "s timeout." });
 
     // 3) Tool-made requests: first-party source maps (bounded, listed).
+    stage("requests", "done");
+    if (stopAll) stage("hidden", "skipped", "stopped after a bot challenge");
+    else stage("hidden", "working");
     ctx.progress("Checking for source maps...", "info");
-    try { if (!ctx.signal.aborted) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
+    try { if (!ctx.signal.aborted && !stopAll) await processSourceMaps(ctx, { targetUrl, evidence: ev1.evidence, raw: p1.raw }, emitScan, session.fromPartition(first && first.mode === "partition" ? first.record.partition : SCAN_PARTITION)); }
     catch (e) { emitScan("rs.sourcemap.info", { overCap: 0, skippedThirdParty: [], error: e.message }); }
 
     // Opt-in: public metadata files of the target origin.
-    if (o.optIns && o.optIns.metadataFiles && !ctx.signal.aborted) {
+    if (optIns.metadataFiles && !ctx.signal.aborted && !stopAll) {
       ctx.progress("Fetching public metadata files (opt-in, cookie-less)...", "info");
       try { const md = await fetchMetadata(ctx, targetUrl, emitScan); ctx.progress("Metadata files: " + md.filter((m) => m.present).length + " of " + md.length + " present.", "ok"); }
       catch (e) { emitScan("rs.metadata", { kind: "error", error: e.message }); }
     }
 
     // Opt-in: lazy chunks / build manifests referenced by the page's bundles.
-    if (o.optIns && o.optIns.lazyChunks && !ctx.signal.aborted) {
+    if (optIns.lazyChunks && !ctx.signal.aborted && !stopAll) {
       ctx.progress("Fetching referenced lazy chunks (opt-in, cookie-less, bounded)...", "info");
       try {
         const entries = raws.filter((r) => !/^leak-/.test(r.label)).flatMap((r) => (r.raw && r.raw.chunks) || []);
@@ -287,8 +339,10 @@ async function performScan(targetUrl, emit, opts) {
       } catch (e) { emitScan("rs.chunk.info", { error: e.message }); }
     }
 
+    if (!stopAll) stage("hidden", "done");
     const finishedAt = new Date();
     emitScan("rs.scan.end", {
+      stopped: stopAll ? { reason: stopAll.reason, plain: stopAll.plain || null } : null, expiredSessions: expiredSessions.map((x) => ({ name: x.name })),
       finishedAt: finishedAt.toISOString(), durationMs: finishedAt - startedAt, cancelled: !!ctx.signal.aborted,
       notes: [
         (recordMode ? "Record Flow: an operator-driven recording (" + passes.map((x) => x.label).join(", ") + ")" : "Profile \"" + prof.label + "\": " + prof.loads + " load(s) of the target URL per state (" + passes.filter((x) => !/^(crawl|leak)-/.test(x.label)).map((x) => x.label).join(", ") + ")") + "; " + (crawlOn ? "plus an opt-in bounded crawl (" + passes.filter((x) => /^crawl-/.test(x.label)).length + " page load(s), same host, robots.txt honoured)" : "no crawling") + ", no endpoint guessing, no fuzzing.",
@@ -302,7 +356,13 @@ async function performScan(targetUrl, emit, opts) {
 
     // 4) Bundle from exactly what was journaled (what replay will see).
     ctx.progress("Analyzing evidence and building report...", "info");
+    stage("decision", "working");
+    if (loggedIn.length && passes.some((p) => /^guest/.test(p.label))) stage("compare", "working");
+    else stage("compare", "skipped", !usable.length ? "no saved login for this site" : stopAll ? "stopped after a bot challenge" : !loggedIn.length ? "the saved login looked logged out" : "no guest view");
     const bundle = finishBundle(reduceScanEvents(readJournal(scanJournal.file)), passes, { guard: guardStats() });
+    stage("decision", "done");
+    if (stageState.compare && stageState.compare.status === "working") stage("compare", "done");
+    stage("report", "working");
     // History: diff against the pinned baseline (else the previous scan of
     // this target), written next to the bundle and rendered as an appendix.
     // The scan journal is closed here: later diagnostics go into the bundle
@@ -366,8 +426,9 @@ async function performScan(targetUrl, emit, opts) {
     };
     const stamp = finishedAt.toISOString().replace(/[:.]/g, "-").slice(0, 19);
     const reportName = "reverse-scan_" + (target.hostname || "target").replace(/[^a-z0-9.-]/gi, "_") + "_" + stamp + ".txt";
+    stage("report", "done");
     ctx.progress("Scan complete. Report ready (" + report.length + " chars).", "ok");
-    return { ok: true, report, reportName, reportPath, summary, scanDir: ctx.scanDir.dir, bundle, guard: guardStats(), outputs, diff };
+    return { ok: true, report, reportName, reportPath, summary, scanDir: ctx.scanDir.dir, bundle, guard: guardStats(), outputs, diff, expiredSessions, stopped: stopAll ? { reason: stopAll.reason, plain: stopAll.plain || null } : null, stages: stageState };
   } catch (err) {
     ctx.progress("Scan failed: " + err.message, "error");
     try { await ctx.scanJournal.close(); } catch (e) {}

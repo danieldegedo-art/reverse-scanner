@@ -60,7 +60,7 @@ function passEvidence(label, collectorsOut, journalSummary) {
       storage: { snapshots: stg.snapshots || [], writes: stg.writes || [], keysWritten: stg.keysWritten || [], cookieChanges: stg.cookieChanges || [], cookieChangeCounts: stg.cookieChangeCounts || { set: 0, removed: 0 }, cookies: stg.cookies || null, cookiesVia: stg.cookiesVia || null, inventory: stg.inventory || null, serviceWorkers: stg.serviceWorkers || { registrations: [], versions: [] } },
       scripts: { list: sc.scripts || [], counts: sc.counts || {}, stylesheets: sc.stylesheets || [], stylesheetCounts: sc.stylesheetCounts || {} },
       backstop: ex.backstop || null, netlog: ex.netlog || null, mutations: ex.mutations || null, mutationsByLoad: ex.mutationsByLoad || [], screenshots: ex.screenshots || [], env: ex.env || null,
-      text: ct.text || [], vendorProbe: ct.vendor || [], recordSteps: ps.recordSteps || [], chargeGuard: ps.chargeGuard || null,
+      text: ct.text || [], vendorProbe: ct.vendor || [], recordSteps: ps.recordSteps || [], chargeGuard: ps.chargeGuard || null, adaptive: ps.adaptive || [],
       inlineStatic: stc.inline || [], ownCreds: stc.ownCreds || [], libProbe: stc.libProbe || [], secretStats: sec.stats || null,
       urlSignals: stc.urlSignals || [], listeners: stc.listeners || null,
       loads: (ps.domSteps || []).map((x) => Object.assign({}, x, { document: (net.documentsByLoad || {})[x.step] || null })),
@@ -101,6 +101,7 @@ function reduceScanEvents(events) {
       case "rs.chunk.info": out.chunkInfo = p; break;
       case "rs.leak": out.leakChannels.push(p); break;
       case "rs.leak.alternates": out.leakAlternates = p; break;
+      case "rs.robots": out.robots = p; break;
       default: break;
     }
   }
@@ -125,7 +126,9 @@ function assembleBundle(scan, passes, extra) {
       sessions: meta.sessions || [],
       cancelled: !!end.cancelled,
       mode: (meta.config && meta.config.mode) || "scan",
+      stopped: end.stopped || null, expiredSessions: end.expiredSessions || [],
     },
+    robots: scan.robots || null,
     passes,
     sourceMaps: scan.sourceMaps,
     activeRequests: scan.activeRequests,

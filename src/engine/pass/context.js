@@ -101,10 +101,14 @@ function createPassContext(ctx, spec) {
   const isCodeBody = (rec) => /^(script|stylesheet)$/.test(rec.resourceType || "") || /(javascript|ecmascript|css)/i.test(rec.mimeType || "") || isWasmRec(rec);
   const childWindows = [];
   const keyOf = (sid, requestId) => (sid ? sid + "|" + requestId : requestId);
+  // Live, value-free view of each load (the adaptive load policy reads it).
+  P.liveSteps = { dom: {}, text: {}, mut: {}, snap: {} };
+  const LIVE = { "rs.dom": "dom", "rs.text": "text", "rs.mutations": "mut", "rs.storageSnapshot": "snap" };
   const emit = (m, p, extra) => {
     const ev = Object.assign({ t: Date.now(), m, p }, extra || {});
     ev.seq = journal.append(ev);
     for (const c of collectors) { try { c.onEvent(ev); } catch (e) {} }
+    if (LIVE[m] && p && !(extra && extra.sid)) P.liveSteps[LIVE[m]][p.step || 1] = m === "rs.dom" ? p.result : p;
     return ev.seq;
   };
   const sidExtra = (sid) => (sid ? { sid } : null);
