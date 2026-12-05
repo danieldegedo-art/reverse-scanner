@@ -69,6 +69,9 @@ function observeState(bundle, facts, p, ctx) {
     const w = ((walls && walls.loads) || []).find((x) => x.step === s) || {};
     const ol = ov ? (ov.loads || []).find((x) => x.step === s) : null;
     const doc = docOf(pe, s);
+    const docUrl = (x) => (x && x.url ? String(x.url).split("#")[0] : null);
+    const first = docOf(pe, steps[0]);
+    const sibling = !!(doc && first && docUrl(doc) && docUrl(first) && docUrl(doc) !== docUrl(first));
     const ch = [];
     if (ol) {
       for (const [name, x] of [["raw server HTML", ol.rawHtml], ["page data blobs", ol.hydration], ["structured data", ol.jsonld], ["noscript block", ol.noscript], ["hidden page text", ol.dom]]) if (x) ch.push({ name, overlapRef: x.overlapRef, shingles: x.shingles, notVisible: x.notVisible });
@@ -81,9 +84,13 @@ function observeState(bundle, facts, p, ctx) {
     return {
       step: s, wall: !!w.shown, wallSignals: w.signals || [], firstWall: w.firstWall || null, firstWallMs: w.firstWallMs != null ? w.firstWallMs : null, lockMs: w.lockMs != null ? w.lockMs : null, removedChars: w.removedTextChars || 0,
       textOk: !!w.textOk, words: w.words || null,
-      visibleRatio: ol && Rn ? ratio(ol.visible.overlapRef || 0, Rn) : null, visibleShingles: ol ? ol.visible.shingles : null,
-      delivered: best && Rn ? { ratio: best.overlapRef / Rn, channel: best.name, requestId: best.requestId || null } : null,
+      sibling,
+      visibleRatio: ol && Rn && !sibling ? ratio(ol.visible.overlapRef || 0, Rn) : null, visibleShingles: ol ? ol.visible.shingles : null,
+      delivered: best && Rn && !sibling ? { ratio: best.overlapRef / Rn, channel: best.name, requestId: best.requestId || null } : null,
       hiddenShingles: ch.reduce((m, c) => Math.max(m, c.notVisible || 0), 0),
+      // How much text this load carried at all (page HTML or page text),
+      // comparable across loads of the same site without a reference.
+      deliveredShingles: ch.filter((c) => c.name === "raw server HTML" || c.name === "hidden page text" || c.name === "data response").reduce((m, c) => Math.max(m, c.shingles || 0), 0),
       doc: doc ? { ref: reqRef(L, doc, "main document, load " + s), status: doc.status, tStart: doc.tStart || null, cacheHit, variantHeaders: respNames.filter((h) => VARIANT_HEADER.test(h)), setCookies: (doc.setCookieNames || []).slice(0, 20), redirects: (doc.redirects || []).length } : null,
       assign: ((snap && snap.cookies) || []).filter((c) => EXP_COOKIE.test(c.name)).map((c) => ({ name: c.name, fp: c.fp || null })),
     };
@@ -155,7 +162,10 @@ function observe(bundle, facts) {
   const pw = f.paywall || {};
   const article = (() => {
     const types = ((pw.structuredData && pw.structuredData.types) || []).map(String);
-    const anyArticle = types.some((t) => /Article|BlogPosting|Report|Story/i.test(t)) || (pw.accounting || []).some((a) => (a.loads || []).some((l) => l.container)) || (pw.vendors || []).some((v) => v.kind === "paywall");
+    // An article: declared as one, a paywall vendor on the page, or real
+    // article-length text in some state (a page container alone is not enough).
+    const maxWords = (pw.accounting || []).reduce((m, a) => Math.max(m, ...(a.loads || []).map((l) => Math.max(l.domWords || 0, l.rawHtmlWords || 0))), 0);
+    const anyArticle = types.some((t) => /Article|BlogPosting|Report|Story/i.test(t)) || (pw.vendors || []).some((v) => v.kind === "paywall") || maxWords >= 150;
     return { likely: anyArticle, types };
   })();
   const codeOnly = ((f.api && f.api.operations) || []).filter((o) => o.codeOnly && o.firstParty !== false);

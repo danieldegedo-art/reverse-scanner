@@ -1,5 +1,5 @@
 {
-  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. Metrics named underGeneralized, rejectedTyped or decoyFalseDecodes are maximums.",
+  "_comment": "Decoder Bench CI ratchet (v3 M11). Minimums per metric; raise them as decoders improve, never lower them without a written reason. Metrics named underGeneralized, rejectedTyped or decoyFalseDecodes are maximums. Gate mapping (gate.*): enforcement-verdict accuracy per gate type across every scenario of the bench-gate-* fixtures; wrongConfirmed and leaks are maximums.",
   "endpoints.f1": 0.95,
   "endpoints.precision": 0.95,
   "endpoints.recallExercised": 0.95,
@@ -41,5 +41,22 @@
   "protobuf.streamingAccuracy": 1,
   "flow.nodeF1": 0.95,
   "flow.edgeF1": 0.95,
-  "flow.gedSimilarity": 0.9
+  "flow.gedSimilarity": 0.9,
+  "gate.verdictAccuracyMin": 0.95,
+  "gate.typeAccuracy": 0.95,
+  "gate.statesAccuracy": 0.95,
+  "gate.limitAccuracy": 1,
+  "gate.wrongConfirmed": 0,
+  "gate.leaks": 0,
+  "gate.byType.metered-article.verdictAccuracy": 0.95,
+  "gate.byType.usage-quota.verdictAccuracy": 0.95,
+  "gate.byType.credit.verdictAccuracy": 0.95,
+  "gate.byType.ai-model.verdictAccuracy": 0.95,
+  "gate.byType.plan-feature.verdictAccuracy": 0.95,
+  "gate.byType.seat.verdictAccuracy": 0.95,
+  "gate.byType.workspace-role.verdictAccuracy": 0.95,
+  "gate.byType.trial-expiry.verdictAccuracy": 0.95,
+  "gate.byType.api-quota.verdictAccuracy": 0.95,
+  "gate.byType.variance.verdictAccuracy": 0.95,
+  "gate.byType.risk-control.verdictAccuracy": 0.95
 }

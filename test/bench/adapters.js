@@ -187,6 +187,58 @@ function flow(bundle, T) {
   return { metrics: { flow: { recorded: !!fl, steps: fl ? fl.passes.reduce((a, p) => a + p.steps, 0) : 0, nodeF1: N.f1, edgeF1: E.f1, gedSimilarity: Math.round((1 - ged) * 1000) / 1000 } }, families: {} };
 }
 
+// Gate mapping (paywall / access gates): one scenario = one scan. The primary
+// gate's enforcement verdict and type are judged against the truth; walled /
+// entitled states by name ("guest" or the seeded session's name); a meter
+// limit when the truth has one; planted values must not appear in any output.
+function gate(bundle, T, ctx) {
+  const c = ctx || {};
+  const g = (bundle.facts && bundle.facts.gate) || null;
+  const p = g && g.gates && g.gates[0] ? g.gates[0] : null;
+  const nameOf = (label) => { const s = g && (g.states || []).find((x) => x.label === label); return s ? (s.kind === "guest" ? "guest" : s.name || s.label) : label; };
+  const predVerdict = p ? p.verdict.id : null, predType = p ? p.type : null;
+  const verdictOk = predVerdict === T.verdict;
+  const typeJudged = T.type != null;
+  const typeOk = typeJudged ? predType === T.type : true;
+  const sub = (want, got) => !want || want.every((x) => (got || []).includes(x));
+  const walledOk = p ? sub(T.walled, (p.walled || []).map(nameOf)) : !T.walled;
+  const entitledOk = p ? sub(T.entitled, (p.entitled || []).map(nameOf)) : !T.entitled;
+  const wrongConfirmed = (p && p.verdict.label === "CONFIRMED" && !verdictOk ? 1 : 0) + (p && typeJudged && p.typeLabel === "CONFIRMED" && !typeOk ? 1 : 0);
+  let limitOk = null;
+  if (T.limit != null) { const r = bundle.facts.meter && bundle.facts.meter.rule; limitOk = !!(r && r.limit && r.limit.value === T.limit); }
+  let leaks = [];
+  if (c.canaries && (c.scanDir || c.report)) leaks = require("../lib/canary").sweep({ canaries: c.canaries, dirs: c.scanDir ? [c.scanDir] : [], texts: { report: c.report || "" } });
+  const observedStages = p ? (p.lifecycle || []).filter((s) => s.status === "observed").length : 0;
+  const families = { "gate-verdict": { tp: p && p.verdict.label === "CONFIRMED" && verdictOk ? 1 : 0, fp: p && p.verdict.label === "CONFIRMED" && !verdictOk ? 1 : 0 } };
+  const item = { truthType: T.type, truthVerdict: T.verdict, predType, predVerdict, verdictLabel: p ? p.verdict.label : "UNKNOWN", typeLabel: p ? p.typeLabel : "UNKNOWN", verdictOk, typeOk, typeJudged, walledOk, entitledOk, limitOk, wrongConfirmed, leaks: leaks.length, leakSample: leaks.slice(0, 3).map((h) => h.canary + " in " + String(h.where).split("/").slice(-2).join("/")), observedStages };
+  return { metrics: { gateScenario: { verdictOk: verdictOk ? 1 : 0, typeOk: typeOk ? 1 : 0, wrongConfirmed, leaks: leaks.length, walledOk: walledOk ? 1 : 0, entitledOk: entitledOk ? 1 : 0, limitOk: limitOk == null ? null : limitOk ? 1 : 0, observedStages } }, families, item };
+}
+
+// Aggregate gate scenario items: accuracy per gate type (variance and risk
+// control count under their verdict), overall, and the safety counters.
+function gateAggregate(items) {
+  const byType = {};
+  const key = (x) => x.truthType || x.truthVerdict;
+  for (const x of items) {
+    const k = key(x);
+    const e = byType[k] || (byType[k] = { n: 0, verdictOk: 0, typeOk: 0 });
+    e.n++; if (x.verdictOk) e.verdictOk++; if (x.typeOk) e.typeOk++;
+  }
+  for (const e of Object.values(byType)) { e.verdictAccuracy = e.n ? e.verdictOk / e.n : 0; e.typeAccuracy = e.n ? e.typeOk / e.n : 0; }
+  const n = items.length;
+  const judgedType = items.filter((x) => x.typeJudged);
+  return {
+    scenarios: n, byType,
+    verdictAccuracy: n ? items.filter((x) => x.verdictOk).length / n : 0,
+    verdictAccuracyMin: Object.values(byType).reduce((m, e) => Math.min(m, e.verdictAccuracy), 1),
+    typeAccuracy: judgedType.length ? judgedType.filter((x) => x.typeOk).length / judgedType.length : 1,
+    statesAccuracy: n ? items.filter((x) => x.walledOk && x.entitledOk).length / n : 0,
+    limitAccuracy: items.filter((x) => x.limitOk != null).length ? items.filter((x) => x.limitOk).length / items.filter((x) => x.limitOk != null).length : 1,
+    wrongConfirmed: items.reduce((a, x) => a + x.wrongConfirmed, 0),
+    leaks: items.reduce((a, x) => a + x.leaks, 0),
+  };
+}
+
 // -> { metrics, families, format }
 function score(site, bundle, spec) {
   const T = site.TRUTH || {};
@@ -201,4 +253,4 @@ function score(site, bundle, spec) {
   return Object.assign(judge(bundle, T, { host }), { format: "rs.bench-truth/1" });
 }
 
-module.exports = { score, graphql, realtime, datamodel, infra, jsclient, protobuf, flow };
+module.exports = { score, graphql, realtime, datamodel, infra, jsclient, protobuf, flow, gate, gateAggregate };

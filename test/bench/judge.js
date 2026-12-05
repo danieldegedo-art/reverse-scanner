@@ -177,7 +177,7 @@ function checkThresholds(metrics, thresholds) {
     if (k.startsWith("_")) continue;
     const v = k.split(".").reduce((x, p) => (x == null ? x : x[p]), metrics);
     if (v == null) continue;
-    const isMax = /(underGeneralized|rejectedTyped|decoyFalseDecodes)$/.test(k);
+    const isMax = /(underGeneralized|rejectedTyped|decoyFalseDecodes|wrongConfirmed|leaks)$/.test(k);
     if (isMax ? v > min : v < min) fails.push(k + " = " + (Math.round(v * 1000) / 1000) + (isMax ? " > " : " < ") + min);
   }
   return fails;

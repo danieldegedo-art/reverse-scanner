@@ -134,7 +134,8 @@ function decideType(votes, ctx) {
     const plan = scored.find((x) => x.type === "plan-feature"); if (plan) plan.score = Math.min(plan.score, 2);
   }
   if (!scored.length) return { type: null, label: "UNKNOWN", why: [] };
-  scored.sort((a, b) => b.score - a.score || TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type));
+  const ord = (t) => (t === "login" ? 99 : TYPE_ORDER.indexOf(t));
+  scored.sort((a, b) => b.score - a.score || ord(a.type) - ord(b.type));
   const top = scored[0];
   if (top.type === "login") return { type: null, login: true, label: top.srcs.size >= 2 ? "CONFIRMED" : "INFERRED", why: top.why };
   return { type: top.type, label: top.srcs.size >= 2 ? "CONFIRMED" : "INFERRED", why: Array.from(new Set(top.why)).slice(0, 4), runnerUp: scored[1] ? scored[1].type : null };
@@ -147,6 +148,14 @@ function textWalled(l, hasRef) {
   return !!l.wall && (gatedWords(l) >= 30 || l.removedChars > 200 || (hasRef && l.visibleRatio != null && l.visibleRatio < 0.8));
 }
 
+// "GET host/api/articles/2" (delivery, raw path) vs a call's template.
+function matchesDelivery(c, deliveryOp) {
+  const m = /^(\S+)\s+[^/]*(\/.*)$/.exec(String(deliveryOp || ""));
+  if (!m || m[1] !== c.method) return false;
+  const a = String(c.template).split("/"), b = m[2].split("?")[0].split("/");
+  return a.length === b.length && a.every((x, i) => /^\{[^}]*\}$/.test(x) || x === b[i]);
+}
+
 function pageGate(obs, risky) {
   const hasRef = !!obs.reference;
   const states = obs.states.filter((s) => !s.challenged && !risky.has(s.label));
@@ -156,6 +165,9 @@ function pageGate(obs, risky) {
   const wLoads = W.loads.filter((l) => textWalled(l, hasRef) || (obs.article.likely && l.wall));
   const entitled = states.filter((s) => s.kind === "session" && s.loggedIn !== "logged-out" && !walledStates.includes(s) && (!hasRef || s.loads.some((l) => (l.visibleRatio || 0) >= 0.8)));
   const firstWalled = wLoads[0];
+  // The wall met on another article (meter probe): no full-text reference for
+  // it, so the guest's own page is the only measure (capped at INFERRED).
+  const hasRefW = hasRef && !firstWalled.sibling;
   const deliveredBest = wLoads.reduce((m, l) => (l.delivered && l.delivered.ratio > (m ? m.ratio : -1) ? l.delivered : m), null);
   const signals = { verdict: [], gateUi: [] };
   // Wall UI signal (the page itself).
@@ -172,20 +184,20 @@ function pageGate(obs, risky) {
   const V = [];
   const docRef = firstWalled.doc ? firstWalled.doc.ref : null;
   const gaps = obs.coverageGaps || [];
-  let verdict = null, guest = null, reason = null, settle = null;
+  let verdict = null, guest = null, reason = null, settle = null, capInferred = false;
   const del = deliveredBest ? deliveredBest.ratio : null;
   const deliveredViaApi = deliveredBest && deliveredBest.channel === "data response";
   // How the entitled state got the text: the document, or a data response.
   const delivery = obs.delivery || {};
   const viaDoc = delivery.value ? /main HTML document/.test(delivery.value) : null;
   const deliveryOp = delivery.apis && delivery.apis[0] ? delivery.apis[0].endpoint : null;
-  if (hasRef && del != null && del >= 0.8) {
+  if (hasRefW && del != null && del >= 0.8) {
     verdict = "ui-only"; guest = "yes";
     V.push(sig(pct(del) + " of the full text (as your account sees it) reached " + stateText(W) + "'s browser in the " + deliveredBest.channel, true, "overlap:" + W.label, docRef));
     V.push(...signals.gateUi);
-  } else if (hasRef && del != null && del < 0.3) {
+  } else if (hasRefW && del != null && del < 0.3) {
     const wantedApi = deliveryOp && !viaDoc;
-    const calledIt = wantedApi && W.calls.some((c) => deliveryOp.indexOf(c.template) >= 0 || deliveryOp.endsWith(c.path));
+    const calledIt = wantedApi && W.calls.some((c) => matchesDelivery(c, deliveryOp));
     if (wantedApi && !calledIt) {
       // The walled state never asked for the content: the client chose not to.
       const neg = decisions.filter((c) => c.fields.some((f) => verdictNegative(f) === true || counterExhausted(f, c.fields) === true) || c.vendor);
@@ -194,20 +206,41 @@ function pageGate(obs, risky) {
       V.push(sig(stateText(W) + "'s page never requested the content source \"" + deliveryOp + "\" that the account used", false, "absence:" + W.label, null));
       V.push(...signals.gateUi);
       guest = "no";
+      if (!verdict) { reason = "The page never asked for the text, and no stored value or answer that decides it was seen."; settle = "A recorded walk through the page as " + stateText(W) + " could show what decides it."; }
     } else {
       verdict = "server-denial"; guest = "no";
       V.push(sig("at most " + pct(del) + " of the full text reached " + stateText(W) + " over every observed channel", true, "overlap:" + W.label, docRef));
+      const refused = calledIt ? W.calls.find((c) => matchesDelivery(c, deliveryOp) && c.cell !== "allow") : null;
+      if (refused) { V.push(sig("the site's server refused the text's request \"" + refused.method + " " + refused.template + "\" for " + stateText(W) + " (status " + refused.status + (refused.errClasses.length ? ", error about " + refused.errClasses.join("/") : "") + ")", true, "net:" + refused.ref.id, refused.ref)); out.deniedCall = refused; }
       V.push(...signals.gateUi);
       if (firstWalled.doc && firstWalled.doc.status === 402) V.push(sig("the page itself was answered with \"payment required\" (402)", true, "net:" + firstWalled.doc.ref.id, firstWalled.doc.ref));
-      if (gaps.length) reason = "Not every channel was fully observed (" + gaps.join("; ") + "), so a leak elsewhere cannot be ruled out.";
+      if (gaps.length) { reason = "Not every channel was fully observed (" + gaps.join("; ") + "), so a leak elsewhere cannot be ruled out."; capInferred = true; }
     }
-  } else if (hasRef && del != null) {
+  } else if (hasRefW && del != null) {
     verdict = "server-denial"; guest = "partly";
     V.push(sig("only part of the full text (" + pct(del) + ") reached " + stateText(W) + "'s browser", true, "overlap:" + W.label, docRef));
     V.push(...signals.gateUi);
-  } else if (!hasRef) {
+  } else if (!hasRefW) {
+    capInferred = true;
     const hidden = firstWalled.hiddenShingles || 0, vis = firstWalled.visibleShingles || 0;
-    if (firstWalled.wall && hidden >= Math.max(20, 0.5 * vis)) {
+    // Free loads of the same guest (other articles of the site, or earlier
+    // free views): how much text a page carried when it was open.
+    const open = W.loads.filter((l) => !l.wall && l.textOk && (l.deliveredShingles || 0) > 0);
+    const openMax = open.reduce((m, l) => Math.max(m, l.deliveredShingles || 0), 0);
+    const ratioOpen = openMax >= 40 && firstWalled.wall ? (firstWalled.deliveredShingles || 0) / openMax : null;
+    if (ratioOpen != null && ratioOpen <= 0.4) {
+      verdict = "server-denial"; guest = "no";
+      V.push(sig("the walled page carried " + (firstWalled.deliveredShingles || 0) + " text passages, against " + openMax + " on the free pages " + stateText(W) + " read before", false, "count:" + W.label, docRef));
+      V.push(...signals.gateUi);
+      reason = "The wall was met on another article, which no paid session read: its full length is estimated from the free articles.";
+      settle = "Scan the walled article itself with a paid session.";
+    } else if (ratioOpen != null && ratioOpen >= 0.8) {
+      verdict = "ui-only"; guest = "yes";
+      V.push(sig("the walled page still carried " + (firstWalled.deliveredShingles || 0) + " text passages, as many as the free pages (" + openMax + ")", false, "count:" + W.label, docRef));
+      V.push(...signals.gateUi);
+      reason = "Estimated from the free articles " + stateText(W) + " read; no paid session read this article.";
+      settle = "Scan the walled article itself with a paid session.";
+    } else if (firstWalled.wall && hidden >= Math.max(20, 0.5 * vis)) {
       verdict = "ui-only"; guest = "yes";
       V.push(sig("text that was never shown (" + hidden + " passages vs " + vis + " shown) reached " + stateText(W) + "'s browser", false, "overlap:" + W.label, docRef));
       V.push(...signals.gateUi);
@@ -223,7 +256,8 @@ function pageGate(obs, risky) {
   }
   if (gaps.length && verdict === "server-denial") V.forEach((s) => { if (s.src.startsWith("overlap:")) s.direct = false; });
   out.verdict = verdict ? { id: verdict, signals: V, label: verdict ? labelOf(V) : "UNKNOWN", reason, settle } : { id: null, signals: [], label: "UNKNOWN", reason: "the text the guest received could not be measured", settle: "Re-scan; if it repeats, add a paid session" };
-  if (out.verdict.reason && out.verdict.label === "CONFIRMED" && /cannot|could not|No logged-in/.test(out.verdict.reason)) out.verdict.label = "INFERRED";
+  // Verdicts measured without a full-text reference are estimates: never CONFIRMED.
+  if (capInferred && out.verdict.label === "CONFIRMED") out.verdict.label = "INFERRED";
   out.guestAccess = guest;
   // Type votes.
   const votes = {};
@@ -315,8 +349,11 @@ function opGates(obs, risky) {
     const authOnly = onlyGuest && classes.every((k) => k === "auth") && dCalls.every((c) => c.status === 401 || c.status === 403 || c.cell === "login-redirect" || c.cell === "soft-deny");
     if (authOnly) { identity.push({ op: op.method + " " + op.template, denied, allowed, ref: dCalls[0].ref }); continue; }
     if (!allowed.length && !classes.some((k) => k !== "auth" && k !== "rate")) continue;
-    const W = states.find((s) => s.label === denied.find((l) => (states.find((x) => x.label === l) || {}).kind === "session") || denied[0]);
+    const wLabel = denied.find((l) => (states.find((x) => x.label === l) || {}).kind === "session") || denied[0];
+    const W = states.find((s) => s.label === wLabel);
     const E = allowed.map((l) => states.find((s) => s.label === l)).filter(Boolean);
+    if (W.kind === "session") for (const l of denied.slice()) { const st = states.find((x) => x.label === l); if (st && st.kind === "guest" && op.per.get(l).every((c) => !c.errClasses.some((k) => k !== "auth"))) denied.splice(denied.indexOf(l), 1); }
+    const dCallsW = denied.flatMap((l) => op.per.get(l).filter(isDenied));
     const dc = op.per.get(W.label).find(isDenied);
     const V = [sig("the site's server refused \"" + op.method + " " + op.template + "\" for " + stateText(W) + " (status " + dc.status + (dc.errClasses.length ? ", error about " + dc.errClasses.join("/") : "") + ")", true, "net:" + dc.ref.id, dc.ref)];
     const ec = E.find((s) => s.kind === "session") || E[0];
@@ -330,7 +367,7 @@ function opGates(obs, risky) {
     }
     if (lockedUi(W)) V.push(sig("the page shows an offer or a locked control to " + stateText(W) + " (" + ctaClassesOf(W).concat(((W.ui.locked || {}).lockMarked ? ["locked controls"] : [])).slice(0, 3).join(", ") + ")", false, "dom:" + W.label, null));
     const votes = {};
-    opVotes(votes, dCalls.concat(ec ? op.per.get(ec.label) : []));
+    opVotes(votes, dCallsW.concat(ec ? op.per.get(ec.label) : []));
     for (const f of wf.values()) if (f.neg) for (const k of f.classes) addVote(votes, k, 2, "field:" + (f.refs[0] || {}).id, "\"" + f.path + "\" said no");
     for (const k of ctaClassesOf(W)) addVote(votes, k, 1, "dom:" + W.label, "the page offers a " + k + " option");
     const allCalls = Array.from(op.per.values()).flat();
@@ -381,6 +418,12 @@ function opGates(obs, risky) {
     opVotes(votes, op.per.get(E.label), "net:");
     for (const f of negW) for (const k of f.classes) addVote(votes, k, 3, "field:" + (f.refs[0] || {}).id, "\"" + f.path + "\" said no");
     for (const d of diff) for (const k of d.a.classes) addVote(votes, k, 2, "field:" + (d.a.refs[0] || {}).id, "\"" + d.a.path + "\" differs");
+    // An explicit trial state in the deciding field ("expired", "trialing")
+    // is the strongest sign of a trial wall.
+    for (const d of diff) if (Array.from(d.a.values).concat(Array.from(d.b.values)).some((v) => /^"(trial|trialing|expired|lapsed|past_due)"$/.test(v))) addVote(votes, "trial", 4, "value:" + (d.a.refs[0] || {}).id, "\"" + d.a.path + "\" names a trial state");
+    // The other fields of the deciding responses: each class once per response.
+    const diffOps = new Set(diff.map((d) => d.a.op).filter(Boolean));
+    for (const c of W.calls.filter((x) => diffOps.has(x.template))) for (const k of new Set(c.fields.flatMap((f) => f.classes))) if (k !== "attribute" && k !== "verdict" && k !== "counter") addVote(votes, k, 1, "shape:" + c.ref.id, "the answer of " + c.template + " has " + k + " fields");
     for (const k of ctaClassesOf(W)) addVote(votes, k, 1, "dom:" + W.label, "the page offers a " + k + " option");
     const quotaCalls = W.calls.concat(E.calls).filter((c) => c.fields.some((f) => f.classes.includes("quota")));
     const type = decideType(votes, { apiSignals: apiSignalsOf((op.per.get(E.label) || []).concat(quotaCalls)) });
@@ -431,7 +474,8 @@ function decide(obs) {
   const pg = pageGate(obs, varLabels);
   if (pg) gates.push(pg);
   const og = opGates(obs, new Set());
-  gates.push(...og.gates);
+  const dv = obs.delivery && obs.delivery.apis && obs.delivery.apis[0] ? obs.delivery.apis[0].endpoint : null;
+  gates.push(...og.gates.filter((g) => !(pg && dv && g.resource && matchesDelivery({ method: g.resource.method, template: g.resource.template }, dv))));
   // Variance replaces a page gate built from the same state's loads.
   for (const v of variance) gates.unshift({ kind: "variance", resource: { kind: "page-text", template: obs.target ? obs.target.path : null, plain: "what the page shows" }, walled: [v.state], entitled: [], primaryWalled: v.state,
     verdict: { id: "variance", signals: v.signals, label: v.label, reason: null, settle: v.label === "CONFIRMED" ? null : "More visits would show whether the change follows an experiment, region or cache." }, guestAccess: "partly", type: { type: null, label: "UNKNOWN", why: [] }, cause: v.cause, strength: 4 });

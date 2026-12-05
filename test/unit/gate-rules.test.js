@@ -253,3 +253,14 @@ test("next step: no session -> add one; a logged-out session -> log in again", (
   const o2 = obs([state("old", "session", { loggedIn: "logged-out" }), guest], { reference: null, article: { likely: true } });
   assert.strictEqual(N.nextStep(o2, R.decide(o2)).kind, "login-again");
 });
+
+test("wall met on another article (meter probe): compared with the free articles, INFERRED", () => {
+  const free = (step) => load(step, { visibleRatio: null, delivered: null, deliveredShingles: 180, visibleShingles: 180, sibling: step > 1 });
+  const walled = (step, n) => load(step, { wall: true, wallSignals: ["1 overlay element(s)"], visibleRatio: null, delivered: null, deliveredShingles: n, visibleShingles: 0, hiddenShingles: n, sibling: true });
+  const den = primary(obs([state("pro", "session"), state("guest", "guest", { loads: [free(1), free(2), free(3), walled(4, 22)] })], { article: { likely: true } }));
+  assert.strictEqual(den.verdict.id, "server-denial", "a teaser covered by an overlay is not 'hidden text delivered'");
+  assert.strictEqual(den.verdict.label, "INFERRED");
+  const ui = primary(obs([state("pro", "session"), state("guest", "guest", { loads: [free(1), free(2), free(3), walled(4, 175)] })], { article: { likely: true } }));
+  assert.strictEqual(ui.verdict.id, "ui-only");
+  assert.strictEqual(ui.verdict.label, "INFERRED");
+});

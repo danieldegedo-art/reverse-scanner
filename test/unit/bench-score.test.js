@@ -55,3 +55,23 @@ test("trust table: labels per family + bench Wilson bound from the vendored cali
   const { allowConfirmed } = require("../bench/score");
   for (const [fam, c] of Object.entries(cal.families)) assert.strictEqual(!!c.allowConfirmed, allowConfirmed(c.tp, c.fp), fam + ": allowConfirmed must follow the Wilson rule");
 });
+
+// Gate mapping scorer (bench-gate-* scenarios).
+test("gate scorer: verdict / type per scenario, accuracy per gate type, wrong CONFIRMED counted", () => {
+  const { gate, gateAggregate } = require("../bench/adapters");
+  const bundle = (verdict, type, vLabel, tLabel) => ({ facts: { meter: null, gate: { states: [{ label: "session-1-free", kind: "session", name: "free" }, { label: "session-2-pro", kind: "session", name: "pro" }, { label: "guest", kind: "guest" }],
+    gates: [{ verdict: { id: verdict, label: vLabel }, type, typeLabel: tLabel, walled: ["session-1-free"], entitled: ["session-2-pro"], lifecycle: [] }] } } });
+  const T = { type: "credit", verdict: "server-denial", walled: ["free"], entitled: ["pro"] };
+  const ok = gate(bundle("server-denial", "credit", "CONFIRMED", "CONFIRMED"), T).item;
+  assert.ok(ok.verdictOk && ok.typeOk && ok.walledOk && ok.entitledOk);
+  assert.strictEqual(ok.wrongConfirmed, 0);
+  const bad = gate(bundle("ui-only", "plan-feature", "CONFIRMED", "CONFIRMED"), T).item;
+  assert.strictEqual(bad.wrongConfirmed, 2, "a CONFIRMED wrong verdict and a CONFIRMED wrong type");
+  const agg = gateAggregate([ok, bad, Object.assign({}, ok, { truthType: null, truthVerdict: "variance", typeJudged: false })]);
+  assert.strictEqual(agg.byType.credit.verdictAccuracy, 0.5);
+  assert.strictEqual(agg.byType.variance.verdictAccuracy, 1);
+  assert.strictEqual(agg.verdictAccuracyMin, 0.5);
+  assert.strictEqual(agg.wrongConfirmed, 2);
+  const { checkThresholds } = require("../bench/judge");
+  assert.deepStrictEqual(checkThresholds({ gate: agg }, { "gate.wrongConfirmed": 0 }), ["gate.wrongConfirmed = 2 > 0"]);
+});

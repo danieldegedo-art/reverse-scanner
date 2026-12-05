@@ -88,7 +88,7 @@ const ERR_CLASSES = [
   ["model", /\bmodels?\b|model[ _-]/i],
   ["role", /\broles?\b|role[ _-]|permission|insufficient[ _-]?(scope|privilege)|admin[ _-]?(only|required)|owner[ _-]?only|not[ _-]?(an?[ _-]?)?(admin|owner|editor)|read[ _-]?only|forbidden/i],
   ["meter", /meter|article[ _-]?limit|free[ _-]?(articles?|stories|views)/i],
-  ["quota", /quota|usage[ _-]?limit|limit[ _-]?(reached|exceeded|hit)|exceeded|daily[ _-]?limit|monthly[ _-]?limit|too[ _-]?many[ _-]?(messages|generations|requests)/i],
+  ["quota", /quota|usage[ _-]?limit|limit[ _-]?(reached|exceeded|hit)|exceeded|daily[ _-]?limit|monthly[ _-]?limit|too[ _-]?many[ _-]?(messages|generations|images|prompts)/i],
   ["rate", /rate[ _-]?limit|throttl|slow[ _-]?down|too[ _-]?many[ _-]?requests/i],
   ["plan", /upgrade|\bplans?\b|plan[ _-]|feature|\btiers?\b|premium|subscri|paywall|entitle|not[ _-]?included|pro[ _-]?(only|required)|paid[ _-]?(only|required)/i],
   ["auth", /log[ _-]?in|sign[ _-]?in|unauthenticated|not[ _-]?logged|session[ _-]?expired|unauthori[sz]ed/i],

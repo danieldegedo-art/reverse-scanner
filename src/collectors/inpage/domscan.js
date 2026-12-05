@@ -106,8 +106,8 @@ const DOMSCAN_SOURCE = `(() => {
       const ac = String(e.getAttribute("autocomplete") || "").toLowerCase();
       const nm = String((e.name || "") + " " + (e.id || "") + " " + (e.getAttribute("data-stripe") || "") + " " + (e.getAttribute("data-encrypted-name") || "")).toLowerCase();
       if (/^cc-(number|csc|exp)/.test(ac)) return ac === "cc-number" ? "card" : ac === "cc-csc" ? "cvc" : "expiry";
-      if (/\b(cvc|cvv|csc|cvn|security.?code)\b/.test(nm)) return "cvc";
-      if (/(card.?num|cardnumber|\bcc.?(num|number)\b|\bpan\b|card\[number\]|encrypted.?card)/.test(nm)) return "card";
+      if (/\\b(cvc|cvv|csc|cvn|security.?code)\\b/.test(nm)) return "cvc";
+      if (/(card.?num|cardnumber|\\bcc.?(num|number)\\b|\\bpan\\b|card\\[number\\]|encrypted.?card)/.test(nm)) return "card";
       if (/(exp.?(month|year|date)|expiry|expiration)/.test(nm) && /card|cc|exp/.test(nm)) return "expiry";
       if (e.type === "password") return "password";
       if (e.type === "email" || /^(email|username)$/.test(ac)) return "email";
@@ -176,18 +176,18 @@ const DOMSCAN_SOURCE = `(() => {
   // templates only: no text, no query, nothing is clicked.
   out.gateUi = safe(() => {
     const CTA = [
-      ["credits", /\b(buy|get|add|top ?up|refill|purchase)\b[^.]{0,20}\bcredits?\b|\bcredit (pack|bundle)s?\b/i],
-      ["seats", /\b(add|buy|purchase|request)\b[^.]{0,12}\bseats?\b|\bmore seats\b|\binvite (more )?(members|teammates)\b/i],
-      ["access", /\brequest (edit |admin )?access\b|\bask (an |your )?(admin|owner)\b|\bcontact (your )?(workspace |team )?(admin|owner)\b/i],
-      ["trial", /\b(free trial|start (a |your )?(free )?trial|try (it )?(for )?free|extend (your )?trial)\b/i],
-      ["upgrade", /\b(upgrade|go pro|get pro|get premium|get plus|unlock|switch plans?|change plans?|renew)\b/i],
-      ["subscribe", /\b(subscribe|subscription|become a (member|subscriber)|join now|abonnieren|s'abonner|suscr[ií]bete)\b/i],
-      ["sales", /\b(contact sales|talk to sales|book a demo|get a quote)\b/i],
-      ["pricing", /\b(pricing|see plans|compare plans|view plans|plans)\b/i],
-      ["register", /\b(register|sign up|create (an |a free )?account|join for free)\b/i],
+      ["credits", /\\b(buy|get|add|top ?up|refill|purchase)\\b[^.]{0,20}\\bcredits?\\b|\\bcredit (pack|bundle)s?\\b/i],
+      ["seats", /\\b(add|buy|purchase|request)\\b[^.]{0,12}\\bseats?\\b|\\bmore seats\\b|\\binvite (more )?(members|teammates)\\b/i],
+      ["access", /\\brequest (edit |admin )?access\\b|\\bask (an |your )?(admin|owner)\\b|\\bcontact (your )?(workspace |team )?(admin|owner)\\b/i],
+      ["trial", /\\b(free trial|start (a |your )?(free )?trial|try (it )?(for )?free|extend (your )?trial)\\b/i],
+      ["upgrade", /\\b(upgrade|go pro|get pro|get premium|get plus|unlock|switch plans?|change plans?|renew)\\b/i],
+      ["subscribe", /\\b(subscribe|subscription|become a (member|subscriber)|join now|abonnieren|s'abonner|suscr[ií]bete)\\b/i],
+      ["sales", /\\b(contact sales|talk to sales|book a demo|get a quote)\\b/i],
+      ["pricing", /\\b(pricing|see plans|compare plans|view plans|plans)\\b/i],
+      ["register", /\\b(register|sign up|create (an |a free )?account|join for free)\\b/i],
     ];
     const HREF = [["credits", /credits?|top-?up/i], ["seats", /seats?|licen[cs]es?/i], ["trial", /trial/i], ["upgrade", /upgrade|unlock/i], ["subscribe", /subscri|join|membership/i], ["sales", /contact-sales|sales|demo/i], ["pricing", /pricing|plans/i], ["checkout", /checkout|billing|payment|purchase/i], ["register", /register|sign-?up/i]];
-    const tmpl = (p) => String(p || "/").split("/").map((seg) => (/^\d+$/.test(seg) ? "{int}" : /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(seg) ? "{uuid}" : /^[A-Za-z0-9_-]{20,}$/.test(seg) ? "{id}" : seg.length > 40 ? "{seg}" : seg)).join("/").slice(0, 120);
+    const tmpl = (p) => String(p || "/").split("/").map((seg) => (/^\\d+$/.test(seg) ? "{int}" : /^[0-9a-f]{8}-[0-9a-f-]{27,}$/i.test(seg) ? "{uuid}" : /^[A-Za-z0-9_-]{20,}$/.test(seg) ? "{id}" : seg.length > 40 ? "{seg}" : seg)).join("/").slice(0, 120);
     const counts = {}, links = [];
     const els = document.querySelectorAll('a,button,[role="button"],input[type="submit"],input[type="button"]');
     let n = 0;
@@ -206,7 +206,7 @@ const DOMSCAN_SOURCE = `(() => {
       if (sameSite && links.length < 12 && !links.some((l) => l.cls === cls && l.path === tmpl(u.pathname))) links.push({ cls, path: tmpl(u.pathname), host: u.hostname === location.hostname ? null : u.hostname });
     }
     const locked = { disabled: 0, lockMarked: 0, ariaDisabled: 0 };
-    const LOCK = /\b(lock|locked|premium|pro-only|upgrade|paywall|gated|disabled-plan|requires-plan)\b/i;
+    const LOCK = /\\b(lock|locked|premium|pro-only|upgrade|paywall|gated|disabled-plan|requires-plan)\\b/i;
     let m = 0;
     for (const el of document.querySelectorAll("button,option,input,select,[role=option],[role=menuitem],[aria-disabled=true],[data-locked],[data-plan],[data-tier]")) {
       if (m++ > 4000) break;
