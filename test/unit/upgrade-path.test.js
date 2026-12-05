@@ -34,6 +34,12 @@ test("pathLinks: upgrade, plan, pricing, billing and checkout pages are followed
   assert.deepStrictEqual(r.offsite.map((x) => [x.host, x.cls, x.payment]), [["checkout.stripe.com", "checkout", true], ["billing.stripe.com", "checkout", true]]);
 });
 
+test("pathLinks: an action in the query (name or value) is never followed", () => {
+  const r = pathLinks(START, ["/billing?action=cancel", "/upgrade?step=confirm", "/checkout?intent=pay", "/pricing?do=x", "/plans?cmd=buy", "/upgrade?plan=pro&from=menu"]);
+  assert.deepStrictEqual(r.visit.map((x) => new URL(x.url).pathname + new URL(x.url).search), ["/upgrade?plan=pro&from=menu"]);
+  assert.strictEqual(r.skipped.acts, 5);
+});
+
 test("pathLinks: robots.txt rules and the shared seen-set are honoured", () => {
   const seen = new Set();
   const allows = (p) => !/^\/settings/.test(p);

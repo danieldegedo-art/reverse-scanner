@@ -762,3 +762,62 @@ procedurally (as bench-procgen does for REST) to n >= 73 scenarios per verdict,
 add recorded journals of consented real paywalls, and add a "gate-verdict"
 family to `vendor/calibration/decoder-bench-v1.json`, so CONFIRMED is gated by
 measured precision (Wilson lower bound >= 0.95) like every other claim family.
+
+## 7. Second run: the whole paywall flow, every paywall endpoint, coverage (v4.1)
+
+The first real scan (an app's upgrade page, with a saved login) showed what
+the first version could not do: it stopped at the one page, read only part of
+the site's code (served from a separate asset domain, which it treated as a
+third party), could not say how much it missed, called a login redirect an
+"article wall", let feature switches vote for a gate type, and listed the
+crawler check as something it could not check. This section records the fix.
+
+Decisions (operator-approved plan, 8 points):
+- **D22 Follow the upgrade path on its own** (`src/engine/upgrade-walk.js`,
+  `src/engine/paywall-path.js`). After the guest and login passes, from the
+  page each state ended on, visit the upgrade, plan-variant, pricing,
+  billing, checkout, subscription, trial, credits and seats pages the pages
+  link to, as that state. GET page visits only; robots.txt; at most 15 pages
+  per state and 40 in all; 2 links deep; >= 2 s apart; one back-off on
+  429 / 5xx, then stop; a bot challenge stops the walk. Never followed: links
+  that act (buy, pay, confirm, purchase, order, redeem, activate, claim, start
+  a trial, cancel, delete, remove, log out, unsubscribe, downgrade, refund,
+  apply a coupon), data addresses, files, other domains (a payment provider's
+  hosted checkout is recorded as where the flow continues, never opened). The
+  charge guard is on for every page the automatic plan loads.
+- **D23 Click-only steps** (choosing a plan, opening the payment form) stay
+  with the operator: "Walk through the upgrade yourself" (Record Flow,
+  charge guard on) is always offered on the answer screen and is the next
+  step on upgrade pages.
+- **D24 The site's own code, completely.** A host that serves most of the
+  page's scripts (>= 10 and >= 25 %, or the only code host of a page with
+  none of its own) and is not a public CDN or a vendor counts as the site's
+  code host, for reading only: code files, lazily loaded files and source
+  maps (`src/shared/codehosts.js`). The automatic plan has its own code
+  budget; each code file is read once per scan; capped lists say how many
+  were dropped.
+- **D25 Coverage in numbers** (`facts.gate.flow.coverage`): code files read of
+  all found (by host; loaded by the pages, loaded later, source maps), upgrade
+  pages visited of linked and why the rest were not, paywall endpoints called
+  / code-only, limits reached, and an upper bound of what may be missed.
+- **D26 Every paywall endpoint in one map** (`src/analyzers/gate/flow.js`):
+  called (states, pages, statuses), code-only (never called), payment
+  providers (integration facts only), each with why it counts: its address
+  (checkout, payment method, subscription, billing, upgrade, plans and
+  prices, trial, credits, coupon, usage limits, entitlement, seats) or the
+  plan / billing / limit fields its answer carries. Feature switches
+  (GrowthBook, Statsig, LaunchDarkly, flag maps) and interface text never
+  count and never decide; a weak word ("feature", "product") alone does not
+  tie an endpoint to the paywall.
+- **D27 Honest framing of app pages.** A guest sent to the login page is the
+  gate **Login required** (server-side denial for an HTTP redirect or a
+  refused request; otherwise server-issued decision, INFERRED); the login
+  screen's text is not article text; an upgrade / pricing / checkout page is
+  reported as the upgrade path itself. The crawler-announcing load meeting a
+  check is "the site checks crawlers (expected)". A page that never goes
+  quiet is watched for the full settle time, not a failed capture.
+- **D28 One results file.** `results.html` per scan (strict CSP, no script
+  runs, nothing external, through the leak guard): answer, flow, every
+  endpoint, coverage, lifecycle, could-not-check, next step, the full text
+  report and the data as JSON (`rs.results/1`). "Download results" saves it
+  to the Downloads folder as `<site>-paywall-map-<date>.html`.

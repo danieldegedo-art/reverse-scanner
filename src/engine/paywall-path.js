@@ -25,6 +25,8 @@ const PATH_CLASS = [
 ];
 // Links that act instead of showing a page: never followed on the path.
 const ACTS = /(^|[/_.?=&-])(buy|pay|pay-?now|purchase|confirm|order|place-?order|complete|redeem|activate|claim|accept|start-?(free-?)?trial|begin-?trial|one-?click|cancel|delete|remove|logout|log-?out|sign-?out|unsubscribe|downgrade|refund|apply-?coupon)([/_.?=&-]|$)/i;
+// Query names that carry an action (?action=..., ?do=..., ?cmd=...).
+const ACT_QUERY = /^(action|do|op|cmd)$/i;
 // Data addresses (never called by the tool) and files are not pages.
 const NOT_PAGE = /(^|\/)(api|edge-api|graphql|gql|rpc|claudeai-rpc|trpc|v\d+|_next\/data|wp-json|ajax|cdn-cgi)(\/|$)|\.(json|xml|js|mjs|css|png|jpe?g|gif|svg|webp|pdf|zip|txt|ico|woff2?)$/i;
 // Hosts of payment providers' hosted checkout / billing pages.
@@ -63,7 +65,10 @@ function pathLinks(pageUrl, links, opts) {
       continue;
     }
     if (NOT_PAGE.test(u.pathname)) { out.skipped.data++; continue; }
-    if (ACTS.test(u.pathname) || Array.from(u.searchParams.keys()).some((k) => ACTS.test("/" + k + "/")) || DENY.test(u.pathname)) { out.skipped.acts++; continue; }
+    // An acting link: in its path, a query name (?action=, ?do=, ?confirm=)
+    // or a query value (?step=confirm, ?intent=cancel).
+    const qActs = Array.from(u.searchParams.entries()).some(([k, v]) => ACTS.test("/" + k + "/") || ACT_QUERY.test(k) || ACTS.test("/" + v + "/") || DENY.test(v));
+    if (ACTS.test(u.pathname) || DENY.test(u.pathname) || qActs) { out.skipped.acts++; continue; }
     if (o.allows && !o.allows(u.pathname + u.search)) { out.skipped.robots++; continue; }
     const key = u.href;
     if (seen.has(key) || key === base.href) continue;

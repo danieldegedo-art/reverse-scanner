@@ -35,6 +35,13 @@ buys anything. Use it only on sites you are allowed to test.
    are allowed to test the site (remembered for 90 days, covers the extra
    checks), and runs to a finished answer.
 
+3. **Download results.** One click saves the all-in-one results file to your
+   Downloads folder (`<site>-paywall-map-<date>.html`, shown in Finder): the
+   answer, the paywall flow page by page, every paywall endpoint with its
+   status, the coverage numbers, the full report with its evidence index and
+   the data, embedded. It opens in any browser, offline; no script runs in it.
+   Every recent report has the same button.
+
 Expired logins are flagged with one action, "Log in again". A site without a
 saved login is mapped as a guest, with the suggestion to add one. Progress is
 shown in seven plain stages (loading the page, checking who you are, watching
@@ -51,7 +58,8 @@ seen directly), **Likely** (one sign, or indirect signs) or **Not determined**
 
 Every gate gets a **type** - metered article, usage/quota, credit, AI
 model-access, plan-feature, seat, workspace-role, trial-expiry or API-quota
-wall - and an **enforcement verdict**:
+wall, or **login required** when a guest is sent to the login page - and an
+**enforcement verdict**:
 
 | Verdict | Meaning |
 |---|---|
@@ -70,6 +78,23 @@ outcome, wall UI (and its timing relative to the decision), upgrade path
 access (what changes for an entitled login). Everything technical follows
 under "Expert detail" with a glossary.
 
+**The paywall flow.** For each saved login and the guest: the page opened,
+its redirects and where it ended (the upgrade page, the login page, ...),
+then every upgrade, plan, pricing, billing and checkout page the pages link
+to, page by page, with the paywall requests each page made, and where the
+flow continues on another domain (a payment provider's hosted checkout:
+recorded, never opened). Then **every paywall endpoint**: called (by whom, on
+which page, with which answer), named only in the site's code (listed, never
+called), or a payment provider's (integration facts only), each with why it
+counts. An upgrade or pricing page is reported as the upgrade path itself, not
+as content behind a wall.
+
+**How much it covered**, in numbers: the site's code files read of all found
+(by host, plus code loaded later and source maps), upgrade pages visited of
+all linked and why the rest were not, paywall endpoints called and code-only,
+limits that were reached, and an upper bound of what may still be missing
+("up to 12 code files we could not read may name more requests").
+
 ## What a scan does on its own
 
 The app always runs its deepest safe plan and adapts to what it sees
@@ -86,7 +111,19 @@ The app always runs its deepest safe plan and adapts to what it sees
 - each saved login gets 2 loads; one that looks logged out is reported as
   expired;
 - 429 / 5xx: it waits the site's Retry-After once (at most 30 s), then stops;
-- a bot challenge stops the whole scan and is reported as risk control;
+- a bot challenge stops the whole scan and is reported as risk control; a
+  check shown to the load that announces Google's crawler is reported as
+  "the site checks crawlers (expected)";
+- the site's own code is read completely, also when it comes from a
+  separate asset domain (detected: most of the page's scripts come from it;
+  public CDNs and vendors never count), each file once per scan, with its
+  lazily loaded files and source maps; nothing on that domain is ever called;
+- the upgrade path is followed: from the page each state ended on, the
+  upgrade, plan-variant, pricing, billing, checkout and subscription pages the
+  pages link to are visited as that state (page visits only, robots.txt, at
+  most 15 per state and 40 in all, two links deep, two seconds apart). Links
+  that act - buy, pay, confirm, start a trial, cancel, delete, log out - are
+  never followed, and the charge guard is on for every page;
 - with the per-site authorization it also runs, and lists in the report:
   a load with JavaScript off, a load announcing Google's crawler (to detect
   content served to crawlers but not to readers), the page's own AMP / print

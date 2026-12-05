@@ -41,12 +41,25 @@ HOW THE GATE WORKS, STEP BY STEP
 ------------------------------------------------------------------------------
   No gate was found on this page.
 
+THE PAYWALL FLOW
+------------------------------------------------------------------------------
+  As a guest:
+    1. Opened http://news.rsfix.test:<PORT>/article: answered normally.
+    The upgrade path was not followed further in this scan (it is part of the automatic plan).
+  All paywall requests: 0 made by the site's pages, and 0 more named only in the site's code (listed, never sent).
+
 WHAT THIS SCAN DID
 ------------------------------------------------------------------------------
   Looked at the page as: a guest.
   A guest: 1 page load.
   Extra checks (covered by your per-site confirmation):
     - The site's source maps: not run (the site's code referenced none).
+  How much we covered:
+    - The site's code: read 1 of 1 file. Loaded by the pages: 1 of 1 ("news.rsfix.test" 1 of 1).
+    - Source maps: the site's code pointed to none.
+    - Upgrade pages: not followed in this scan.
+    - Paywall requests: 0 made, 0 named only in the code.
+    - Possibly missed: upgrade pages linked from this page were not followed in this scan. Steps that need a click (choosing a plan, opening the payment form) are only seen when you walk through the upgrade yourself.
   Never done: no wall was bypassed, no request was changed, replayed or guessed, no bot check was solved,
   no form was submitted and nothing was bought. Requests found only in the site's code are listed, never sent.
 
@@ -78,6 +91,23 @@ authorized scan of a target the operator is permitted to test. Findings are
 passive observations (no brute force, fuzzing, or endpoint guessing was used).
 Sensitive values (secrets, tokens, query values, credentials) are redacted.
 Verify every finding before acting on it.
+
+A. PAYWALL ENDPOINTS - ALL PAGES AND STATES (called, and named only in code)
+------------------------------------------------------------------------------
+  0 called (0 first-party, 0 payment provider), 0 code-only (never called).
+  Payment providers: integration facts only (method, address template, status); their payloads are not decoded.
+
+
+  Upgrade path walk (per state):
+    guest-primary (guest): entry http://news.rsfix.test:<PORT>/article -> http://news.rsfix.test:<PORT>/article [200]
+
+  Coverage (numbers):
+    code files (loaded by the pages): 1 / 1 read; by host: news.rsfix.test 1/1
+    lazy chunks: 0 / 0 read (did not run)
+    source maps: 0 / 0 read
+    upgrade pages: 0 / 0 visited (walk did not run)
+    endpoints: 0 paywall called, 0 paywall code-only; all operations: 1 called, 0 code-only
+    complete: no (see the numbers above)
 
 0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)
 ------------------------------------------------------------------------------
@@ -136,7 +166,7 @@ Verify every finding before acting on it.
     storageInventory:ok (errors=0)
     cookieDump:     ok (via=session.cookies, count=0)
     unloadHop:      ok
-    bodies:         ok (captured=3, failed=0, truncated=0, skippedCap=0, skippedType=0, skippedNoBody=0, unfinished=0, capturedLate=0, statusFromExtraInfo=0)
+    bodies:         ok (captured=3, failed=0, truncated=0, skippedCap=0, skippedType=0, skippedNoBody=0, skippedDuplicate=0, unfinished=0, capturedLate=0, statusFromExtraInfo=0)
     backstop:       ok (cdp=3, webRequest=3, missingFromCdp=0)
   DOM paywall scan: 0 of 0 candidate elements
   Inline scripts captured for secret scan: 1 of 1
