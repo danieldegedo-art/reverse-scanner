@@ -156,6 +156,7 @@ function buildReportModel(bundle, opts) {
   push("  Everything below is the evidence behind the answer, for people who want the detail.");
   section("SCAN DETAILS (technical header)");
   for (const l of technicalHeader) push(l);
+  GS.renderFlowExpert(section, push, bundle);
 
   // ---------------------------------------------- 0. Decoded backend (Part 0)
   section("0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)");

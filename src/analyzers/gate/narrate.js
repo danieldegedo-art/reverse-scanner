@@ -293,15 +293,25 @@ function answerCard(obs, decided, extra) {
     const st = g ? (g.lifecycle || []).find((x) => x.key === "upgrade") : null;
     const u = upgradeOffers(obs, W);
     const offers = u.ctas.map((k) => quote(CTA_PLAIN[k] || k));
-    const ans = st && st.status === "observed" ? st.plain
+    let ans = st && st.status === "observed" ? st.plain
       : offers.length || u.plans.length ? (offers.length ? "The page offers " + listText(offers, 4) : "") + (u.plans.length ? (offers.length ? "; plans shown: " : "Plans shown: ") + listText(u.plans, 4) : "") + ". Nothing was bought or started."
       : "Not determined: the page offered no visible way to get access.";
-    add("restore", "How does access come back?", ans, u.ctas.length ? "CONFIRMED" : u.plans.length || u.code.length ? "INFERRED" : "UNKNOWN", []);
+    // The upgrade path the scan walked (./flow.js): pages, the checkout
+    // request and where the payment continues.
+    const fp = upgradePathText(obs.flow);
+    let status = u.ctas.length ? "CONFIRMED" : u.plans.length || u.code.length ? "INFERRED" : "UNKNOWN";
+    if (fp) {
+      ans = (/^Not determined/.test(ans) ? "" : ans.replace(/ Nothing was bought or started\.$/, "") + " ") + fp.text + " Nothing was bought or started.";
+      status = fp.strong && (u.ctas.length || fp.pages) ? "CONFIRMED" : status === "UNKNOWN" ? "INFERRED" : status;
+    }
+    add("restore", "How does access come back?", ans, status, fp ? fp.evidence : []);
   }
   // 7 Hidden.
   {
     const h = x.hidden || { total: 0, gate: [] };
-    add("hidden", "What might be hidden?", h.total ? h.total + " request" + (h.total === 1 ? "" : "s") + " named in the site's own code " + (h.total === 1 ? "was" : "were") + " never made by the page" + (h.gate.length ? ", including " + listText(h.gate.slice(0, 3).map((o) => quote(o.method + " " + o.template)), 3) : "") + ". We list them; we never call them." : "Nothing: every request named in the site's code that we could read was one the page made.", "INFERRED", h.gate.flatMap((o) => o.evidence || []).slice(0, 3));
+    const fe = obs.flow && !obs.flow.error ? (obs.flow.endpoints || []).filter((e) => e.seen === "code-only") : null;
+    if (fe && fe.length) add("hidden", "What might be hidden?", fe.length + " paywall request" + (fe.length === 1 ? " is" : "s are") + " named only in the site's code and never made by the pages, for example " + listText(fe.slice(0, 3).map((o) => quote(o.method + " " + o.template)), 3) + (h.total > fe.length ? "; " + h.total + " requests of all kinds are named only in the code" : "") + ". We list them; we never call them.", "INFERRED", []);
+    else add("hidden", "What might be hidden?", h.total ? h.total + " request" + (h.total === 1 ? "" : "s") + " named in the site's own code " + (h.total === 1 ? "was" : "were") + " never made by the page" + (h.gate.length ? ", including " + listText(h.gate.slice(0, 3).map((o) => quote(o.method + " " + o.template)), 3) : "") + ". We list them; we never call them." : "Nothing: every request named in the site's code that we could read was one the page made.", "INFERRED", h.gate.flatMap((o) => o.evidence || []).slice(0, 3));
   }
   // 8 What couldn't be checked.
   {
@@ -309,6 +319,29 @@ function answerCard(obs, decided, extra) {
     add("unchecked", "What couldn't be checked, and why?", items.length ? items.map((i) => i.plain).join(" ") : "Everything planned was checked.", items.length ? "INFERRED" : "CONFIRMED", []);
   }
   return card;
+}
+
+// The walked upgrade path in one plain sentence, or null.
+function upgradePathText(flow) {
+  if (!flow || flow.error || !(flow.states || []).length) return null;
+  const sess = flow.states.filter((s) => s.kind === "session");
+  const pages = flow.states.reduce((a, s) => a + (s.steps || []).length, 0);
+  const eps = flow.endpoints || [];
+  const checkout = eps.find((e) => e.seen === "called" && !e.vendor && e.area === "checkout");
+  const pricing = eps.find((e) => e.seen === "called" && !e.vendor && (e.area === "plans and prices" || e.area === "billing"));
+  const off = Array.from(new Set(flow.states.flatMap((s) => s.offsite || []).filter((o) => o.payment).map((o) => o.host)));
+  const vend = (flow.services || []).map((s) => s.name);
+  const parts = [];
+  const landed = sess.find((s) => s.entry && s.entry.finalCls && s.entry.finalCls !== "login" && s.entry.finalCls !== "other");
+  if (landed) parts.push("with your account the page leads to " + ({ upgrade: "the upgrade page", plans: "a plans page", checkout: "a checkout page", billing: "a billing page", subscribe: "a subscription page" }[landed.entry.finalCls] || "the upgrade page"));
+  if (pages) parts.push(pages + " more upgrade, plan, pricing, billing or checkout page" + (pages === 1 ? " was" : "s were") + " visited");
+  if (pricing) parts.push("prices come from " + quote(pricing.method + " " + pricing.template));
+  if (checkout) parts.push("the checkout starts with " + quote(checkout.method + " " + checkout.template));
+  if (off.length) parts.push("the payment continues at " + listText(off.map(quote), 2));
+  else if (vend.length) parts.push("payment runs through " + listText(vend, 2));
+  if (!parts.length) return null;
+  const text = "The upgrade path: " + parts.join("; ") + ".";
+  return { text, strong: !!(checkout || off.length || (pricing && vend.length)), pages, evidence: [checkout, pricing].filter(Boolean).flatMap((e) => e.evidence || []).slice(0, 3) };
 }
 
 function whenText(obs, g) {
@@ -380,4 +413,4 @@ function hiddenEndpoints(obs) {
   return { total: all.length, gate: gate.slice(0, 20), other: all.length - gate.length, sample: all.filter((o) => !GATE_CODE.test(o.template)).slice(0, 10).map((o) => o.method + " " + o.template) };
 }
 
-module.exports = { statusPlain, lifecycle, answerCard, couldNotCheck, nextStep, hiddenEndpoints, identityOf, upgradeOffers, whenText, typeName, VERDICTS };
+module.exports = { upgradePathText, statusPlain, lifecycle, answerCard, couldNotCheck, nextStep, hiddenEndpoints, identityOf, upgradeOffers, whenText, typeName, VERDICTS };

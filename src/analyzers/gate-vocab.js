@@ -78,6 +78,35 @@ function pathClasses(path) {
   return Array.from(out);
 }
 
+// Feature switches and experiments (GrowthBook, LaunchDarkly, Statsig,
+// Optimizely, Unleash, plain "flags" maps) are product configuration, never
+// an access decision: their key paths are excluded from decision fields.
+const FLAG_SEG = /^(features|feature_?flags|featureflags|flags|flag_?values|experiments|experiment_?config|gates|feature_?gates|dynamic_?configs|layer_?configs|growthbook|gb|statsig|launchdarkly|ld|ld_?flags|optimizely|unleash|toggles|feature_?toggles|split_?io|treatments|variations|remote_?config)$/i;
+const FLAG_LEAF = /^(default_?value|defaultvalue|rules|force|coverage|variations|hash_?attribute|value|on|off|enabled|rule_?id|experiment_?key|variation_?id|in_?experiment|tracking_?key|group_?name|secondary_?exposures|explicit_?parameters)$/i;
+function isFlagPath(path) {
+  const segs = String(path || "").replace(/^\$\.?/, "").split(/\.|\[\]|\{\}/).filter(Boolean);
+  if (segs.some((s) => FLAG_SEG.test(s))) return true;
+  // features.<name>.defaultValue / gates.<name>.value shapes under any parent.
+  return segs.length >= 2 && FLAG_LEAF.test(segs[segs.length - 1]) && /^(feature|gate|flag|experiment|config)s?$/i.test(segs[segs.length - 3] || "");
+}
+
+// Interface text (localized copy, message catalogs) names plans and prices
+// without deciding anything; it never counts as a decision field either.
+const COPY_SEG = /^(served_?copy|copy|copies|strings|i18n|translations?|messages_?catalog|catalog|locales?|intl|l10n|texts|labels|wording|microcopy|content_?strings)$/i;
+const isCopyPath = (path) => String(path || "").replace(/^\$\.?/, "").split(/\.|\[\]|\{\}/).filter(Boolean).some((x) => COPY_SEG.test(x));
+// Not a decision field: a feature switch, an experiment or interface text.
+const isNonDecisionPath = (path) => isFlagPath(path) || isCopyPath(path);
+// "plan" only because of a weak word (feature, product, addon): not enough
+// on its own to tie an endpoint to the paywall.
+const STRONG_PLAN = S("plan", "plans", "tier", "tiers", "subscription", "subscriptions", "subscribed", "subscriber", "premium", "paid", "entitlement", "entitlements", "entitled", "membership", "billing", "billable", "pro", "sku");
+function strongGatePath(path) {
+  const cl = pathClasses(path);
+  if (cl.some((c) => c !== "plan" && c !== "attribute" && c !== "role" && c !== "model" && c !== "verdict")) return true;
+  if (!cl.includes("plan")) return false;
+  const segs = String(path || "").replace(/^\$\.?/, "").split(/\.|\[\]|\{\}/).filter(Boolean).slice(-3);
+  return segs.some((x) => any(words(x), STRONG_PLAN));
+}
+
 // Error codes and short error messages -> one class (or null). Applied to
 // string values under error-like keys, in memory; only the class is kept.
 const ERR_KEY = /^(error|errors|err|code|error_?code|errorcode|reason|type|kind|message|msg|detail|details|title|status|error_?type|error_?description|description)$/i;
@@ -127,4 +156,4 @@ const VERDICTS = {
   "risk-control": { name: "Risk control", plain: "Bot protection or rate limiting, not the paywall." },
 };
 
-module.exports = { words, fieldClasses, pathClasses, errorClass, isErrorKey, GATE_TYPES, CLASS_TO_TYPE, VERDICTS, ERR_CLASSES };
+module.exports = { words, fieldClasses, pathClasses, isFlagPath, isCopyPath, isNonDecisionPath, strongGatePath, errorClass, isErrorKey, GATE_TYPES, CLASS_TO_TYPE, VERDICTS, ERR_CLASSES };

@@ -13,11 +13,15 @@
 //   unchecked    what could not be checked, and why
 //   checks       the extra checks the per-site authorization ran
 //   next         the one suggested next step
+//   flow         the paywall flow: the upgrade path per state, every
+//                paywall-related endpoint (called / code-only), payment
+//                services, and coverage numbers (./flow.js)
 
 const { makeFinding } = require("../../model/finding");
 const { observe } = require("./observe");
 const R = require("./rules");
 const N = require("./narrate");
+const { buildFlow } = require("./flow");
 const { VERDICTS, GATE_TYPES } = require("../gate-vocab");
 
 const A = "gate@1";
@@ -51,6 +55,9 @@ function extraChecks(bundle) {
 function run(view) {
   const bundle = view.bundle, facts = view.facts || {};
   const obs = observe(bundle, facts);
+  let flow = null;
+  try { flow = buildFlow(bundle, facts); } catch (e) { flow = { version: 1, error: String(e && e.message || e).slice(0, 200), states: [], endpoints: [], services: [], offsite: [], coverage: null }; }
+  obs.flow = flow;
   const decided = R.decide(obs);
   for (const g of decided.gates) g.lifecycle = N.lifecycle(obs, g);
   const checks = extraChecks(bundle);
@@ -86,7 +93,7 @@ function run(view) {
     version: 1, site: obs.site, target: obs.target,
     states: obs.states.map((s) => ({ label: s.label, kind: s.kind, name: s.name, loggedIn: s.loggedIn, challenged: s.challenged, loads: s.loads.length, walledLoads: s.loads.filter((l) => l.wall).map((l) => l.step) })),
     reference: obs.reference, gates, risk, identity: decided.identity.slice(0, 10),
-    answer, hidden, unchecked, checks, next,
+    answer, hidden, unchecked, checks, next, flow,
   } } };
 }
 

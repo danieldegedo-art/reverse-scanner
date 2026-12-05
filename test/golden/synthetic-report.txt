@@ -17,6 +17,10 @@ HOW THE GATE WORKS, STEP BY STEP
 ------------------------------------------------------------------------------
   Not determined (no gate analysis).
 
+THE PAYWALL FLOW
+------------------------------------------------------------------------------
+  Not determined (no gate analysis).
+
 WHAT THIS SCAN DID
 ------------------------------------------------------------------------------
   Looked at the page 2 way(s); see EXPERT DETAIL for each load.
@@ -52,6 +56,10 @@ authorized scan of a target the operator is permitted to test. Findings are
 passive observations (no brute force, fuzzing, or endpoint guessing was used).
 Sensitive values (secrets, tokens, query values, credentials) are redacted.
 Verify every finding before acting on it.
+
+A. PAYWALL ENDPOINTS - ALL PAGES AND STATES (called, and named only in code)
+------------------------------------------------------------------------------
+  NOT DETERMINED: no flow analysis for this scan.
 
 0. DECODED BACKEND (what the evidence says; every statement cited or marked NOT DETERMINED)
 ------------------------------------------------------------------------------

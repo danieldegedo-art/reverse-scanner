@@ -27,7 +27,7 @@ test("report front part: plain words only; technical detail starts at EXPERT DET
   const m = buildReportModel(b, {});
   assert.match(m.title, /^PAYWALL MAP - /);
   const plain = m.sections.filter((s) => s.kind === "answer");
-  assert.deepStrictEqual(plain.map((s) => s.title), ["THE ANSWER", "HOW THE GATE WORKS, STEP BY STEP", "WHAT THIS SCAN DID", "NEXT STEP"]);
+  assert.deepStrictEqual(plain.map((s) => s.title), ["THE ANSWER", "HOW THE GATE WORKS, STEP BY STEP", "THE PAYWALL FLOW", "WHAT THIS SCAN DID", "NEXT STEP"]);
   const firstExpert = m.sections.findIndex((s) => s.kind !== "answer");
   assert.ok(m.sections.slice(0, firstExpert).every((s) => s.kind === "answer"), "the answer comes first");
   for (const line of m.header.concat(...plain.map((s) => s.lines))) assert.strictEqual(jargonIn(line), null, "jargon in: " + line);
@@ -79,7 +79,7 @@ test("report front part with gate facts: four plain sections, labelled answers, 
   b.facts = Object.assign({}, b.facts, require("../../src/analyzers/gate").run({ bundle: b, facts: b.facts }).facts);
   const m = buildReportModel(b, {});
   const plain = m.sections.filter((s) => s.kind === "answer");
-  assert.deepStrictEqual(plain.map((s) => s.title), ["THE ANSWER", "HOW THE GATE WORKS, STEP BY STEP", "WHAT THIS SCAN DID", "NEXT STEP"]);
+  assert.deepStrictEqual(plain.map((s) => s.title), ["THE ANSWER", "HOW THE GATE WORKS, STEP BY STEP", "THE PAYWALL FLOW", "WHAT THIS SCAN DID", "NEXT STEP"]);
   const answer = plain[0].lines.filter((l) => /^    (Confirmed|Likely|Not determined):/.test(l));
   assert.strictEqual(answer.length, 8, plain[0].lines.join("\n"));
   for (const line of m.header.concat(...plain.map((s) => s.lines))) assert.strictEqual(jargonIn(line), null, "jargon in: " + line);
