@@ -17,6 +17,19 @@ function run(view) {
     const steps = (p.coverage && p.coverage.steps) || {};
     for (const [name, st] of Object.entries(steps)) {
       if (!st || OK_STATES.has(st.status)) continue;
+      // A page that never goes quiet (continuous background requests, open
+      // live connections) is not a failed capture: it was watched for the
+      // full settle time and analysed as it stood.
+      if (/^settle(#\d+)?$/.test(name) && st.status === "timeout") {
+        const d = st.detail || st;
+        findings.push(makeFinding({
+          analyzer: ANALYZER, rule: "coverage.busy-page", category: "coverage", severity: "info", confidence: "confirmed", passes: [p.label],
+          title: "Pass \"" + p.label + "\" (" + name + "): the page kept loading in the background" + (d.pendingAtEnd != null ? " (" + d.pendingAtEnd + " request(s) still open" + (d.longLived ? ", " + d.longLived + " long-lived" : "") + ")" : "") + "; it was watched for the full " + Math.round((d.waitedMs || 0) / 1000) + " s and analysed as it stood (not a failure).",
+          evidence: [{ t: "step", pass: p.label, id: name }],
+          fingerprint: "busy|" + p.label + "|" + name,
+        }));
+        continue;
+      }
       findings.push(makeFinding({
         analyzer: ANALYZER, rule: "coverage.step." + name, category: "coverage",
         severity: /^(debugger|network|navigation|domscan)$/.test(name) ? "medium" : "low",

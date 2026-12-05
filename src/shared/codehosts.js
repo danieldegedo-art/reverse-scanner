@@ -49,7 +49,14 @@ function detectCodeHosts(requests, targetHost, opts) {
 function ownHostsOf(bundle) {
   const sc = (bundle && bundle.scan) || {};
   const extra = (sc.config && sc.config.scope && sc.config.scope.extraFirstPartyHosts) || [];
-  const code = (sc.codeHosts || []).map((x) => (typeof x === "string" ? x : x.host));
+  // Scans from before code-host detection carry no list: detect it from
+  // the recorded requests (the same rule the scan uses).
+  let list = sc.codeHosts;
+  if (!Array.isArray(list)) {
+    let th = null; try { th = new URL(sc.target).hostname; } catch (e) { th = null; }
+    list = th ? detectCodeHosts(((bundle && bundle.passes) || []).filter((p) => !/^leak-/.test(p.label || "")).flatMap((p) => (p.evidence && p.evidence.requests) || []), th) : [];
+  }
+  const code = list.map((x) => (typeof x === "string" ? x : x.host));
   return Array.from(new Set(extra.concat(code).map((h) => String(h).toLowerCase())));
 }
 

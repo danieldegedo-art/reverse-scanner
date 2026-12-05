@@ -129,7 +129,7 @@ function assembleBundle(scan, passes, extra) {
       cancelled: !!end.cancelled,
       mode: (meta.config && meta.config.mode) || "scan",
       stopped: end.stopped || null, expiredSessions: end.expiredSessions || [],
-      codeHosts: scan.codeHosts || [],
+      codeHosts: Array.isArray(scan.codeHosts) ? scan.codeHosts : null, // null: an older scan (detected again by the analyzers)
     },
     robots: scan.robots || null,
     paywallPath: scan.paywallPath || null,

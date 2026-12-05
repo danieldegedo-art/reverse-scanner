@@ -21,11 +21,15 @@ const { passRole, isStatePass, sessionAppliedTo } = require("../../model/evidenc
 const { sampleOf } = require("../api");
 const { findOperation } = require("../../model/ids");
 const { parseUrl, hostPath } = require("../derive");
-const { pathClasses } = require("../gate-vocab");
+const { pathClasses, isNonDecisionPath } = require("../gate-vocab");
+const { clsOf } = require("../../engine/upgrade-walk");
+const { classify } = require("../../engine/paywall-path");
 const { cellOf } = require("../authz");
 const { VENDORS } = require("../paywall-vendors");
 const { registrableDomain } = require("../../shared/psl");
 
+// Pages that are the upgrade path itself (not content behind a wall).
+const UPGRADE_PAGE = /(^|\/)(upgrade|pricing|plans|compare-plans|checkout|billing|subscribe|subscription|membership|go-pro)(\/|$)/i;
 const EXP_COOKIE = /(^|[_-])(exp|experiment|variant|bucket|ab|abtest|ab_test|split|cohort|treatment|optimizely|growthbook|gbuuid|statsig|ld_)([_-]|$)|^_?(exp|ab|variant|bucket)/i;
 const VARIANT_HEADER = /^(x-(variant|experiment|ab-test|ab|bucket|cohort|split|test-group)(-[a-z]+)?|x-geo(-[a-z]+)?|x-country(-code)?|cf-ipcountry|x-vercel-ip-country|cloudfront-viewer-country|x-akamai-edgescape|x-client-geo)$/i;
 const RATELIMIT_HEADER = /^(ratelimit(-policy|-limit|-remaining|-reset)?|x-rate-?limit-[a-z-]+|x-quota-[a-z-]+|x-usage-[a-z-]+)$/i;
@@ -54,6 +58,20 @@ function stateName(bundle, p) {
   if (st && st.name) return st.name;
   const sess = ((bundle.scan && bundle.scan.sessions) || []).find((s) => s.label === p.label);
   return sess && sess.name ? sess.name : null;
+}
+
+// A state sent to the login page (the target itself is not a login page):
+// by the site's server (an HTTP redirect) or by the page itself.
+function loginRedirectOf(pe, ctx) {
+  if (!pe.finalUrl || clsOf(pe.finalUrl) !== "login" || ctx.targetIsLogin) return null;
+  const hops = pe.redirectChain || [];
+  const serverHop = hops.find((h) => h.status >= 300 && h.status < 400);
+  const doc = (pe.requests || []).find((r) => r.isDocument && (r.step || 1) === 1);
+  const docHop = doc && (doc.redirects || []).find((h) => h.status >= 300 && h.status < 400);
+  const hop = serverHop || docHop;
+  if (hop) return { how: "server", status: hop.status, ref: doc ? reqRef(pe.label || "", doc, "redirect to the login page") : null };
+  const cr = (pe.clientRedirects || []).find((x) => clsOf(x.url) === "login") || (pe.spaNavigations || []).find((x) => clsOf(x.url) === "login");
+  return { how: "page", reason: cr ? cr.reason || "the page navigated" : "the page moved itself", ref: doc ? reqRef(pe.label || "", doc, "the page that moved to the login page") : null };
 }
 
 function observeState(bundle, facts, p, ctx) {
@@ -105,9 +123,9 @@ function observeState(bundle, facts, p, ctx) {
     const u = parseUrl(r.url);
     const content = r.content && r.content.kind === "json" ? r.content : null;
     const fields = [];
-    for (const k of (content && content.keys) || []) { const cl = pathClasses(k.path); if (cl.length) fields.push({ path: k.path.replace(/\.\[\]/g, "[]"), classes: cl, type: k.type, value: k.value }); }
+    for (const k of (content && content.keys) || []) { if (isNonDecisionPath(k.path)) continue; const cl = pathClasses(k.path); if (cl.length) fields.push({ path: k.path.replace(/\.\[\]/g, "[]"), classes: cl, type: k.type, value: k.value }); }
     const seen = new Set(fields.map((f) => f.path));
-    for (const path of shapePaths(s.respShape, "", [], 0)) if (!seen.has(path)) { const cl = pathClasses(path); if (cl.length) { fields.push({ path, classes: cl, type: null, value: undefined }); seen.add(path); } }
+    for (const path of shapePaths(s.respShape, "", [], 0)) if (!seen.has(path) && !isNonDecisionPath(path)) { const cl = pathClasses(path); if (cl.length) { fields.push({ path, classes: cl, type: null, value: undefined }); seen.add(path); } }
     const postClasses = Array.from(new Set((r.postKeys || []).concat(r.postKeyPaths || []).flatMap((k) => pathClasses(k))));
     const vendor = u ? VENDORS.find((v) => v.kind === "paywall" && v.endpoints && v.endpoints.test(u.pathname)) : null;
     calls.push({
@@ -128,11 +146,11 @@ function observeState(bundle, facts, p, ctx) {
   const pushC = (x) => { const k = x.where + "|" + x.path; if (seenC.has(k) || client.length >= 40) return; seenC.add(k); client.push(x); };
   for (const s of steps) {
     const d = docOf(pe, s);
-    for (const h of (d && d.content && d.content.hydration) || []) for (const k of h.keys || []) { const cl = pathClasses(k.path); if (cl.length) pushC({ where: "page data (" + h.name + ")", path: k.path, classes: cl, type: k.type, value: k.value, ref: reqRef(L, d, "page data blob") }); }
+    for (const h of (d && d.content && d.content.hydration) || []) for (const k of h.keys || []) { if (isNonDecisionPath(k.path)) continue; const cl = pathClasses(k.path); if (cl.length) pushC({ where: "page data (" + h.name + ")", path: k.path, classes: cl, type: k.type, value: k.value, ref: reqRef(L, d, "page data blob") }); }
   }
   const last = snaps[snaps.length - 1];
   if (last) {
-    for (const i of last.items || []) { const cl = pathClasses(i.key); if (cl.length && (i.num != null || i.bool != null)) pushC({ where: "browser storage", path: i.key, classes: cl, type: i.bool != null ? "boolean" : "number", value: i.bool != null ? i.bool : i.num, ref: { t: "evt", pass: L, id: "rs.storageSnapshot#" + last.step } }); }
+    for (const i of last.items || []) { if (isNonDecisionPath(i.key)) continue; const cl = pathClasses(i.key); if (cl.length && (i.num != null || i.bool != null)) pushC({ where: "browser storage", path: i.key, classes: cl, type: i.bool != null ? "boolean" : "number", value: i.bool != null ? i.bool : i.num, ref: { t: "evt", pass: L, id: "rs.storageSnapshot#" + last.step } }); }
     for (const c of last.cookies || []) { const cl = pathClasses(c.name); if (cl.length && !c.httpOnly && (c.num != null || c.bool != null)) pushC({ where: "cookie readable by the page", path: c.name, classes: cl, type: c.bool != null ? "boolean" : "number", value: c.bool != null ? c.bool : c.num, ref: { t: "cookie", pass: L, id: c.name } }); }
   }
   const dom = pe.dom || {};
@@ -148,6 +166,7 @@ function observeState(bundle, facts, p, ctx) {
     loads, calls, client,
     ui: { ctas: gu.counts || {}, links: gu.links || [], locked: gu.locked || {}, wallTokens: tokens, login: au.login || 0, logout: au.logout || 0, account: au.account || 0, subscribe: au.subscribe || 0 },
     redirects: (pe.redirectChain || []).length, finalUrl: pe.finalUrl || null,
+    landed: pe.finalUrl ? clsOf(pe.finalUrl) : null, loginRedirect: loginRedirectOf(pe, ctx),
   };
 }
 
@@ -157,21 +176,32 @@ function observe(bundle, facts) {
   const site = target ? registrableDomain(target.hostname) : null;
   const ov = (bundle.content && bundle.content.overlap) || null;
   const ref = ov && ov.reference && ov.reference.usable && ov.reference.shingles >= 20 ? ov.reference : null;
-  const ctx = { ops: ((f.api && f.api.operations) || []).filter((o) => !o.codeOnly), overlap: ov, refShingles: ref ? ref.shingles : 0, site };
+  const targetIsLogin = target ? clsOf(target.href) === "login" : false;
+  const ctx = { ops: ((f.api && f.api.operations) || []).filter((o) => !o.codeOnly), overlap: ov, refShingles: ref ? ref.shingles : 0, site, targetIsLogin };
   const passes = (bundle.passes || []).filter((p) => isStatePass(p, bundle));
   const states = passes.map((p) => observeState(bundle, f, p, ctx));
+  // States that landed on the login page show the login screen, not the page:
+  // their text is not article text.
+  const onLogin = new Set(states.filter((s) => s.loginRedirect).map((s) => s.label));
   const pw = f.paywall || {};
   const article = (() => {
     const types = ((pw.structuredData && pw.structuredData.types) || []).map(String);
     // An article: declared as one, a paywall vendor on the page, or real
     // article-length text in some state (a page container alone is not enough).
-    const maxWords = (pw.accounting || []).reduce((m, a) => Math.max(m, ...(a.loads || []).map((l) => Math.max(l.domWords || 0, l.rawHtmlWords || 0))), 0);
+    const maxWords = (pw.accounting || []).filter((a) => states.some((s) => s.label === a.label) && !onLogin.has(a.label)).reduce((m, a) => Math.max(m, ...(a.loads || []).map((l) => Math.max(l.domWords || 0, l.rawHtmlWords || 0))), 0);
     const anyArticle = types.some((t) => /Article|BlogPosting|Report|Story/i.test(t)) || (pw.vendors || []).some((v) => v.kind === "paywall") || maxWords >= 150;
     return { likely: anyArticle, types };
   })();
   const codeOnly = ((f.api && f.api.operations) || []).filter((o) => o.codeOnly && o.firstParty !== false);
   return {
     target: target ? { host: target.hostname, path: target.pathname } : null, site,
+    // The page is part of the upgrade path itself (an upgrade, plans, pricing,
+    // checkout or billing page), for the target or where a login landed.
+    upgradePage: (() => {
+      const t = target && UPGRADE_PAGE.test(target.pathname) ? classify(target) || "upgrade" : null;
+      const sl = states.find((s) => s.kind === "session" && s.landed && /^(upgrade|checkout|billing|subscribe)$/.test(s.landed) && UPGRADE_PAGE.test(String(s.finalUrl || "").replace(/^https?:\/\/[^/]+/, "").split("?")[0]));
+      return t ? { cls: t, where: "target" } : sl ? { cls: sl.landed, where: sl.label } : null;
+    })(),
     reference: ref ? { label: ref.label, shingles: ref.shingles } : null,
     states, article,
     meter: f.meter || null,

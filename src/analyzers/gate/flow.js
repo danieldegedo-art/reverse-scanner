@@ -321,7 +321,7 @@ function coveragePlain(flow) {
   const why = Object.entries(code.unreadWhy || {}).map(([k, v]) => n(v) + " because " + k);
   out.push("The site's code: read " + n(code.read) + " of " + n(code.found) + " " + plural(code.found, "file") + "." +
     (code.loaded.found ? " Loaded by the pages: " + n(code.loaded.read) + " of " + n(code.loaded.found) + (hosts.length ? " (" + hosts.join("; ") + ")" : "") + "." : "") +
-    (code.lazy && code.lazy.ran ? " Loaded later by the page: " + n(code.lazy.read) + " of " + n(code.lazy.found) + (code.lazy.notOwn ? " (" + n(code.lazy.notOwn) + " more from other companies, not read)" : "") + "." : "") +
+    (code.lazy && code.lazy.ran ? " Loaded later by the page: " + n(code.lazy.read) + " of " + n(code.lazy.found) + (code.lazy.notOwn ? " (" + n(code.lazy.notOwn) + " more on other domains, not read)" : "") + "." : "") +
     (code.unread ? " Not read: " + why.join(", ") + "." : ""));
   if (code.maps) out.push("Source maps: " + (code.maps.referenced ? n(code.maps.read) + " of " + n(code.maps.referenced) + " read." : "the site's code pointed to none."));
   const pg = c.pages;

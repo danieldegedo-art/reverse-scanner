@@ -23,6 +23,7 @@ const { GATE_TYPES, CLASS_TO_TYPE, VERDICTS } = require("../gate-vocab");
 
 const TYPE_ORDER = GATE_TYPES.map((t) => t.id);
 const typeInfo = (id) => GATE_TYPES.find((t) => t.id === id) || null;
+const quote = (x) => "\"" + x + "\"";
 
 function labelOf(signals) {
   const s = (signals || []).filter(Boolean);
@@ -59,6 +60,13 @@ function riskOf(obs) {
   const bw = obs.botwall || { challenged: [], vendors: [] };
   for (const c of bw.challenged || []) {
     const st = obs.states.find((s) => s.label === c.pass);
+    // The load that announced Google's crawler: a site that checks such
+    // claims answers with a challenge. Expected, and not a blocked state.
+    if (/^leak-crawler/.test(String(c.pass || ""))) {
+      const signals = [sig("the load that announced Google's crawler was answered with a check (" + c.why + (c.status ? ", status " + c.status : "") + ")", true, "challenge:" + c.pass, null)];
+      items.push({ kind: "crawler-check", state: c.pass, plain: "The site checks visitors that claim to be Google's crawler and showed a check instead. That is expected: it does not hand pages to unverified crawlers (we never get around these checks).", signals, label: "CONFIRMED" });
+      continue;
+    }
     const vend = (bw.vendors || []).filter((v) => v.kind !== "captcha" || true).slice(0, 3);
     const signals = [sig(stateText(st || { kind: c.state, label: c.pass }) + " was served a bot challenge instead of the page (" + c.why + (c.status ? ", status " + c.status : "") + ")", true, "challenge:" + c.pass, st && st.loads[0] && st.loads[0].doc ? st.loads[0].doc.ref : null)];
     for (const v of vend) if (v.status === "CONFIRMED" || v.status === "INFERRED") signals.push(sig("bot-protection service detected: " + v.name, v.status === "CONFIRMED", "vendor:" + v.id, (v.evidence || [])[0] || null));
@@ -158,7 +166,9 @@ function matchesDelivery(c, deliveryOp) {
 
 function pageGate(obs, risky) {
   const hasRef = !!obs.reference;
-  const states = obs.states.filter((s) => !s.challenged && !risky.has(s.label));
+  // A state sent to the login page shows the login screen: that is the login
+  // gate (loginGate), not a wall over the page's text.
+  const states = obs.states.filter((s) => !s.challenged && !risky.has(s.label) && !s.loginRedirect);
   const walledStates = states.filter((s) => s.loads.some((l) => textWalled(l, hasRef) || (obs.article.likely && l.wall)));
   if (!walledStates.length) return null;
   const W = walledStates.find((s) => s.kind === "guest") || walledStates[0];
@@ -462,6 +472,41 @@ function opGates(obs, risky) {
   return { gates, identity };
 }
 
+// ---------------------------------------------------------- login gate
+// A state sent to the login page while a saved login opens the page: the
+// page needs a login. By the site's server (an HTTP redirect, or the
+// server refusing the guest's requests) or by the page following the
+// site's answer about who is logged in.
+const IDENTITY_CALL = /(bootstrap|session|(^|\/)me(\/|$)|account|user|profile|auth|whoami|identity|app_?start|init)/i;
+function loginGate(obs) {
+  const sent = obs.states.filter((s) => s.loginRedirect && !s.challenged);
+  if (!sent.length) return null;
+  const W = sent.find((s) => s.kind === "guest") || sent[0];
+  const entitled = obs.states.filter((s) => s.kind === "session" && !s.loginRedirect && !s.challenged && s.loggedIn !== "logged-out");
+  const lr = W.loginRedirect;
+  const V = [];
+  V.push(sig(stateText(W) + " was sent to the login page" + (lr.how === "server" ? " by the site's server (status " + lr.status + ")" : " by the page itself"), true, "landing:" + W.label, lr.ref));
+  const refused = W.calls.filter((c) => c.firstParty !== false && (c.status === 401 || c.status === 403) && !c.challenge);
+  if (refused.length) V.push(sig("the site's server refused " + stateText(W) + "'s request " + quote(refused[0].method + " " + refused[0].template) + " (" + (refused[0].status === 401 ? "asked to log in" : "refused") + ")", true, "net:" + refused[0].ref.id, refused[0].ref));
+  const idCall = W.calls.find((c) => c.firstParty !== false && c.status >= 200 && c.status < 300 && IDENTITY_CALL.test(c.template));
+  if (entitled.length) V.push(sig("with " + stateText(entitled[0]) + " the same address opened " + (entitled[0].landed && entitled[0].landed !== "other" ? "the " + entitled[0].landed + " page" : "normally"), true, "compare:" + entitled[0].label, entitled[0].loads[0] && entitled[0].loads[0].doc ? entitled[0].loads[0].doc.ref : null));
+  let verdict, reason = null, settle = null;
+  if (lr.how === "server" || refused.length) verdict = "server-denial";
+  else {
+    verdict = "server-decision";
+    if (idCall) V.push(sig("the page asked the site who is logged in (" + quote(idCall.method + " " + idCall.template) + ") before it moved to the login page", false, "net:" + idCall.ref.id, idCall.ref));
+    reason = "The page moved a guest to the login page itself; whether the site's server would also refuse a guest is not tested (the tool never sends requests the page did not make).";
+    settle = "Nothing more to do: the login is the way in; the upgrade path for an account is mapped in the paywall flow.";
+  }
+  const label = verdict === "server-decision" ? (labelOf(V) === "CONFIRMED" ? "INFERRED" : labelOf(V)) : labelOf(V);
+  return {
+    kind: "login", resource: { kind: "page", template: obs.target ? obs.target.path : null, plain: obs.upgradePage ? "the upgrade page" : "the page" },
+    walled: sent.map((s) => s.label), entitled: entitled.map((s) => s.label), primaryWalled: W.label,
+    verdict: { id: verdict, signals: V, label, reason, settle }, guestAccess: "no", identityCall: idCall || null,
+    type: { type: null, label: "CONFIRMED", why: ["sent to the login page"], login: true }, strength: obs.upgradePage ? 4.6 : 3,
+  };
+}
+
 // ---------------------------------------------------------------- main
 function decide(obs) {
   const risk = riskOf(obs);
@@ -471,6 +516,8 @@ function decide(obs) {
   for (const s of usable) { const v = varianceOf(s); if (v) variance.push(v); }
   const varLabels = new Set(variance.map((v) => v.state));
   const gates = [];
+  const lg = loginGate(obs);
+  if (lg) gates.push(lg);
   const pg = pageGate(obs, varLabels);
   if (pg) gates.push(pg);
   const og = opGates(obs, new Set());
@@ -481,17 +528,18 @@ function decide(obs) {
     verdict: { id: "variance", signals: v.signals, label: v.label, reason: null, settle: v.label === "CONFIRMED" ? null : "More visits would show whether the change follows an experiment, region or cache." }, guestAccess: "partly", type: { type: null, label: "UNKNOWN", why: [] }, cause: v.cause, strength: 4 });
   // The page itself was a challenge for every state: risk control is the answer.
   const allChallenged = obs.states.length && obs.states.every((s) => challengedLabels.has(s.label));
-  if (allChallenged || (!gates.length && risk.length)) {
-    const r = risk[0];
+  const blocking = risk.filter((r) => r.kind !== "crawler-check");
+  if (allChallenged || (!gates.length && blocking.length)) {
+    const r = blocking[0];
     gates.unshift({ kind: "risk", resource: { kind: "page", template: obs.target ? obs.target.path : null, plain: "the page" }, walled: obs.states.map((s) => s.label), entitled: [], primaryWalled: obs.states[0] ? obs.states[0].label : null,
       verdict: { id: "risk-control", signals: r ? r.signals : [], label: r ? r.label : "UNKNOWN", reason: "What we saw was bot protection or rate limiting, not the paywall: the real page was not observed.", settle: "Scan again later from a normal connection; the tool never solves challenges." }, guestAccess: "unknown", type: { type: null, label: "UNKNOWN", why: [] }, strength: 5 });
   }
   // Primary: risk (if nothing else), variance, the page gate on article
   // sites, else the strongest operation gate.
   gates.sort((a, b) => (b.strength || (a.kind === "page" ? 3.5 : 0)) - (a.strength || (b.kind === "page" ? 3.5 : 0)));
-  const rank = (g) => (g.kind === "risk" ? 6 : g.kind === "variance" ? 5 : g.kind === "page" ? (obs.article.likely ? 4.5 : 2.5) : g.strength || 1);
+  const rank = (g) => (g.kind === "risk" ? 6 : g.kind === "variance" ? 5 : g.kind === "page" ? (obs.article.likely ? 4.5 : 2.5) : g.kind === "login" ? g.strength : g.strength || 1);
   gates.sort((a, b) => rank(b) - rank(a));
   return { risk, variance, gates, identity: og.identity };
 }
 
-module.exports = { decide, riskOf, varianceOf, pageGate, opGates, decideType, labelOf, verdictNegative, counterExhausted, differing, decisionFields, textWalled, VERDICTS, typeInfo };
+module.exports = { decide, riskOf, varianceOf, pageGate, loginGate, opGates, decideType, labelOf, verdictNegative, counterExhausted, differing, decisionFields, textWalled, VERDICTS, typeInfo };

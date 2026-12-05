@@ -51,7 +51,37 @@ function identityOf(obs, s, gate) {
 // ---------------------------------------------------------- lifecycle
 function stage(n, key, title, status, plain, expert, evidence) { return { n, key, title, status, plain, expert: expert || null, evidence: (evidence || []).filter(Boolean).slice(0, 4) }; }
 
+const LANDED_PLAIN = { upgrade: "the upgrade page", plans: "a plans page", checkout: "a checkout page", billing: "a billing page", subscribe: "a subscription page", login: "the login page" };
+const landedText = (s) => (s && s.landed && LANDED_PLAIN[s.landed]) || "the page";
+
+// The login gate: a guest is sent to the login page; a saved login opens it.
+function loginLifecycle(obs, gate) {
+  const W = stateOf(obs, gate.primaryWalled);
+  const E = (gate.entitled || []).map((l) => stateOf(obs, l)).filter(Boolean)[0] || null;
+  const V = gate.verdict || {};
+  const lr = (W && W.loginRedirect) || {};
+  const byServer = lr.how === "server";
+  const out = [];
+  const docRef = (s) => (s && s.loads[0] && s.loads[0].doc ? s.loads[0].doc.ref : null);
+  out.push(stage(1, "entry", "Entry", "observed", "For " + who(W) + ", the page " + (byServer ? "was redirected by the site to the login page" : "opened and then moved itself to the login page") + "." + (E ? " For " + who(E) + ", it opened " + landedText(E) + "." : ""), W.label + ": landed on login (" + (byServer ? "HTTP " + lr.status : lr.reason || "in-page navigation") + ")" + (E ? "; " + E.label + ": landed " + (E.landed || "page") : ""), [lr.ref, docRef(E)]));
+  const ids = [W, E].filter(Boolean).map((s) => identityOf(obs, s, gate));
+  out.push(stage(2, "identity", "Identity", "observed", ids.map((x) => x.plain).join(" "), ids.map((x) => x.state + ": " + x.kind + ", login " + x.loggedIn).join("; "), []));
+  const ic = gate.identityCall;
+  out.push(stage(3, "request", "Request", ic ? "observed" : "partly observed", ic ? "The page asks the site who is logged in with " + quote(ic.method + " " + ic.template) + "." : byServer ? "The page itself is the request: the site answers it with a redirect." : "Not determined which request tells the page who is logged in.", ic ? ic.method + " " + ic.template : null, ic ? [ic.ref] : []));
+  out.push(stage(4, "decision", "Decision", "observed", V.id === "server-denial" ? "The site's server decides: it does not serve this page to someone who is not logged in" + (byServer ? " and sends them to the login page." : " and refuses their requests.") : "The site's server says who is logged in, and the page sends anyone who is not to the login page.", V.signals ? V.signals.map((x) => x.text).join("; ") : null, V.signals ? V.signals.map((x) => x.ref) : []));
+  const rows = [];
+  for (const l of gate.walled || []) { const s = stateOf(obs, l); if (s) rows.push(Who(s) + ": sent to the login page."); }
+  for (const l of gate.entitled || []) { const s = stateOf(obs, l); if (s) rows.push(Who(s) + ": " + landedText(s) + " opened."); }
+  out.push(stage(5, "outcome", "Outcome", "observed", rows.join(" "), "guest access: no", []));
+  out.push(stage(6, "wall", "Wall UI", "observed", "The login page" + (W.finalUrl ? " (" + W.finalUrl.replace(/\?.*$/, "") + ")" : "") + " instead of the page.", W.finalUrl || null, [lr.ref]));
+  const fp = upgradePathText(obs.flow);
+  out.push(stage(7, "upgrade", "Upgrade path", fp ? "observed" : "partly observed", "Logging in is the way in." + (fp ? " " + fp.text : obs.upgradePage ? " This address is itself part of the upgrade path; see the paywall flow." : ""), null, fp ? fp.evidence : []));
+  out.push(stage(8, "restored", "Restored access", E ? "observed" : "not observed", E ? "After logging in the page opens: " + who(E) + " reached " + landedText(E) + "." : "Not observed: no saved login opened the page.", E ? E.label + " landed " + (E.landed || "page") : null, [docRef(E)]));
+  return out;
+}
+
 function lifecycle(obs, gate) {
+  if (gate.kind === "login") return loginLifecycle(obs, gate);
   const W = stateOf(obs, gate.primaryWalled);
   const E = (gate.entitled || []).map((l) => stateOf(obs, l)).filter(Boolean)[0] || null;
   const V = gate.verdict || {};
@@ -239,12 +269,19 @@ function answerCard(obs, decided, extra) {
       "variance": "It isn't a fixed paywall: what the page shows changes with " + (g.cause || "an experiment, region or cache") + ".",
       "risk-control": "We couldn't see the paywall: the site's bot protection or rate limiting answered instead.",
     }[V.id] || "Not determined: " + (V.reason || "the evidence was not enough") + ".";
+    if (g.kind === "login") {
+      const E = (g.entitled || []).map((l) => stateOf(obs, l)).filter(Boolean)[0];
+      const t2 = (V.id === "server-denial" ? "Login required, enforced by the site's server: " + who(W) + " is sent to the login page." : "Login required: the site's server says who is logged in, and the page sends " + who(W) + " to the login page.") + (obs.upgradePage ? " The page itself is part of the upgrade path, not content behind a wall" + (E ? ": " + who(E) + " sees " + landedText(E) : "") + " (see the paywall flow)." : "");
+      add("enforced", "Is this paywall enforced by the server, the browser, or only the page design?", t2 + (V.label !== "CONFIRMED" && V.reason ? " " + V.reason : ""), V.label, V.signals.map((s) => s.ref), V.signals.slice(0, 2).map((s) => s.text).join("; "));
+    } else
+
     add("enforced", "Is this paywall enforced by the server, the browser, or only the page design?", txt + (V.id && V.label !== "CONFIRMED" && V.reason ? " " + V.reason : ""), V.id ? V.label : "UNKNOWN", V.signals.map((s) => s.ref), V.signals.slice(0, 2).map((s) => s.text).join("; "));
   }
   // 2 Can a guest get it?
   {
     const guest = obs.states.find((s) => s.kind === "guest");
     if (!g || !guest) add("guest", "Can a guest still get the content?", !guest ? "Not checked: no guest view was scanned." : "Yes: nothing was held back from a guest.", !guest ? "UNKNOWN" : "INFERRED", []);
+    else if (g.kind === "login") add("guest", "Can a guest still get the content?", "No: a guest is sent to the login page first.", g.verdict.label === "UNKNOWN" ? "INFERRED" : g.verdict.label, g.verdict.signals.slice(0, 1).map((s) => s.ref));
     else if (g.kind === "page" || g.kind === "variance") {
       const a = g.guestAccess;
       const d = g.deliveredBest;
@@ -268,7 +305,7 @@ function answerCard(obs, decided, extra) {
       for (const s of sessions) {
         if (s.loggedIn === "logged-out") { rows.push(quote(s.name || s.label) + " looked logged out, so it unlocked nothing we could see"); continue; }
         const items = [];
-        for (const gg of decided.gates) if ((gg.entitled || []).includes(s.label)) items.push(gg.kind === "page" ? "the full text" : gg.kind === "decision" ? "items the site marks as locked for others" : "the feature behind " + quote(gg.resource.method + " " + gg.resource.template));
+        for (const gg of decided.gates) if ((gg.entitled || []).includes(s.label)) items.push(gg.kind === "login" ? (obs.upgradePage ? "the upgrade page itself (a guest is sent to the login page)" : "the page itself (a guest is sent to the login page)") : gg.kind === "page" ? "the full text" : gg.kind === "decision" ? "items the site marks as locked for others" : "the feature behind " + quote((gg.resource.method ? gg.resource.method + " " : "") + gg.resource.template));
         const guest = obs.states.find((x) => x.kind === "guest");
         if (guest) {
           const gOk = new Set(guest.calls.filter((c) => c.cell === "allow").map((c) => c.key));
@@ -278,7 +315,7 @@ function answerCard(obs, decided, extra) {
         if (items.length) { rows.push(quote(s.name || s.label) + ": " + listText(items, 3)); }
         else rows.push(quote(s.name || s.label) + ": nothing beyond what a guest gets");
       }
-      add("unlocks", "What does your account unlock that a guest can't?", rows.join(". ") + ".", sessions.some((s) => s.loggedIn === "logged-in") ? "INFERRED" : "UNKNOWN", ev);
+      add("unlocks", "What does your account unlock that a guest can't?", rows.join(". ") + ".", sessions.some((s) => s.loggedIn === "logged-in") || decided.gates.some((gg) => gg.kind === "login" && (gg.entitled || []).length) ? "INFERRED" : "UNKNOWN", ev);
     }
   }
   // 4 When does the wall appear?
@@ -301,7 +338,8 @@ function answerCard(obs, decided, extra) {
     const fp = upgradePathText(obs.flow);
     let status = u.ctas.length ? "CONFIRMED" : u.plans.length || u.code.length ? "INFERRED" : "UNKNOWN";
     if (fp) {
-      ans = (/^Not determined/.test(ans) ? "" : ans.replace(/ Nothing was bought or started\.$/, "") + " ") + fp.text + " Nothing was bought or started.";
+      ans = (/^Not determined/.test(ans) ? "" : ans.replace(/ Nothing was bought or started\.$/, "") + " ") + (ans.includes(fp.text) ? "" : fp.text + " ") + "Nothing was bought or started.";
+      ans = ans.replace(/\s+Nothing was bought/, " Nothing was bought").replace(/^\s+/, "");
       status = fp.strong && (u.ctas.length || fp.pages) ? "CONFIRMED" : status === "UNKNOWN" ? "INFERRED" : status;
     }
     add("restore", "How does access come back?", ans, status, fp ? fp.evidence : []);
@@ -328,7 +366,8 @@ function upgradePathText(flow) {
   const pages = flow.states.reduce((a, s) => a + (s.steps || []).length, 0);
   const eps = flow.endpoints || [];
   const checkout = eps.find((e) => e.seen === "called" && !e.vendor && e.area === "checkout");
-  const pricing = eps.find((e) => e.seen === "called" && !e.vendor && (e.area === "plans and prices" || e.area === "billing"));
+  const calledOwn = eps.filter((e) => e.seen === "called" && !e.vendor);
+  const pricing = calledOwn.find((e) => /pric/i.test(e.template)) || calledOwn.find((e) => e.area === "plans and prices") || calledOwn.find((e) => e.area === "billing");
   const off = Array.from(new Set(flow.states.flatMap((s) => s.offsite || []).filter((o) => o.payment).map((o) => o.host)));
   const vend = (flow.services || []).map((s) => s.name);
   const parts = [];
@@ -346,6 +385,7 @@ function upgradePathText(flow) {
 
 function whenText(obs, g) {
   if (!g) return { text: "No wall appeared.", status: "INFERRED", evidence: [] };
+  if (g.kind === "login") return { text: "Right away: on the first visit, before anything else is shown, a guest is sent to the login page.", status: g.verdict.label === "UNKNOWN" ? "INFERRED" : g.verdict.label, evidence: g.verdict.signals.slice(0, 1).map((s) => s.ref) };
   if (g.kind === "risk") return { text: "Not determined: the check was blocked by bot protection.", status: "UNKNOWN", evidence: [] };
   if (g.kind === "variance") return { text: "On some visits and not others: it follows " + g.cause + ".", status: g.verdict.label, evidence: g.verdict.signals.map((s) => s.ref) };
   const t = g.type && g.type.type;
@@ -384,6 +424,10 @@ function couldNotCheck(obs, decided, ctx) {
   if (!g && obs.states.some((s) => s.kind === "guest")) { const guest = obs.states.find((s) => s.kind === "guest"); add("no-wall", "A wall after more visits: we loaded the page " + guest.loads.length + " time(s) as a guest and none showed a wall."); }
   if (g && g.verdict && !g.verdict.id) add("verdict", "Where the gate is enforced: " + (g.verdict.reason || "the evidence was not enough") + ".");
   if (g && g.verdict && g.verdict.id === "client-entitlement") add("server-check", "Whether the site's server would also refuse the request: the tool never sends requests the page did not make.");
+  // Coverage: code that could not be read, linked upgrade pages not opened.
+  const cov = obs.flow && obs.flow.coverage;
+  if (cov && cov.code && cov.code.unread) add("code-unread", cov.code.unread + " of the site's " + cov.code.found + " code files could not be read (" + Object.keys(cov.code.unreadWhy || {}).join("; ") + "), so they may name more paywall requests.");
+  if (cov && cov.pages && cov.pages.ran && ((cov.pages.notVisited || {}).cap || (cov.pages.notVisited || {}).depth)) add("pages-unvisited", ((cov.pages.notVisited.cap || 0) + (cov.pages.notVisited.depth || 0)) + " linked upgrade page(s) were not opened (the page limit or more than two links deep).");
   for (const x of c.checks || []) {
     if (x.ran === false && x.why && !/^(not part of this scan|the site's code referenced none)$/.test(x.why)) add("check:" + x.id, x.name + ": " + x.why + ".");
     else if (x.ran && x.ok === false) add("check:" + x.id, x.name + ": " + (x.detail || "it failed") + ".");
@@ -400,6 +444,9 @@ function nextStep(obs, decided, notes) {
   if (g && g.kind === "risk") return { kind: "retry-later", plain: "Try again later: the site's bot protection blocked this check (we never solve or get around it)." };
   if (!sessions.length) return { kind: "add-session", plain: "Add a logged-in session for " + site + " to see what an account unlocks." };
   if (g && g.kind !== "variance" && !(g.entitled || []).length) return { kind: "add-paid-session", plain: "Add a paid session for " + site + " to see what it unlocks." };
+  // An upgrade page: the steps that need a click (choosing a plan, opening
+  // the payment form) are only seen in a walk-through by the operator.
+  if (obs.upgradePage && sessions.some((s) => s.loggedIn !== "logged-out" && !s.loginRedirect)) return { kind: "record-upgrade", plain: "Walk through the upgrade yourself (choose a plan, open the payment form) so the steps that need a click are recorded too. Nothing is bought: payments are blocked the whole time." };
   const up = g ? (g.lifecycle || []).find((s) => s.key === "upgrade") : null;
   if (g && up && up.status !== "observed") return { kind: "record-upgrade", plain: "Walk through the upgrade page yourself, so we can map how access comes back (nothing is bought; payments are blocked)." };
   if (g && g.kind === "variance") return { kind: "rescan", plain: "Scan again later: the page changes between visits, and more visits will show the pattern." };

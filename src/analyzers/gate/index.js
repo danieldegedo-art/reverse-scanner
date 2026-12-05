@@ -26,16 +26,22 @@ const { VERDICTS, GATE_TYPES } = require("../gate-vocab");
 
 const A = "gate@1";
 
-function extraChecks(bundle) {
+function extraChecks(bundle, facts) {
   const cfg = (bundle.scan && bundle.scan.config) || {};
   const lc = cfg.leakChannels || {};
   const leaks = (bundle.content && bundle.content.leakChannels) || [];
   const passes = (bundle.passes || []).map((p) => p.label);
   const out = [];
+  const challenged = new Set((((facts || {}).botwall || {}).challenged || []).map((c) => c.pass));
+  const alts = (bundle.content && bundle.content.alternates) || null;
   const leak = (id, channel, name) => {
     const requested = (lc.requested || []).includes(id);
     const rec = leaks.find((l) => l.channel === channel || String(l.channel || "").startsWith(channel));
-    out.push({ id, name, ran: !!rec, ok: rec ? !!rec.ok : null, why: rec ? null : requested ? (lc.authorized ? "it did not run" : lc.reason || "not authorized for this site") : "not part of this scan", detail: rec ? (rec.ok ? "loaded" : "failed" + (rec.error ? " (" + String(rec.error).slice(0, 80) + ")" : "")) : null });
+    // The page advertises no alternative version: nothing to load.
+    if (!rec && id === "alternates" && alts && alts.advertised === 0) { out.push({ id, name, ran: true, ok: true, why: null, detail: "the page offers none" }); return; }
+    // The crawler load met the site's check: expected, the check works.
+    if (rec && challenged.has(rec.label) && id === "crawlerUa") { out.push({ id, name, ran: true, ok: true, why: null, detail: "the site checks crawlers: it showed a check, as expected" }); return; }
+    out.push({ id, name, ran: !!rec, ok: rec ? !!rec.ok : null, why: rec ? null : requested ? (lc.authorized ? "it was skipped" + (bundle.scan && bundle.scan.stopped ? " (the scan stopped early)" : "") : lc.reason || "not authorized for this site") : "not part of this scan", detail: rec ? (rec.ok ? "loaded" : "failed" + (rec.error ? " (" + String(rec.error).slice(0, 80) + ")" : "")) : null });
   };
   leak("noJs", "no-js", "Loading the page with JavaScript turned off");
   leak("crawlerUa", "crawler-ua", "Loading the page while announcing Google's crawler");
@@ -48,6 +54,8 @@ function extraChecks(bundle) {
   out.push({ id: "metadata", name: "robots.txt and the site's public well-known files", ran: md.length > 0, why: md.length ? null : (cfg.optIns && cfg.optIns.metadataFiles ? "it did not run" : "not part of this scan"), detail: md.length ? md.filter((m) => m.present).length + " of " + md.length + " present" : null });
   const cr = bundle.crawl || null;
   out.push({ id: "meterProbe", name: "Other articles of the site, to find the free-article limit", ran: !!(cr && (cr.pages || []).length), why: cr ? (cr.error || (cr.pages || []).length ? null : cr.reason || "no suitable links") : "not part of this scan", detail: cr && cr.pages ? cr.pages.length + " page(s)" + (cr.robots ? ", robots.txt " + cr.robots : "") : null });
+  const pp = bundle.paywallPath || null;
+  out.push({ id: "upgradePath", name: "Following the upgrade path (plan, pricing, billing and checkout pages)", ran: !!(pp && !pp.error), ok: pp && pp.error ? false : null, why: pp ? (pp.error ? "it failed (" + String(pp.error).slice(0, 80) + ")" : null) : "not part of this scan", detail: pp && !pp.error ? (pp.visited || 0) + " page(s) visited" + (pp.stopped ? ", stopped early (" + (pp.stopped.plain || pp.stopped.reason) + ")" : "") : null });
   out.push({ id: "passes", name: "Page loads", ran: true, why: null, detail: passes.join(", ") });
   return out;
 }
@@ -60,7 +68,7 @@ function run(view) {
   obs.flow = flow;
   const decided = R.decide(obs);
   for (const g of decided.gates) g.lifecycle = N.lifecycle(obs, g);
-  const checks = extraChecks(bundle);
+  const checks = extraChecks(bundle, facts);
   const hidden = N.hiddenEndpoints(obs);
   const unchecked = N.couldNotCheck(obs, decided, { checks });
   const answer = N.answerCard(obs, decided, { hidden, couldNotCheck: unchecked });
@@ -72,7 +80,7 @@ function run(view) {
     const v = g.verdict && g.verdict.id ? VERDICTS[g.verdict.id] : null;
     const out = {
       id: "G" + (i + 1), kind: g.kind, primary: i === 0,
-      type: t ? t.id : null, typeName: t ? t.name : g.kind === "risk" ? "Risk control" : g.kind === "variance" ? "Variance" : "Not determined", typeLabel: g.type ? g.type.label : "UNKNOWN", typeWhy: g.type ? g.type.why || [] : [],
+      type: t ? t.id : null, typeName: t ? t.name : g.kind === "login" ? "Login required" : g.kind === "risk" ? "Risk control" : g.kind === "variance" ? "Variance" : "Not determined", typeLabel: g.type ? g.type.label : "UNKNOWN", typeWhy: g.type ? g.type.why || [] : [],
       resource: g.resource, walled: g.walled, entitled: g.entitled, guestAccess: g.guestAccess || null,
       verdict: { id: g.verdict.id, name: v ? v.name : "NOT DETERMINED", plain: v ? v.plain : null, label: g.verdict.id ? g.verdict.label : "UNKNOWN", signals: (g.verdict.signals || []).map(strip), reason: g.verdict.reason || null, settle: g.verdict.settle || null },
       delivered: g.deliveredBest || null, cause: g.cause || null,
