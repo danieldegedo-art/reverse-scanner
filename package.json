@@ -11,7 +11,8 @@
     "test:e2e": "node test/run.js e2e",
     "test:logic": "node test/logic.test.js",
     "bench": "node test/bench/run.js",
-    "calibrate": "node tools/calibrate.js"
+    "calibrate": "node tools/calibrate.js",
+    "twin": "node tools/twin.js"
   },
   "devDependencies": {
     "electron": "43.8.13"

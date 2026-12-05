@@ -39,6 +39,10 @@ how its backend works, and says how sure it is of every statement
   third-party services), the knowledge graph, a change radar against the
   previous scan, and a disclosure draft the tool never sends.
 
+Opt-in digital twin: `npm run twin -- <scanDir>` serves the decoded API on
+127.0.0.1 with synthesized responses only (it never contacts the real site),
+so a client can be built or tested against the reconstruction.
+
 Everything stays value-free: shapes, types, templates and counts, never the
 observed values. Third-party APIs keep integration facts only. The Decoder
 Bench (`npm run bench`) scores every decoder against fixtures with ground
