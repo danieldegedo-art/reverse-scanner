@@ -40,7 +40,12 @@ function createNetworkCollector() {
     const K = (id) => (sid ? sid + "|" + id : id);
     switch (m) {
       case "rs.frameTree": st.mainFrameId = p.mainFrameId || null; break;
-      case "rs.load.start": st.step = p.step || 1; st.sawMainDoc = false; st.loadEventAt = 0; break;
+      case "rs.load.start":
+        st.step = p.step || 1; st.sawMainDoc = false; st.loadEventAt = 0;
+        // A recorded step cut after the fact (the recorder was busy): requests
+        // sent since the step's own time belong to it.
+        if (p.at) for (const r of requests.values()) if (r.startedAt >= p.at && (r.step || 1) < st.step) r.step = st.step;
+        break;
       case "Network.requestWillBeSent": {
         const r = p.request || {};
         st.lastActivity = t;

@@ -56,6 +56,16 @@ function namesAgree(prodAt, consAt, consTemplate, prodTemplate) {
   const syn = (x, y) => SYN.some((re) => re.test(x) && re.test(y));
   return a.some((x) => b.some((y) => sing(x) === sing(y) || syn(sing(x), sing(y))));
 }
+// The producer is the list of the consumer's own collection: GET /x/items
+// returned $.<list>[].<id>, and the value goes into the last path segment
+// of GET /x/items/{id}.
+function collectionParent(pr, op, c) {
+  if (!/^path:/.test(c.at) || !/\[\]\.[^.]+$/.test(pr.at)) return false;
+  const leaf = pr.at.split(".").pop();
+  if (!/^(id|Id|ID|_id|uuid|slug|key|code|handle|username)$/.test(leaf)) return false;
+  const ct = String(op.template || ""), pt = String(pr.op.template || "");
+  return ct.startsWith(pt + "/") && ct.slice(pt.length + 1).split("/").length === 1 && String(pr.op.key).split(" ")[0] === "GET";
+}
 const safe = (s) => String(s).split(/[.:[\]{}]/).filter(Boolean).every((x) => mayPublishIdentifier(x) || /^\d+$/.test(x));
 
 function run(view) {
@@ -82,16 +92,33 @@ function run(view) {
       if (r.reqShape && r.reqShape.shape) for (const x of shapeFps(r.reqShape.shape, [], "$", 0)) cons.push({ at: "body:" + x.path.replace(/^\$\.?/, ""), fp: x.fp, bits: null });
       for (const c of cons) {
         consumersSeen++;
+        // Every earlier response field that carried this value is a candidate
+        // producer. With several distinct candidates the source is ambiguous:
+        // only a unique structural best (the parent collection's list of this
+        // item path, then a name match) may stay CONFIRMED; the others are
+        // INFERRED alternatives.
+        const cands = [];
+        const seenCand = new Set();
         for (const pr of producers.get(c.fp) || []) {
           if (pr.op.key === op.key && pr.at === c.at) continue;
-          const bits = c.bits != null ? c.bits : pr.bits;
+          const ck = pr.op.key + "|" + pr.at;
+          if (seenCand.has(ck)) continue;
+          seenCand.add(ck);
           const agree = namesAgree(pr.at, c.at, op.template, pr.op.template);
-          const label = bits >= 64 ? "CONFIRMED" : agree ? "INFERRED" : null;
+          cands.push({ pr, agree, rank: collectionParent(pr, op, c) ? 2 : agree ? 1 : 0 });
+        }
+        const top = cands.reduce((m, x) => Math.max(m, x.rank), 0);
+        const best = cands.filter((x) => x.rank === top);
+        for (const { pr, agree, rank } of cands) {
+          const bits = c.bits != null ? c.bits : pr.bits;
+          const ambiguous = cands.length > 1 && !(best.length === 1 && rank === top);
+          const label = bits >= 64 && !ambiguous ? "CONFIRMED" : agree || bits >= 64 ? "INFERRED" : null;
           if (!label) { dropped++; continue; }
           joined++;
           const k = pr.op.key + "|" + pr.at + "|" + op.key + "|" + c.at;
           const e = edges.get(k) || { from: { op: pr.op.key, at: pr.at }, to: { op: op.key, at: c.at, template: op.template }, count: 0, label, passes: new Set(), ev: [] };
           e.count++; e.passes.add(p.label); if (label === "CONFIRMED") e.label = "CONFIRMED";
+          if (cands.length > 1) e.candidates = Math.max(e.candidates || 0, cands.length);
           if (e.ev.length < 3) e.ev.push({ t: "req", pass: p.label, id: r.requestId });
           if (edges.size < MAX_EDGES || edges.has(k)) edges.set(k, e);
         }

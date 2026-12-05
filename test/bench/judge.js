@@ -15,6 +15,7 @@
 //   services    { "/api/articles": "articles", ... }      (path prefix -> service)
 //   technologies ["nextjs", ...]      protocols ["graphql", "socket.io", ...]
 //   ids         [{ path: "$.id", kind: "snowflake" }]     decoys: ["$.x"] (must not decode)
+//   provenance  [{ from, field, to, slot }]  provenanceComplete: bool (precision of CONFIRMED edges too)
 
 const S = require("./score");
 const { flattenShape } = require("../../src/protocols/shapes");
@@ -101,11 +102,18 @@ function judge(bundle, truth, opts) {
     const edges = (bundle.facts && bundle.facts.provenance && bundle.facts.provenance.edges) || [];
     const opT = (k) => { const sp = String(k).indexOf(" "); const rest = String(k).slice(sp + 1); return String(k).slice(0, sp) + " " + rest.slice(rest.indexOf("/")); };
     let hit = 0;
+    const isTruth = (e, t) => S.structuralMatch(norm(...opT(e.from.op).split(" ")), norm(...t.from.split(" "))) && e.from.at === t.field && S.structuralMatch(norm(...opT(e.to.op).split(" ")), norm(...t.to.split(" "))) && (!t.slot || e.to.at === t.slot);
     for (const t of T.provenance) {
-      const ok = edges.some((e) => S.structuralMatch(norm(...opT(e.from.op).split(" ")), norm(...t.from.split(" "))) && e.from.at === t.field && S.structuralMatch(norm(...opT(e.to.op).split(" ")), norm(...t.to.split(" "))) && (!t.slot || e.to.at === t.slot));
+      const ok = edges.some((e) => isTruth(e, t));
       if (ok) { hit++; F("provenance").tp++; }
     }
+    // With a complete truth (every edge the page's dataflow creates), a
+    // CONFIRMED edge outside it is a false positive; INFERRED alternatives
+    // are judged by calibration, not precision.
+    const wrong = T.provenanceComplete ? edges.filter((e) => e.label === "CONFIRMED" && !T.provenance.some((t) => isTruth(e, t))) : [];
+    F("provenance").fp += wrong.length;
     metrics.provenance = { recall: T.provenance.length ? hit / T.provenance.length : 1, edges: edges.length };
+    if (T.provenanceComplete) metrics.provenance.confirmedPrecision = (hit + wrong.length) ? hit / (hit + wrong.length) : 1;
   }
 
   // API style.
@@ -113,14 +121,16 @@ function judge(bundle, truth, opts) {
 
   // Graph-level families.
   const nodes = (bundle.graph && bundle.graph.nodes) || [];
-  const keysOf = (type) => nodes.filter((n) => n.type === type && n.label !== "UNKNOWN").map((n) => String(n.key).toLowerCase());
+  // Name-only references to entities never observed (UNOBSERVED_*) are
+  // dangling hints, not entity or relation claims (as in the M6 adapter).
+  const keysOf = (type) => nodes.filter((n) => n.type === type && n.label !== "UNKNOWN" && !/^UNOBSERVED_/.test(n.key)).map((n) => String(n.key).toLowerCase());
   // Calibration items: the fused belief of each judged graph claim and
   // whether it was right (expected calibration error, pooled by the
   // calibrate tool).
   const calItems = [];
   const calOf = (type, family, truthSet) => {
     const T2 = new Set(truthSet.map((x) => String(x).toLowerCase()));
-    for (const n of nodes.filter((x) => x.type === type && x.label !== "UNKNOWN" && typeof x.b === "number")) calItems.push({ family, p: x2(n.b), correct: T2.has(String(n.key).toLowerCase()) });
+    for (const n of nodes.filter((x) => x.type === type && x.label !== "UNKNOWN" && typeof x.b === "number" && !/^UNOBSERVED_/.test(x.key))) calItems.push({ family, p: x2(n.b), correct: T2.has(String(n.key).toLowerCase()) });
   };
   const x2 = (v) => Math.round(v * 1000) / 1000;
   const setPR = (pred, truthSet, family) => {
@@ -136,7 +146,7 @@ function judge(bundle, truth, opts) {
   if (T.relations) {
     // Relations: Relation nodes ("A->B") or refersTo edges between Entity nodes (M6).
     const rel = nodes.filter((n) => n.type === "Relation").map((n) => String(n.key).toLowerCase())
-      .concat(((bundle.graph && bundle.graph.edges) || []).filter((e) => e.type === "refersTo" && /^Entity:/.test(e.from) && /^Entity:/.test(e.to)).map((e) => (e.from.slice(7) + "->" + e.to.slice(7)).toLowerCase()));
+      .concat(((bundle.graph && bundle.graph.edges) || []).filter((e) => e.type === "refersTo" && /^Entity:/.test(e.from) && /^Entity:/.test(e.to) && !/^Entity:UNOBSERVED_/.test(e.to)).map((e) => (e.from.slice(7) + "->" + e.to.slice(7)).toLowerCase()));
     const want = T.relations.map(([a, b]) => (a + "->" + b).toLowerCase());
     metrics.relations = setPR(rel.filter((r) => /->/.test(r)), want, "relation");
   }

@@ -29,7 +29,7 @@ const { settle } = require("./settle");
 const backstop = require("./backstop");
 const { Journal } = require("../store/journal");
 const { createCollectors, finalizeAll } = require("../collectors");
-const { redactCdpEvent, redactDomResult } = require("../redact/ingest");
+const { redactCdpEvent, redactDomResult, declaredRoutes } = require("../redact/ingest");
 const { redactUrl, redactFreeText } = require("../redact/mask");
 const { extractPostKeys } = require("../shared/capture-helpers");
 const { DOMSCAN_SOURCE } = require("../collectors/inpage/domscan");
@@ -123,6 +123,8 @@ async function runPass(ctx, spec) {
   // Raw frames per socket for the protocol decoders (memory only; flushed to
   // the worker in batches; decoder state per socket is value-free).
   const frameBatches = new Map(); // key -> { frames: [], bytes, url, wsProtocol, state, decoded }
+  const declaredByHost = new Map(); // host -> Set of route templates the page declared
+  const routeOfReq = new Map();     // request key -> routes in force when it was sent
   const MAX_FRAMES_DECODED = 2000, FRAME_BATCH = 64;
   const flushFrames = (key, sid) => {
     const fb = frameBatches.get(key); if (!fb || !fb.frames.length) return;
@@ -457,7 +459,16 @@ async function runPass(ctx, spec) {
     // Side effect first: a child waiting for the debugger is set up and resumed
     // even if redacting or journaling this event throws.
     if (method === "Target.attachedToTarget") onAttached(mux, sid, prefix, params);
-    emit(method, redactCdpEvent(method, params, { session: !!useSession }), sidExtra(sid));
+    // Routes the page declared (Next router-state trees), per host: their
+    // dynamic segments are masked in journaled URLs from then on.
+    let routes = null;
+    if (method === "Network.requestWillBeSent" && params.request) {
+      const dr = declaredRoutes(params.request.headers);
+      let h = null; try { h = new URL(params.request.url).host; } catch (e) {}
+      if (dr.length && h) { const set = declaredByHost.get(h) || new Set(); for (const x of dr) if (set.size < 200) set.add(x); declaredByHost.set(h, set); }
+      if (h && declaredByHost.has(h)) { routes = Array.from(declaredByHost.get(h)); routeOfReq.set(keyOf(sid, params.requestId), routes); }
+    } else if (method === "Network.responseReceived" && params.requestId) routes = routeOfReq.get(keyOf(sid, params.requestId)) || null;
+    emit(method, redactCdpEvent(method, params, { session: !!useSession, routes }), sidExtra(sid));
 
     if (method === "Network.loadingFinished") {
       const rec = net.requests.get(keyOf(sid, params.requestId));
@@ -826,7 +837,7 @@ async function runPass(ctx, spec) {
     // window being closed, or the time cap) ends the recording.
     const actions = [];
     let wake = null;
-    const push = (a) => { actions.push(a); if (wake) { const w = wake; wake = null; w(); } };
+    const push = (a) => { actions.push(Object.assign({ t: Date.now() }, a)); if (wake) { const w = wake; wake = null; w(); } };
     const ctl = rec0.controller;
     if (ctl && ctl.on) ctl.on("action", push);
     let started = false;
@@ -857,6 +868,12 @@ async function runPass(ctx, spec) {
     await analyzeStep(1, "");
     loadsDone = 1;
     ctx.progress("Recording: navigate, log in, open pricing / checkout / account pages yourself. Use Mark step, Snapshot now, then Stop & analyze.", "info");
+    // Test mode only (src/app/lifecycle.js sets it from RS_TEST_DRIVER_JS):
+    // the operator's clicks, scripted, in the page's own world.
+    // Re-run on every page the recording lands on (a script dies with its
+    // page; the driver keeps its own progress in sessionStorage).
+    const runDriver = () => { if (ctx.testMode && rec0.driverJs) win.webContents.executeJavaScript(rec0.driverJs, true).catch((e) => ctx.progress("Test driver error: " + String(e && e.message || e).slice(0, 160), "warn")); };
+    runDriver();
     let stopReason = null;
     while (!stopReason) {
       if (ctx.signal && ctx.signal.aborted) { stopReason = "scan cancelled"; break; }
@@ -865,27 +882,39 @@ async function runPass(ctx, spec) {
       const a = actions.shift();
       if (!a) continue;
       if (a.type === "stop") { stopReason = a.reason || "stopped by the operator"; break; }
-      if (a.type === "navigation") { await new Promise((r) => setTimeout(r, 300)); if (actions.some((x) => x.type === "navigation")) continue; }
+      // A redirect chain (navigations < 500 ms apart) is one step; navigations
+      // that only queued up while an earlier step was analyzed are all steps.
+      const nextNav = () => actions.find((x) => x.type === "navigation");
+      if (a.type === "navigation") { await new Promise((r) => setTimeout(r, 300)); const nn = nextNav(); if (nn && nn.t - a.t < 500) continue; }
       if (a.type === "spa") {
         let p = null; try { p = new URL(a.url).pathname; } catch (e) {}
-        // Query / hash-only changes and repeats of the current route are not steps.
-        if (!p || p === lastPath || actions.some((x) => x.type === "spa" || x.type === "navigation")) continue;
+        // Query / hash-only changes, repeats of the current route and
+        // replaceState bursts (< 250 ms) are not steps.
+        const nx = actions.find((x) => x.type === "spa" || x.type === "navigation");
+        if (!p || p === lastPath || (nx && nx.t - a.t < 250)) continue;
         lastPath = p;
         i++;
-        emit("rs.load.start", { step: i, soft: true });
-        emit("rs.recordStep", { step: i, via: "spa", soft: true, url: redactUrl(a.url) });
+        emit("rs.load.start", { step: i, soft: true, at: a.t });
+        emit("rs.recordStep", { step: i, via: "spa", soft: true, url: redactUrl(a.url), at: a.t });
         loadsDone = i;
         continue;
       }
-      try { lastPath = new URL(win.webContents.getURL() || "").pathname; } catch (e) {}
+      const stepUrl = a.type === "navigation" && a.url ? a.url : win.webContents.getURL() || "";
+      try { lastPath = new URL(stepUrl).pathname; } catch (e) {}
       i++;
       const sfx = "#" + i;
-      emit("rs.load.start", { step: i });
-      emit("rs.recordStep", { step: i, via: a.type, label: a.label ? String(a.label).slice(0, 80) : null, url: redactUrl(win.webContents.getURL() || "") });
+      // The page already moved on (later actions queued while an earlier
+      // step was analyzed): the step is cut at its own time, but its DOM is
+      // gone - no per-step analysis of a page that is no longer shown.
+      const stale = actions.some((x) => x.type === "navigation" || x.type === "spa");
+      emit("rs.load.start", { step: i, at: a.t });
+      emit("rs.recordStep", { step: i, via: a.type, label: a.label ? String(a.label).slice(0, 80) : null, url: redactUrl(stepUrl), at: a.t, stale: stale || undefined });
       ctx.phase && ctx.phase(label, i, a.type, "running");
+      if (stale) { loadsDone = i; ctx.phase && ctx.phase(label, i, "step", "done"); continue; }
       await shortSettle();
       if (a.type === "snapshot" || a.type === "mark") await shoot("step" + sfx);
       await analyzeStep(i, sfx);
+      if (a.type === "navigation") runDriver();
       loadsDone = i;
       ctx.phase && ctx.phase(label, i, "step", "done");
     }

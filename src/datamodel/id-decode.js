@@ -318,6 +318,8 @@ function decodeId(value, opts) {
   if ((d = decodeUlid(s, now))) return d;
   if (/^[A-Z]{2}[0-9a-f]{32}$/.test(s) && (d = decodePrefixed(s, now)) && d.kind === "prefixed") return d; // Twilio SIDs
   if (/^[0-9a-f]+$/i.test(s)) return { kind: "unknown", shape: "hex" };
+  // PocketBase record ids: 15 chars of [a-z0-9] (random, ~77 bits).
+  if (/^[a-z0-9]{15}$/.test(s) && /[a-z]/.test(s) && /\d/.test(s)) return { kind: "pocketbase" };
   if ((d = decodePushId(s, now))) return d;
   if ((d = decodeCuid1(s, now))) return d;
   if ((d = decodeGithubNext(s))) return d;
@@ -335,7 +337,7 @@ function decodeId(value, opts) {
 }
 
 // Kinds that are unique across tables (identity can merge entities).
-const UNIQUE_KIND = /^(uuid-v[1-8]|uuid-sqlserver-seq|ulid|typeid|ksuid|objectid|firebase-push|cuid1|snowflake.*|prefixed|relay|github-.*|gid|auth0-user-id|aws-arn|spotify-uri)$/;
+const UNIQUE_KIND = /^(uuid-v[1-8]|uuid-sqlserver-seq|ulid|typeid|ksuid|objectid|firebase-push|cuid1|snowflake.*|prefixed|relay|github-.*|gid|auth0-user-id|aws-arn|spotify-uri|pocketbase)$/;
 const TIME_KIND = /^(uuid-v[167]|uuid-sqlserver-seq|ulid|typeid|ksuid|objectid|firebase-push|cuid1|snowflake-.+|prefixed)$/;
 function kindFamily(kind) {
   const k = String(kind || "");
@@ -350,7 +352,7 @@ function kindFamily(kind) {
 const KIND_TEXT = {
   "uuid-v1": "UUIDv1 (time + node)", "uuid-v6": "UUIDv6 (reordered time + node)", "uuid-v7": "UUIDv7 (Unix ms time + random)", "uuid-v4": "UUIDv4 (random, no time)",
   "uuid-v3": "UUIDv3 (name-based MD5)", "uuid-v5": "UUIDv5 (name-based SHA-1)", "uuid-v8": "UUIDv8 (custom)", "uuid-sqlserver-seq": "SQL Server NEWSEQUENTIALID (byte-swapped v1)",
-  ulid: "ULID (48-bit ms + random)", typeid: "TypeID (prefix + UUIDv7)", ksuid: "KSUID (32-bit s since 2014-05-13 + random)", objectid: "MongoDB ObjectId (s + process + counter)",
+  ulid: "ULID (48-bit ms + random)", typeid: "TypeID (prefix + UUIDv7)", ksuid: "KSUID (32-bit s since 2014-05-13 + random)", objectid: "MongoDB ObjectId (s + process + counter)", pocketbase: "PocketBase record id (15 random chars)",
   "firebase-push": "Firebase push ID (48-bit ms + random)", cuid1: "cuid v1 (ms + counter + fingerprint)", relay: "Relay global ID (base64 Type:id)",
   "github-legacy-node-id": "GitHub legacy node ID", "github-node-id": "GitHub next-gen node ID", gid: "Shopify-style GID (gid://ns/Type/id)",
   prefixed: "vendor-prefixed ID", int: "integer (sequence / auto-increment candidate)", "spanner-bitrev": "Spanner bit-reversed sequence", "es-scroll": "Elasticsearch scroll ID",

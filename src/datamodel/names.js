@@ -3,12 +3,19 @@
 // Entity naming helpers (v3 M6): singularization, PascalCase, field stems,
 // envelope and alias vocabularies. Pure; identifiers only.
 
-const IRREGULAR = { people: "person", children: "child", men: "man", women: "woman", mice: "mouse", geese: "goose", data: "datum", media: "medium", criteria: "criterion", indices: "index", analyses: "analysis", statuses: "status", addresses: "address", aliases: "alias", buses: "bus", series: "series", news: "news", species: "species" };
+const IRREGULAR = { people: "person", children: "child", men: "man", women: "woman", mice: "mouse", geese: "goose", data: "datum", media: "medium", criteria: "criterion", indices: "index", analyses: "analysis", statuses: "status", addresses: "address", aliases: "alias", buses: "bus", viruses: "virus", campuses: "campus", bonuses: "bonus", censuses: "census", series: "series", news: "news", species: "species" };
+const VES = { wolves: "f", leaves: "f", shelves: "f", halves: "f", thieves: "f", loaves: "f", calves: "f", scarves: "f", knives: "fe", lives: "fe", wives: "fe" };
 function singular(word) {
   const w = String(word || "");
   const lw = w.toLowerCase();
   if (IRREGULAR[lw]) return IRREGULAR[lw];
   if (/ies$/.test(lw) && lw.length > 4) return w.slice(0, -3) + "y";
+  // -ves -> -f / -fe for the common nouns; -oes and -ches loans; z after a
+  // vowel ("sizes", "prizes") keeps its e.
+  if (VES[lw]) return w.slice(0, -3) + VES[lw];
+  if (/^(heroes|potatoes|tomatoes|echoes|vetoes|torpedoes|quizzes)$/.test(lw)) return w.slice(0, lw === "quizzes" ? -3 : -2);
+  if (/(cach|nich|avalanch|headach|moustach|quich|cliche?|psych|microfich)es$/.test(lw)) return w.slice(0, -1);
+  if (/[aeiou]zes$/.test(lw) && !/zzes$/.test(lw)) return w.slice(0, -1);
   if (/(ss|sh|ch|x|z)es$/.test(lw)) return w.slice(0, -2);
   if (/(ss|us|is)$/.test(lw)) return w;
   if (/s$/.test(lw) && lw.length > 3) return w.slice(0, -1);
@@ -46,6 +53,8 @@ const ALIAS = /^(me|self|viewer|user|account|profile|whoami|current_?user|curren
 // Path segments that are never resource names.
 const NON_RESOURCE = /^(api|rest|v\d+(\.\d+)?|graphql|gql|rpc|public|internal|admin|json|data|_next|wp-json|index|list|search|query)$/i;
 
+const GENERIC_RECORDS = /^(records|rows|items|entries|documents|docs|objects)$/i;
+const RECORD_CONTAINERS = /^(collections|tables|models|types|resources|schemas|entities)$/i;
 // Resource name from an endpoint template: "/api/v1/users/{int}" -> "users".
 function resourceOf(template) {
   const segs = String(template || "").split("?")[0].split("/").filter(Boolean);
@@ -54,6 +63,9 @@ function resourceOf(template) {
     if (/^\{.*\}$/.test(s) || NON_RESOURCE.test(s)) continue;
     if (!/^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(s)) return null;
     const param = i < segs.length - 1; // "/users/{id}": one record of users
+    // BaaS shapes: the generic word is not the resource, the name before it
+    // is - /api/collections/posts/records (PocketBase), /tables/orders/rows.
+    if (GENERIC_RECORDS.test(s) && i >= 2 && RECORD_CONTAINERS.test(segs[i - 2]) && /^[A-Za-z][A-Za-z0-9_-]{0,40}$/.test(segs[i - 1])) return { name: segs[i - 1], param, alias: false };
     return { name: s, param, alias: ALIAS.test(s) && !param };
   }
   return null;

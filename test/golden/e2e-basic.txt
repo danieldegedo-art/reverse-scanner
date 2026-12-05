@@ -29,11 +29,11 @@ Verify every finding before acting on it.
   Reconstructed from what the browser observed (observe-only); not the site's own documentation.
   How much to trust this decode (labels in this scan; bench precision = Wilson-95% lower bound, Decoder Bench v1):
     access        CONFIRMED 2, INFERRED 0   not benchmarked
-    api-style     CONFIRMED 0, INFERRED 1   bench 112/112 (LB 0.967)
-    auth-enforcement CONFIRMED 1, INFERRED 0   bench 79/79 (LB 0.954)
+    api-style     CONFIRMED 0, INFERRED 1   bench 341/341 (LB 0.989)
+    auth-enforcement CONFIRMED 1, INFERRED 0   bench 264/264 (LB 0.986)
     observation   CONFIRMED 8, INFERRED 3   direct observation (not inferred)
     script        CONFIRMED 1, INFERRED 0   not benchmarked
-    service       CONFIRMED 0, INFERRED 1   bench 17/17 (LB 0.816) - CONFIRMED not allowed: insufficient calibration data (n=17)
+    service       CONFIRMED 0, INFERRED 1   bench 234/234 (LB 0.984)
 
 
 1. SCAN SUMMARY

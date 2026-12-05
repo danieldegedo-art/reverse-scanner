@@ -67,12 +67,24 @@ function run(view) {
   // generic (three different routes all answer a guest with the same 401).
   const merges = templatizeObserved(samples.map((s) => ({ method: s.method, host: s.host, path: s.path, shapeHash: s.status >= 200 && s.status < 300 ? s.respShapeHash : null })), { attested });
 
+  // Route templates the client declared (Next.js router-state trees), per host.
+  const hints = new Map();
+  for (const p of bundle.passes || []) for (const r of p.evidence.requests || []) {
+    const rs = require("../model/ids").routeHintsOf((r.reqHeaders || {})["next-router-state-tree"]);
+    if (!rs.length) continue;
+    const u = parseUrl(r.url); if (!u) continue;
+    const h = u.host.toLowerCase();
+    if (!hints.has(h)) hints.set(h, new Set());
+    for (const x of rs) if (hints.get(h).size < 200) hints.get(h).add(x);
+  }
+  const hinted = (s) => { const hs = hints.get(s.host); const t = hs ? require("../model/ids").routeHintFor(s.path, Array.from(hs)) : null; return t ? s.method + " " + s.host + t : null; };
+
   // Group into operations.
   const ops = new Map();
   let droppedOps = 0;
   for (const s of samples) {
     const raw = s.method + " " + s.host + s.path;
-    const key = merges.get(raw) || raw;
+    const key = hinted(s) || merges.get(raw) || raw;
     let op = ops.get(key);
     if (!op) {
       if (ops.size >= MAX_OPS) { droppedOps++; continue; }
@@ -135,7 +147,10 @@ function run(view) {
     const cs = n.split("/");
     const meth = c.e.method && String(c.e.method).replace(/\?$/, "") ? String(c.e.method).replace(/\?$/, "").toUpperCase() : "GET";
     if (Array.from(ops.values()).some((o) => o.method === meth && (() => { const os = normT(o.template).split("/"); return os.length === cs.length && cs.every((x, j) => x === os[j] || x === "{x}"); })())) continue;
-    const e = Object.assign({}, c.e, { method: c.e.method ? String(c.e.method).replace(/\?$/, "") || "?" : c.e.method }), u = c.u, tpl = c.tpl;
+    const e = Object.assign({}, c.e, { method: c.e.method ? String(c.e.method).replace(/\?$/, "") || "?" : c.e.method }), u = c.u;
+    // A route the client declared names a dynamic segment the code literal holds.
+    const tpl = (() => { const hs = hints.get(u.host.toLowerCase()); return (hs && require("../model/ids").routeHintFor(c.tpl, Array.from(hs))) || c.tpl; })();
+    if (tpl !== c.tpl && (Array.from(ops.values()).some((o) => normT(o.template) === normT(tpl)) || codeOnly.some((x) => normT(x.template) === normT(tpl)))) continue;
     if (codeOnly.length < 200) codeOnly.push({ key: (e.method && e.method !== "?" ? e.method : "GET") + " " + u.host + tpl, method: e.method && e.method !== "?" ? e.method.toUpperCase() : "GET", host: u.host, scheme: u.protocol.replace(":", ""), template: tpl, firstParty: true, codeOnly: true, count: 0, samples: [], tags: (e.tags || []).slice(0, 6) });
   }
 

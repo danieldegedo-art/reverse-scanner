@@ -183,19 +183,47 @@ function redactCookieObject(c) {
 // Redact one CDP event's params. Returns a NEW params object.
 // opts.session: the event comes from a logged-in pass (page-authored text such
 // as dialog messages is then kept as a length only: names are not detectable).
+// Route templates a request itself declares (raw Next-Router-State-Tree
+// header) -> ["/team/{member}", ...].
+function declaredRoutes(headers) {
+  const h = headers || {};
+  const k = Object.keys(h).find((x) => x.toLowerCase() === "next-router-state-tree");
+  if (!k) return [];
+  try { return require("../model/ids").routeHintsOf(require("../protocols/next-headers").reduceRouterStateTree(h[k])); } catch (e) { return []; }
+}
+// Mask the path segments a declared route template makes dynamic, in an
+// already-redacted URL: "https://h/team/quillon?_rsc=x" + "/team/{member}"
+// -> "https://h/team/{member}?_rsc=x". Literal segments must all match.
+function maskDeclaredRoute(url, routes) {
+  if (!url || !(routes || []).length) return url;
+  const m = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]*)(\/[^?#]*)?(.*)$/i.exec(String(url));
+  if (!m) return url;
+  const path = m[2] || "/";
+  const t = require("../model/ids").routeHintFor(path, routes);
+  if (!t) return url;
+  const ps = path.split("/"), ts = t.split("/");
+  const outSegs = ps.map((x, i) => (/^\{[^}]+\}$/.test(ts[i] || "") ? ts[i] : x));
+  return m[1] + outSegs.join("/") + m[3];
+}
+
 function redactCdpEvent(method, params, opts) {
   const p = params || {};
   const session = !!(opts && opts.session);
+  const routes = (opts && opts.routes) || null;
   switch (method) {
     case "Network.requestWillBeSent": {
       const out = Object.assign({}, p, { request: redactRequest(p.request) });
+      if (routes && out.request && out.request.url) out.request = Object.assign({}, out.request, { url: maskDeclaredRoute(out.request.url, routes) });
       if (p.documentURL) out.documentURL = redactUrl(p.documentURL);
       if (p.initiator) out.initiator = redactInitiator(p.initiator);
       if (p.redirectResponse) out.redirectResponse = redactResponse(p.redirectResponse);
       return out;
     }
-    case "Network.responseReceived":
-      return Object.assign({}, p, { response: redactResponse(p.response) });
+    case "Network.responseReceived": {
+      const out = Object.assign({}, p, { response: redactResponse(p.response) });
+      if (routes && out.response && out.response.url) out.response = Object.assign({}, out.response, { url: maskDeclaredRoute(out.response.url, routes) });
+      return out;
+    }
     case "Network.requestWillBeSentExtraInfo": {
       const out = Object.assign({}, p, { headers: redactHeaders(p.headers) });
       if (Array.isArray(p.associatedCookies)) out.associatedCookies = p.associatedCookies.map((a) => ({ blockedReasons: a.blockedReasons || [], exemptionReason: a.exemptionReason, cookie: redactCookieObject(a.cookie) }));
@@ -370,4 +398,4 @@ function redactDomResult(dom, opts) {
   return d;
 }
 
-module.exports = { safeHeaderValue, GUARDED_HEADER, redactCdpEvent, redactHeaders, redactHeaderValue, redactSetCookieLine, redactCookieHeader, redactDomResult, deepRedact, KEEP_HEADER_VALUES };
+module.exports = { declaredRoutes, maskDeclaredRoute, safeHeaderValue, GUARDED_HEADER, redactCdpEvent, redactHeaders, redactHeaderValue, redactSetCookieLine, redactCookieHeader, redactDomResult, deepRedact, KEEP_HEADER_VALUES };

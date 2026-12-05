@@ -289,7 +289,10 @@ function inferRelations(entities, groupEntity, stubs, groups, o) {
     let bestT = null;
     for (const B of entities) {
       if (!B.pk || !B.pk.kind) continue;
-      const nameM = !!f.stem && (N.canon(f.stem) === B.name.toLowerCase() || B.roles.has(N.canon(f.stem)) || (B === A && /^parent$/i.test(f.stem)));
+      // A plain field name holding IDs ("post", "author": PocketBase,
+      // Directus) names its target like a stem does.
+      const nm = f.stem || f.name;
+      const nameM = !!nm && (N.canon(nm) === B.name.toLowerCase() || B.roles.has(N.canon(nm)) || (B === A && /^parent$/i.test(nm)));
       if (B === A && !nameM) continue;
       const fmtEq = fFam === D.kindFamily(B.pk.kind) && fFam !== "unknown";
       if (!fmtEq && !nameM) continue;

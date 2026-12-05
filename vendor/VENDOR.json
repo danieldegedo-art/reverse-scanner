@@ -30,8 +30,8 @@
     "description": "Per claim family bench precision; gates CONFIRMED for inference families (v3 M11)",
     "source": "generated from the repository's own Decoder Bench",
     "license": "project data",
-    "sha256": "6f9ee09c0c26666197c2e664d252ceb2478c013c313818b96b06e0245e580009",
-    "fetched": "2026-12-04",
+    "sha256": "f81df16e523de2d386f375e43034663d42c514477207735ec0f3f92127d759b0",
+    "fetched": "2026-12-05",
     "note": "Regenerate after bench changes and update sha256."
   },
   "infra-ipranges": {

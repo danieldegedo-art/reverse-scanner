@@ -183,6 +183,7 @@ function framingOf(mime, framed) {
   if (/grpc-web/i.test(mime)) return "grpc-web";
   if (/connect\+proto/i.test(mime)) return "connect-stream";
   if (/grpc/i.test(mime)) return "grpc";
+  if (/^\s*application\/proto\s*(;|$)/i.test(mime)) return "connect-unary";
   return framed ? "enveloped" : "protobuf";
 }
 
@@ -191,6 +192,14 @@ module.exports = {
   sniff(meta) { return PROTO_MIME.test(String(meta.mime || "")) || PROTO_MIME.test(String((meta.headers || {})["content-type"] || "")) ? 0.9 : 0; },
   decode(input, ctx) {
     const buf = input.buf || (input.text != null ? Buffer.from(String(input.text), "latin1") : null);
+    const meta0 = input.meta || {};
+    const mime0 = String(meta0.mime || (meta0.headers && meta0.headers["content-type"]) || "");
+    // An empty unenveloped body is an empty message (Connect unary, x-protobuf).
+    if ((!buf || !buf.length) && !/grpc|connect\+proto/i.test(mime0) && (meta0.dir === "request" || (meta0.status >= 200 && meta0.status < 300))) {
+      let path = null; try { path = new URL(meta0.url).pathname; } catch (e) {}
+      const g = grpcName(path, false);
+      return { records: [Object.assign({ kind: "protobuf.message", dir: meta0.dir || "response", framing: framingOf(mime0, false), messages: 1, schema: [{ id: "m0", fields: [] }] }, g ? { service: g.full, rpc: g.rpc } : {})] };
+    }
     if (!buf || !buf.length) return { records: [] };
     ctx.budget.take(Math.ceil(buf.length / 32));
     const meta = input.meta || {};

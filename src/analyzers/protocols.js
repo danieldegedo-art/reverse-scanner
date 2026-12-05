@@ -456,7 +456,7 @@ function run(view) {
   const G = gqlState();
   const R = { sockets: new Map(), truncated: false };
   const PG = { tables: new Map(), rpc: new Map(), services: new Map(), hosts: new Set(), errors: new Map() };
-  const TR = new Map(), JR = new Map(), FS = new Map();
+  const TR = new Map(), JR = new Map(), FS = new Map(), PBX = new Map();
   const NX = { flight: { responses: 0, rows: 0, errors: 0, serverRefs: 0, textBytes: 0, components: new Map(), routes: new Set(), actionResults: 0, parseErrors: 0, truncated: 0 }, actions: new Map(), routerRoutes: new Set(), rscRequests: 0, prefetches: 0 };
   const AI = new Map();
   const PB = require("../protocols/proto-schema").createAgg();
@@ -481,7 +481,9 @@ function run(view) {
       if (!u) continue;
       const ref = { t: "req", pass: p.label, id: r.requestId };
       const method = String(r.method || "GET").toUpperCase();
-      const baseKey = endpointKey(method, r.url);
+      // A route template the request itself declares (Next router-state tree).
+      const hintT = require("../model/ids").routeHintFor(templatePath(u.pathname), require("../model/ids").routeHintsOf(hdr["next-router-state-tree"]));
+      const baseKey = hintT ? method + " " + u.host.toLowerCase() + hintT : endpointKey(method, r.url);
       const baseEp = { type: "Endpoint", key: baseKey };
       // Next.js request headers (already reduced at ingest).
       const na = hdr["next-action"];
@@ -491,7 +493,7 @@ function run(view) {
         const rv = (r.respHeaders || {})["x-action-revalidated"];
         if (rv != null && !/^\[\[\],\s*0,\s*0\]$|^0$/.test(String(rv))) a.revalidated++;
         if (NX.actions.size < CAP.actions) NX.actions.set(na, a);
-        const opEp = g.node("Endpoint", endpointKey(method, r.url, "action:" + na.slice(0, 12)), { method, host: u.host.toLowerCase(), template: templatePath(u.pathname), operation: "action:" + na.slice(0, 12), protocol: "next-server-action" }, { signal: "next-action-header", w: W.direct, direct: true, family: "endpoint" }, ref);
+        const opEp = g.node("Endpoint", baseKey + "#action:" + na.slice(0, 12), { method, host: u.host.toLowerCase(), template: hintT || templatePath(u.pathname), operation: "action:" + na.slice(0, 12), protocol: "next-server-action" }, { signal: "next-action-header", w: W.direct, direct: true, family: "endpoint" }, ref);
         g.edge("partOf", opEp, baseEp, null, { signal: "next-action-header", w: W.direct, direct: true }, ref);
         const op = g.node("Operation", "next-action:" + na.slice(0, 12), { kind: "server-action", id: na }, { signal: "next-action-header", w: W.direct, direct: true, family: "operation" }, ref);
         g.edge("partOf", op, opEp, null, { signal: "next-action-header", w: W.direct, direct: true }, ref);
@@ -508,7 +510,7 @@ function run(view) {
       if (recs.some((x) => x.kind === "protobuf.message")) {
         const pm = require("../protocols/proto-schema").addRequest(PB, { records: recs, method, host: u.host.toLowerCase(), pathname: u.pathname, template: templatePath(u.pathname), status: r.status || null, pass: p.label });
         if (pm) {
-          const proto = pm.framing.has("connect-stream") || (pm.kind === "grpc" && pm.framing.has("protobuf")) ? "connect" : Array.from(pm.framing).some((f) => /grpc/.test(f)) ? "grpc-web" : "protobuf";
+          const proto = pm.framing.has("connect-stream") || pm.framing.has("connect-unary") || (pm.kind === "grpc" && pm.framing.has("protobuf")) ? "connect" : Array.from(pm.framing).some((f) => /grpc/.test(f)) ? "grpc-web" : "protobuf";
           const opEp = g.node("Endpoint", endpointKey(method, r.url, pm.kind === "grpc" ? pm.rpc : undefined), { method, host: u.host.toLowerCase(), template: templatePath(u.pathname), operation: pm.kind === "grpc" ? pm.rpc : undefined, protocol: proto }, { signal: "protobuf-body", w: W.direct, direct: true, family: "endpoint" }, ref);
           if (pm.kind === "grpc") {
             const op = g.node("Operation", "grpc:" + pm.fullService + "/" + pm.rpc, { kind: "grpc", service: pm.fullService }, { signal: "grpc-path", w: W.direct, direct: true, family: "operation" }, ref);
@@ -586,6 +588,15 @@ function run(view) {
           const opEp = g.node("Endpoint", endpointKey(method, r.url), { protocol: "postgrest-rpc" }, { signal: "postgrest-rpc", w: W.direct, direct: true, family: "endpoint" }, ref);
           const op = g.node("Operation", "postgrest-rpc:" + x.fn, { kind: "rpc" }, { signal: "postgrest-rpc", w: W.direct, direct: true, family: "operation" }, ref);
           g.edge("partOf", op, opEp, null, { signal: "postgrest-rpc", w: W.direct, direct: true }, ref);
+        } else if (x.kind === "pocketbase.request") {
+          if (!isName(x.collection)) continue;
+          const c = PBX.get(x.collection) || { collection: x.collection, calls: 0, lists: 0, actions: new Set(), fields: new Set(), expand: new Set(), query: new Set(), structural: false, statuses: new Set(), passes: new Set() };
+          c.calls++; if (x.list) c.lists++; add(c.actions, x.action); for (const f of x.fields || []) add(c.fields, f, 120); for (const f of x.expand || []) add(c.expand, f, 30); for (const q of x.query || []) add(c.query, q, 10);
+          if (x.structural) c.structural = true; if (x.status || r.status) add(c.statuses, x.status || r.status); add(c.passes, p.label);
+          if (PBX.size < CAP.collections || PBX.has(x.collection)) PBX.set(x.collection, c);
+          g.node("Endpoint", baseKey, { method, host: u.host.toLowerCase(), template: templatePath(u.pathname), protocol: "pocketbase" }, { signal: "pocketbase-path", w: W.direct, direct: true, family: "endpoint" }, ref);
+          if (x.structural) g.node("Technology", "PocketBase", { layer: "backend" }, { signal: "pocketbase-path+record-envelope", w: W.direct, direct: true }, ref);
+          else g.node("Technology", "PocketBase", { layer: "backend" }, { signal: "pocketbase-path", w: W.heuristic }, ref);
         } else if (x.kind === "supabase.service") {
           const k = (x.service || "?") + (x.name ? ":" + x.name : "");
           PG.services.set(k, (PG.services.get(k) || 0) + 1);
@@ -751,7 +762,8 @@ function run(view) {
   if (R.truncated) caps.push("realtime sockets (" + CAP.sockets + ")");
   const realtime = sockets.length ? { sockets, asyncapi: asyncApi(R, target ? target.host : null), asyncapiFile: "asyncapi.json" } : null;
 
-  const baas = (PG.tables.size || PG.rpc.size || PG.services.size || TR.size || JR.size || FS.size) ? {
+  const baas = (PG.tables.size || PG.rpc.size || PG.services.size || TR.size || JR.size || FS.size || PBX.size) ? {
+    pocketbase: PBX.size ? Array.from(PBX.values()).map((c) => ({ collection: c.collection, calls: c.calls, lists: c.lists, actions: arr(c.actions), fields: arr(c.fields, 120), expand: arr(c.expand), query: arr(c.query), structural: c.structural, statuses: arr(c.statuses), passes: arr(c.passes) })) : null,
     postgrest: PG.tables.size || PG.rpc.size || PG.services.size ? {
       hosts: arr(PG.hosts),
       tables: Array.from(PG.tables.values()).map((t) => ({ table: t.table, service: t.service, calls: t.calls, methods: arr(t.methods), columns: arr(t.columns, 200), embeds: Array.from(t.embeds.values()).map((e) => ({ name: e.name, hints: arr(e.hints), aliases: arr(e.aliases), join: arr(e.join) })), filters: arr(t.filterOps, 100), order: arr(t.order), total: t.total, rows: t.rows, statuses: arr(t.statuses), rejectedColumns: arr(t.rejected), aggregates: t.aggregates || undefined, passes: arr(t.passes) })),

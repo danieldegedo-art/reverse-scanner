@@ -148,12 +148,40 @@ function templatizeObserved(obs, opts) {
   return out;
 }
 
+// Route templates the client itself declares (Next.js router-state trees:
+// "rs-tree:/team/{member} | /dashboard") name the dynamic segments of the
+// paths it requests. A literal path matching a declared template on every
+// literal segment takes that template ("/team/quillon" -> "/team/{member}"),
+// so a dynamic value is never published as a literal. Exact literal routes
+// win; among templates the most literal one wins.
+function routeHintsOf(header) {
+  const s = String(header || "");
+  if (!/^rs-tree:\//.test(s)) return [];
+  return s.slice(8).split(" | ").filter((r) => /^\/[\w{}./-]{0,200}$/.test(r) && !/__(all|opt)\}/.test(r));
+}
+function routeHintFor(path, hints) {
+  const ps = String(path || "").split("/");
+  let best = null, bestLit = -1;
+  for (const h of hints || []) {
+    if (h === path) return null; // a literal route: nothing to template
+    const hs = h.split("/");
+    if (hs.length !== ps.length) continue;
+    let lit = 0, ok = true, differs = false;
+    for (let i = 1; i < hs.length && ok; i++) {
+      if (/^\{[^}]+\}$/.test(hs[i])) { if (ps[i] !== hs[i]) differs = true; continue; }
+      if (hs[i] !== ps[i]) ok = false; else lit++;
+    }
+    if (ok && differs && lit > bestLit) { best = h; bestLit = lit; }
+  }
+  return best;
+}
+
 // "/users/{x}" -> "user"; "/articles/{x}" -> "article"; else null.
 function paramNameFor(segs, i) {
   const prev = String(segs[i - 1] || "").toLowerCase();
   if (!/^[a-z][a-z_-]{1,30}$/.test(prev)) return null;
-  const singular = prev.replace(/ies$/, "y").replace(/(ses|xes|zes|ches|shes)$/, (m) => m.slice(0, -2)).replace(/s$/, "");
-  return singular.replace(/-/g, "_") + "_slug";
+  const one = prev.split("-").map((w, k, a) => (k === a.length - 1 ? require("../datamodel/names").singular(w) : w)).join("_");
+  return one + "_slug";
 }
 
 // The observed operation a request belongs to: an operation whose template IS
@@ -172,4 +200,4 @@ function findOperation(ops, method, host, path) {
   return wild;
 }
 
-module.exports = { segmentClass, templatePath, endpointKey, endpointId, hostId, templatizeObserved, paramNameFor, findOperation };
+module.exports = { routeHintsOf, routeHintFor, segmentClass, templatePath, endpointKey, endpointId, hostId, templatizeObserved, paramNameFor, findOperation };

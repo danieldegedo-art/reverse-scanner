@@ -108,6 +108,11 @@ function baas(push, b) {
     push("  JSON-RPC methods: " + b.jsonrpc.length);
     for (const m of b.jsonrpc.slice(0, 30)) push("    * " + m.method + (m.odoo ? " (" + m.odoo.model + "." + m.odoo.method + ")" : "") + "  x" + m.calls + (m.paramKeys.length ? "  params=[" + list(m.paramKeys, 8) + "]" : "") + (m.errors.length ? "  errors=" + list(m.errors, 4) : "") + "  " + m.endpoint);
   }
+  if (b.pocketbase) {
+    push("");
+    push("  PocketBase collections: " + b.pocketbase.length);
+    for (const c of b.pocketbase.slice(0, 30)) push("    * " + c.collection + "  x" + c.calls + "  " + list(c.actions, 4) + (c.fields.length ? "  fields=[" + list(c.fields, 12) + "]" : "") + (c.expand.length ? "  expand=[" + list(c.expand, 6) + "]" : "") + (c.query.length ? "  query=" + list(c.query, 6) : "") + (c.structural ? "" : "  (path only: INFERRED)"));
+  }
   if (b.firestore) {
     push("");
     push("  Firestore collections: " + b.firestore.length);
