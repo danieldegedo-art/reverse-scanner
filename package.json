@@ -1,7 +1,7 @@
 {
   "name": "reverse-scanner",
   "version": "1.0.0",
-  "description": "Lightweight Electron tool for authorized, evidence-based analysis of an observable paywall's structure, behavior, endpoints and exposed secrets.",
+  "description": "Electron app that maps paywalls and access gates: paste a URL, log in, press Enter - an evidence-based, observe-only answer to how the gate works and where it is enforced.",
   "main": "main.js",
   "private": true,
   "scripts": {

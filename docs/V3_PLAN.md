@@ -1,6 +1,6 @@
 # Magic Backend Decoder — v3 plan
 
-Status: **CONFIRMED and complete (Core + Ext).** Progress: M0-M8 done (safety sprint; Electron 43.8.13; architecture spine; API contract; protocol decoders; JS code intelligence with the vendored acorn; data model and ID forensics; infrastructure, stack and services; authorization matrix + gates G0-G6, bot / WAF / rate-limit posture, flow alignment, value provenance, flags / experiments, price catalog, meter rules). M9 done (Part 0, trust table, authorization v2 + scope lock + first-party suggestions, exports hub, change radar + release cadence, disclosure draft, Ask the backend; pass.js split into src/engine/pass/ modules - context, targets, ingest, bodies, probes, record, teardown; toLegacyData removed - the report is a template over the bundle and its facts). M10 done (Backend Atlas, observation planner, decoded-backend panel, in-app Atlas viewer, the knowledge graph inside the app window, multi-session Record Flow with SPA soft steps). M11 done: 14 bench fixtures (incl. seeded procedural backend and RPC twins, PocketBase, Next RSC, Connect / gRPC-web, a recorded flow state machine) scored by one runner with a CI ratchet; calibration passes the CONFIRMED gate (n >= 73, 0 false positives) for 11 of 12 claim families (technology stays at corroboration); the weekly Docker bench runs Petstore, VAmPI, Juice Shop, DVGA and crAPI through a tap proxy with a test-only operator script. Extensions done: plan-tier lattice, flow miner, client validation mirror, digital twin (opt-in), protobuf wire decoding with `.proto` recovery from client codegen (protobuf-es / connect-es / protobuf.js) joined to observed gRPC-web / Connect calls, and WebAssembly module analysis. Moonshots remain future work.
+Status: **CONFIRMED and complete (Core + Ext); refocused on paywall and access-gate mapping (section 6).** Progress: M0-M8 done (safety sprint; Electron 43.8.13; architecture spine; API contract; protocol decoders; JS code intelligence with the vendored acorn; data model and ID forensics; infrastructure, stack and services; authorization matrix + gates G0-G6, bot / WAF / rate-limit posture, flow alignment, value provenance, flags / experiments, price catalog, meter rules). M9 done (Part 0, trust table, authorization v2 + scope lock + first-party suggestions, exports hub, change radar + release cadence, disclosure draft, Ask the backend; pass.js split into src/engine/pass/ modules - context, targets, ingest, bodies, probes, record, teardown; toLegacyData removed - the report is a template over the bundle and its facts). M10 done (Backend Atlas, observation planner, decoded-backend panel, in-app Atlas viewer, the knowledge graph inside the app window, multi-session Record Flow with SPA soft steps). M11 done: 14 bench fixtures (incl. seeded procedural backend and RPC twins, PocketBase, Next RSC, Connect / gRPC-web, a recorded flow state machine) scored by one runner with a CI ratchet; calibration passes the CONFIRMED gate (n >= 73, 0 false positives) for 11 of 12 claim families (technology stays at corroboration); the weekly Docker bench runs Petstore, VAmPI, Juice Shop, DVGA and crAPI through a tap proxy with a test-only operator script. Extensions done: plan-tier lattice, flow miner, client validation mirror, digital twin (opt-in), protobuf wire decoding with `.proto` recovery from client codegen (protobuf-es / connect-es / protobuf.js) joined to observed gRPC-web / Connect calls, and WebAssembly module analysis. Moonshots remain future work.
 
 Based on 10 research reports in `docs/research/v3/` (about 4,400 lines). Agents wrote them in
 parallel, read the code at file:line, ran prototypes, and checked web sources:
@@ -657,3 +657,108 @@ marked (unverified). Main open items:
 
 These sites were blocked from this sandbox, so their facts came through mirrors or search
 snippets: electronjs.org, arxiv.org, ietf.org, w3techs.com, eur-lex.europa.eu, crt.sh.
+
+---
+
+## 6. Refocus: paywall and access-gate mapping (v4)
+
+The product now has one mission: given one URL behind a paywall, explain the
+gate completely - what is gated, who may pass, which decision lets them pass
+and where it is made, what the client receives and what the user sees, when
+the wall appears, and how access is restored through the site's legitimate
+paid path - and report uncertainty instead of guessing. The v3 decoders stay
+and feed it; their output moved under "Expert detail". Decisions D1-D16 still
+hold except where D17-D21 change them.
+
+### Decisions (operator's answers)
+- **D17 One paste box.** A login-looking URL (login, signin, auth, sso, ...)
+  opens the login window; anything else is mapped; one click switches the
+  guess.
+- **D18 The per-site authorization covers every extra check, automatically:**
+  the no-JavaScript load, **the load announcing Google's crawler (kept at the
+  operator's explicit choice)**, the page's advertised alternates, lazy code
+  chunks and source maps (cookie-less), robots.txt / well-known files, and the
+  meter probe (up to 8 sibling articles, robots.txt honoured). Each is listed
+  in the report with its outcome.
+- **D19 Authorization scope:** the registrable domain, remembered 90 days,
+  revocable, stored in `<userData>/reverse-scanner/authorizations.json` (no
+  secret in it).
+- **D20 Off-mission analysis** (header grade, secrets, PCI tables, SBOM,
+  OpenAPI / Postman exports, Atlas, twin, disclosure draft) keeps running and
+  writing its files, but leaves the UI and sits under "Expert detail".
+- **D21 Record Flow** leaves the main screen; the report offers it as the
+  next step when page loads alone cannot show how access comes back. The
+  charge guard is always on and cannot be switched off from the app.
+
+### Gate model (`src/analyzers/gate/`)
+- Nine gate types voted from field names, error classes (closed vocabulary,
+  classified in the body worker: the string never leaves it), request fields,
+  address segments and the page's offers.
+- Enforcement verdict precedence: risk control > variance > server-side
+  denial > UI-only > server-issued decision > client-side entitlement > NOT
+  DETERMINED. UI-only wins over a decision when the full content already
+  reached the browser; the decision is still recorded in lifecycle stage 4.
+- Labels: CONFIRMED needs two independent signals (different responses,
+  passes, page vs network, or code), at least one direct; estimates without a
+  full-text reference are capped at INFERRED; NOT DETERMINED carries the
+  reason and what would settle it.
+- Lifecycle: entry, identity, request, decision (producer, where, inputs and
+  outputs as field names), outcome, wall UI (timing relative to the decision),
+  upgrade path (never executed), restored access.
+
+### Automatic plan (`src/engine/adaptive.js`)
+Deep capture with adaptive loads: guests until the wall appears and stays,
+while a counter moves, until a coming-and-going wall shows its pattern, or
+through up to 8 sibling articles when reloads never move the meter (cap 12);
+saved logins 2 loads, expired ones reported; Retry-After honoured once (<= 30
+s) then stop; a bot challenge stops the scan.
+
+### Zero-configuration app
+One paste box; Enter opens the login window, saves the login (value-free
+login check, "Save anyway?" when unsure, named after the site), asks the
+one-time site authorization, or maps the page. Seven progress stages, a plain
+answer card, one next action. No modes, profiles, toggles or options; the
+internals are reachable for tests through `RS_*` variables only.
+
+### Milestones (all committed and pushed on `claude/paywall-mapping-zero-config-ajnk3m`)
+| # | Milestone | Acceptance |
+|---|---|---|
+| 1 | Gate model | one unit test per rule (gate-rules, 24) |
+| 2 | Gate bench: 10 fixtures, 24 scenarios | verdict accuracy >= 0.95 per type, no wrong CONFIRMED, no leak |
+| 3 | Automatic plan | e2e: 429 back-off, long 503 stop, expired login, bot challenge stop; unit tests for the policy |
+| 4 | Site logins + per-site authorization | unit tests (matching, naming, 90 days, login check, store) |
+| 5 | Zero-config UI | scripted UX e2e (paste, log in, Enter, paste, Enter); no settings control on screen |
+| 6 | Report: answer first | plain-language unit test on the front part and every answer card; goldens reviewed |
+| 7 | Docs + final run | this section |
+
+### Measured results
+Final run on this branch (Linux container, 4 cores, Electron 43 under xvfb):
+
+| Suite | Result |
+|---|---|
+| Unit (`npm run test:unit`) | 368 / 368 pass (baseline 310); coverage gate lines 94 % / branches 72 % / functions 84 % (thresholds 87 / 56 / 68) |
+| End to end (`npm run test:e2e`) | 42 / 42 pass in 5 min 28 s (baseline 39), incl. the scripted UX flow and the adaptive-plan tests |
+| Gate bench (24 scenarios, automatic plan) | enforcement-verdict accuracy 1.00 for every gate type (metered article 7/7, credit 2/2, plan feature 2/2, AI model 2/2, workspace role 2/2, seat 1/1, trial expiry 2/2, API quota 2/2, usage quota 1/1, variance 1/1, risk control 2/2); type accuracy 1.00; walled / entitled states 1.00; meter limits 1.00; wrong CONFIRMED 0; planted values found in any output 0; 23 CONFIRMED and 1 INFERRED (the wall met on another article); median 31 s per scenario |
+| Original 14 decoder fixtures | all ratchets pass; `bench-procgen` failed intermittently (3 under-generalized `/search/api/v2/shards/{id}` templates) in 2 of 3 full runs and passed in 10 of 10 shorter runs - a pre-existing timing sensitivity, not yet explained (see known limits) |
+| Full bench wall time | about 12 min (baseline 1 min 17 s: 24 more scans, each on the deepest plan with the extra checks) |
+
+Known limits:
+- Gate signals come from names (fields, error codes, paths, offers): sites with
+  minified or opaque APIs give more NOT DETERMINED answers.
+- The bench is synthetic (24 scenarios, 1-7 per type): accuracy 1.00 there is
+  not a calibrated precision on real sites; the calibration file has no
+  gate-verdict family yet.
+- Client-side entitlement never tests whether the server would also refuse
+  (by design: no request the page did not make).
+- Region variance is only seen through headers and assignment cookies; the app
+  never changes location.
+- The login check needs a visible log-out or account control; icon-only menus
+  get "Save anyway?".
+- `bench-procgen` flakes in long runs (above).
+- Electron 43 security support ends on 2027-01-05 (D1).
+
+Next highest-value improvement: calibrate the gate verdicts. Grow the gate bench
+procedurally (as bench-procgen does for REST) to n >= 73 scenarios per verdict,
+add recorded journals of consented real paywalls, and add a "gate-verdict"
+family to `vendor/calibration/decoder-bench-v1.json`, so CONFIRMED is gated by
+measured precision (Wilson lower bound >= 0.95) like every other claim family.

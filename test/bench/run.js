@@ -49,6 +49,7 @@ async function main() {
       if (typeof site.sessionState === "function") { const d = tmpDir("rs-bench-"); fs.writeFileSync(path.join(d, "s.json"), JSON.stringify(site.sessionState())); opts.seedStatePath = path.join(d, "s.json"); }
       const res = await runScan(opts);
       if (res.code !== 0 || !res.bundle) { failed = true; results.push({ bench: name, error: "scan failed (exit " + res.code + ")", tail: (res.stderr || "").slice(-600) }); continue; }
+      if (process.env.RS_BENCH_KEEP) { fs.mkdirSync(process.env.RS_BENCH_KEEP, { recursive: true }); fs.writeFileSync(path.join(process.env.RS_BENCH_KEEP, name + ".json"), JSON.stringify(res.bundle)); }
       let j;
       try { j = score(site, res.bundle, spec); } catch (e) { failed = true; results.push({ bench: name, error: "scoring failed: " + (e && e.message) }); console.log("bench " + name + ": SCORING FAILED " + (e && e.message)); continue; }
       const fails = ratchet ? checkThresholds(j.metrics, thresholds) : [];

@@ -1,13 +1,99 @@
 # Reverse Scanner
 
-Electron desktop tool for **authorized, observe-only** analysis of a website's
-paywall: page structure, network and API endpoints, payment/billing flow,
-security posture and exposed secrets (always redacted). Every finding is backed
-by captured evidence; nothing is guessed, fuzzed or bypassed.
+Electron desktop app that **maps paywalls and access gates**. Paste one URL
+behind a paywall and it explains the gate completely, in plain words, with
+evidence for every statement:
 
-Use it only on sites you are authorized to test.
+- **what is gated** and **who may pass**;
+- **which decision lets them pass, and where it is made** (the site's server,
+  your browser, or only the page design);
+- **what the browser receives and what you see**, and **when the wall
+  appears** (first visit, after N articles, when credits run out, on a
+  feature);
+- **how access comes back** through the site's own paid path (mapped, never
+  used);
+- **what might be hidden** (requests named in the site's code but never made)
+  and **what could not be checked, and why**.
 
-## Magic Backend Decoder (v3)
+It observes only. It never bypasses a wall, never changes, replays or
+guesses a request, never solves a bot check, never submits a form and never
+buys anything. Use it only on sites you are allowed to test.
+
+## How to use it (no settings)
+
+1. **Save a login (once per site).** Paste the site's login page into the box
+   and press Enter. A normal browser window opens there: log in as you always
+   do (two-step codes, single sign-on and "I'm not a robot" checks are yours to
+   solve). Come back to the app and press Enter. The app checks that you are
+   logged in ("Saved: you're logged in on example.com"; if it can't tell, it
+   asks "We couldn't confirm you're logged in. Save anyway?"), stores the
+   login encrypted in the OS keychain and names it after the site. Save a free
+   and a paid account and both are compared.
+2. **Map a page.** Paste the page with the paywall (an article, product,
+   feature or checkout page) and press Enter. The app picks the saved logins
+   of that site on its own, always adds the guest view, asks once whether you
+   are allowed to test the site (remembered for 90 days, covers the extra
+   checks), and runs to a finished answer.
+
+Expired logins are flagged with one action, "Log in again". A site without a
+saved login is mapped as a guest, with the suggestion to add one. Progress is
+shown in seven plain stages (loading the page, checking who you are, watching
+the content requests, finding the access decision, comparing guest and your
+account, looking for hidden endpoints, preparing your report). Cookie and
+token values are never shown, exported or written anywhere.
+
+## The answer
+
+The answer card (in the app and at the top of every report) answers eight
+questions, each labelled **Confirmed** (two independent signs, at least one
+seen directly), **Likely** (one sign, or indirect signs) or **Not determined**
+(the reason is given, and what would settle it).
+
+Every gate gets a **type** - metered article, usage/quota, credit, AI
+model-access, plan-feature, seat, workspace-role, trial-expiry or API-quota
+wall - and an **enforcement verdict**:
+
+| Verdict | Meaning |
+|---|---|
+| UI-only | the content reached the browser; the wall is only presentation |
+| Client-side entitlement | the browser decides from data it already holds (a plan flag, a local counter) |
+| Server-issued decision | the server sends a yes / no / how-many-left answer that the page enforces |
+| Server-side denial | the server withholds the content itself (refusal, teaser, empty or truncated answer) |
+| Variance, not a gate | the difference follows an experiment, region or cache, not who you are |
+| Risk control | bot protection, CAPTCHA or rate limiting - reported on its own, never as the paywall |
+
+The report then reconstructs the gate's **lifecycle** in eight stages, each
+with evidence or "not seen": entry, identity, request, decision (what
+produced it and where, its inputs and outputs as field names - never values),
+outcome, wall UI (and its timing relative to the decision), upgrade path
+(mapped from what the page shows and calls; never executed) and restored
+access (what changes for an entitled login). Everything technical follows
+under "Expert detail" with a glossary.
+
+## What a scan does on its own
+
+The app always runs its deepest safe plan and adapts to what it sees
+(`src/engine/adaptive.js`):
+
+- the guest view plus every saved login of the site; full capture, all
+  decoders, bundle and source-map analysis, WebSocket / EventSource capture,
+  screenshots of guest pages only;
+- as a guest it keeps loading until the wall appears and stays, while a view
+  counter moves, or until a wall that comes and goes shows its pattern
+  (variance); if reloads never move the meter, it reads up to 8 other
+  articles of the same site (robots.txt honoured) to find the limit and its
+  reset rule; at most 12 loads;
+- each saved login gets 2 loads; one that looks logged out is reported as
+  expired;
+- 429 / 5xx: it waits the site's Retry-After once (at most 30 s), then stops;
+- a bot challenge stops the whole scan and is reported as risk control;
+- with the per-site authorization it also runs, and lists in the report:
+  a load with JavaScript off, a load announcing Google's crawler (to detect
+  content served to crawlers but not to readers), the page's own AMP / print
+  / feed versions, the site's lazily loaded code files, robots.txt and public
+  well-known files.
+
+## Under the hood: the backend decoder (v3, now under "Expert detail")
 
 From what a browser observes while you use a site, the decoder reconstructs
 how its backend works, and says how sure it is of every statement
@@ -72,14 +158,12 @@ report carries an "unpatched engine" warning until the app moves to a newer
 engine (Electron 45+ needs macOS 13 or Linux; see `docs/V3_PLAN.md`, D1).
 Each report lists the engine and which optional capture features it supports.
 
-1. **Sessions** – create a named session (free / subscriber / custom), log in
-   manually in the window that opens, press Enter to save. Each session has its
-   own persistent browser profile; scans run inside it (cookies, storage,
-   IndexedDB and service workers exactly as after login). An encrypted export
-   (Electron `safeStorage`, i.e. the macOS Keychain) is the fallback. Without
-   OS encryption, sessions are kept in memory only.
-2. **Scan** – enter the paywalled URL, tick "I am authorized to test <host>"
-   (required), press Start, then download the report.
+See "How to use it" above. Internals stay reachable for tests through
+environment variables only (test mode, `RS_TEST=1`): `RS_SMOKE_URL` runs one
+headless scan, `RS_SMOKE_PROFILE=auto` the automatic plan,
+`RS_SMOKE_SITE_CHECKS=1` the per-site checks, `RS_SMOKE_LOADS` pins the
+load count, `RS_CAPS_JSON` overrides capture limits, `RS_SEED_STATE` seeds
+saved logins, `RS_UX_PROBE=1` drives the whole UI flow.
 
 Paywall analysis (report section 4) gives eight claims (C1-C8: paywall present,
 vendor, mechanic, enforcement location, leak, structured-data consistency,
@@ -118,22 +202,17 @@ merged: a header grade compatible with the legacy Mozilla Observatory table,
 and a risk rating over all findings. A "NOT TESTED" list states every active
 check that is deliberately out of scope.
 
-Opt-in checks (off by default, under "Opt-in checks"): a bounded crawl
-(breadth-first over the pages' own links, same host as the authorized target,
-25 pages, depth 2, robots.txt honoured, at least 2 s between pages, GET links
-only, forms never submitted, logout / delete / cancel / unsubscribe-style
-links never followed, one page per path template; the most interesting pages
-are re-scanned in the other session states), public metadata files
-of the target origin (robots.txt, security.txt, OpenID configuration and other
-well-known files; GET only, cookie-less), fetching the lazy JS
-chunks / build manifests the page's own bundles reference (same site,
-cookie-less, max 150 files), and leak channels - a load
-with JavaScript disabled, a load declaring a crawler user agent, and the page's
-own advertised alternates (AMP / feed / print). They need a separate per-site
-authorization tick, record counts only, and every extra request is listed in
-the report. Opt-ins are per scan: they are never saved, so every launch starts
-with all of them off, and the authorization ticks clear when the target host
-changes.
+Extra checks (automatic once the site is authorized; every one is listed in
+the report with its outcome): public metadata files of the target origin
+(robots.txt, security.txt, OpenID configuration and other well-known files;
+GET only, cookie-less), the lazy JS chunks / build manifests the page's own
+bundles reference (same site, cookie-less, max 150 files), and leak channels:
+a load with JavaScript disabled, a load declaring a crawler user agent, and the
+page's own advertised alternates (AMP / feed / print). They record counts
+only. The meter probe reads other articles of the same site only through
+links on the page (same path shape, robots.txt honoured, never logout /
+delete / buy-style links). The broader bounded crawl (25 pages, depth 2)
+remains in the engine for tests (`RS_SMOKE_CRAWL=1`); the app does not use it.
 
 Requests the scanner makes itself (robots.txt, metadata files, source maps,
 lazy chunks) go through one gateway: listed before they are sent (so failures
@@ -153,14 +232,14 @@ write-time guard masks secret-shaped values and personal data (e-mail, card,
 IBAN, phone) in every output and reports each hit as a redaction bug. The
 Chromium net log is off by default.
 
-Record Flow (third card in the UI): a visible window opens in the first
-selected session at the start URL; you click through pricing, checkout and
-account pages yourself (the tool never clicks or types). Every navigation is
-a step; Mark step, Snapshot now and Stop & analyze are in the main window;
-popups are adopted; 30-minute cap. The charge guard (on by default, can be
-turned off per recording) cancels payment confirmations at known payment
-providers (Stripe confirm / charges, PayPal capture, Adyen payments, ...) via
-`session.webRequest`, and the report lists every blocked request.
+Record Flow (offered by the report as the next step when page loads alone
+cannot show how access comes back): a visible window opens at the page, with
+the site's saved login; you click through pricing, checkout and account
+pages yourself (the tool never clicks or types). Every navigation is a step;
+popups are adopted; 30-minute cap. The charge guard is always on: it cancels
+payment confirmations at known payment providers (Stripe confirm / charges,
+PayPal capture, Adyen payments, ...) via `session.webRequest`, and the report
+lists every blocked request. Nothing is ever bought or started.
 
 Security: every renderer is sandboxed, the UI is served from `app://ui/`,
 scan windows deny popups, permissions and downloads (each is recorded as
@@ -186,6 +265,18 @@ Golden files live in `test/golden/`; regenerate with `RS_UPDATE=1 npm test` and
 review the diff. In CI (`CI` set) a missing golden fails, and `RS_REQUIRE_E2E=1`
 turns an unavailable e2e environment into a failure instead of a skip.
 
+The gate bench (`npm run bench`, fixtures `test/fixtures/sites/bench-gate-*.js`)
+runs 24 scenarios on the app's automatic plan - metered news (per view, per
+distinct article, client-side), client-side-only and server-side walls,
+freemium credits, AI model access, seats and workspace roles, trial expiry,
+API quota and in-app usage, experiment variance, bot challenge and rate
+limiting - each with named free / paid logins and planted values. The ratchet
+(`test/bench/thresholds.json`, `gate.*`) requires enforcement-verdict accuracy
+of at least 0.95 per gate type, no wrong CONFIRMED label and no planted value in
+any output. `test/e2e/m5-ux.test.js` drives the real window through the whole
+flow (paste the login URL, log in inside the window, Enter, paste the paywall
+URL, Enter) with no other input.
+
 The canary sweep (`test/e2e/canary-sweep.test.js`) plants unique fake personal
 data and secrets in every channel of a fixture account page and proves none of
 them appears, in any of 12 encodings, in any file the scanner writes.
@@ -202,7 +293,7 @@ findings table), `report.md` (summary), `findings.sarif` (SARIF 2.1.0),
 `har/<state>.har` (HAR 1.2, values redacted, no bodies) and, from the second
 scan of a target on, `diff.json`: findings new / resolved / persisting,
 endpoint templates, scripts and their hashes, security headers / CSP and
-cookies compared with the pinned baseline (History -> "Pin as baseline") or
+cookies compared with the pinned baseline (pinned through the history API) or
 else the previous scan; payment-page changes are tagged for PCI DSS 11.6.1.
 Every finding cites numbered evidence (E1...En, appendix of each report).
 Retention keeps the last 10 scans per target and at most 2 GB (pinned
@@ -210,5 +301,7 @@ baselines are never removed).
 
 ## Design documents
 
+- `docs/V3_PLAN.md` – the v3 plan; its last section is the paywall-mapping
+  refocus (decisions D17-D21, milestones and measured results)
 - `docs/IMPLEMENTATION_PLAN.md` – the v2 plan (milestones M0–M11)
 - `docs/research/` – the research the plan is based on
