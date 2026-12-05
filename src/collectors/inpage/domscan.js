@@ -92,7 +92,10 @@ const DOMSCAN_SOURCE = `(() => {
   out.iframes = safe(() => cap(Array.from(document.getElementsByTagName("iframe")).map((f) => ({ src: (f.src || "").slice(0, 300), title: f.getAttribute("title") || null })), 25), []);
   out.forms = safe(() => cap(Array.from(document.forms).map((f) => ({
     action: (f.action || "").slice(0, 300), method: (f.method || "get").toUpperCase(),
-    inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase(), autocomplete: (e.getAttribute && e.getAttribute("autocomplete")) || null })).filter((e) => e.name), 30)
+    inputs: cap(Array.from(f.elements).map((e) => ({ name: e.name || null, type: (e.type || e.tagName || "").toLowerCase(), autocomplete: (e.getAttribute && e.getAttribute("autocomplete")) || null,
+      // Validation constraints from the markup (v3 validation mirror): rule kinds and bounds, never values.
+      required: !!e.required, minLength: e.minLength > 0 ? e.minLength : null, maxLength: e.maxLength > 0 && e.maxLength < 524288 ? e.maxLength : null,
+      min: e.min && String(e.min).length <= 20 ? String(e.min) : null, max: e.max && String(e.max).length <= 20 ? String(e.max) : null, pattern: !!e.pattern })).filter((e) => e.name), 30)
   })), 20), []);
 
   // --- Sensitive inputs anywhere in the document (not only inside forms):

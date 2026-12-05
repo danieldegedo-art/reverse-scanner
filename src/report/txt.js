@@ -469,6 +469,7 @@ function buildReportModel(data) {
   require("./api-section").renderApiSection(push, data.api);
   require("./authz-section").renderAuthzSection(push, data.authz);
   require("./authz-section").renderTiers(push, data.tiers);
+  require("./authz-section").renderValidation(push, data.validation);
   require("./provenance-section").renderProvenanceSection(push, data.provenance);
   require("./experiments-section").renderExperimentsSection(push, data.experiments);
   require("./pricing-section").renderPricingSection(push, data.pricing);

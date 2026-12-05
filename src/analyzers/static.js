@@ -52,7 +52,7 @@ function run(view) {
   const norm = (p) => templatePath(String(p).replace(/\{EXPR\}/g, "{int}")).replace(/\{[a-z0-9_]+\}/g, "{x}");
   for (const p of bundle.passes) for (const r of p.evidence.requests || []) { const u = parseUrl(r.url); if (u) observed.add(norm(u.pathname)); }
   const S = { sources: items.length, firstPartySources: items.filter((i) => i.firstParty).length, endpoints: [], graphql: { ops: [], operationNames: [], persisted: 0, introspection: false }, routes: [], admin: [], config: { publicEnv: [], dangerous: [], values: [], keys: [] },
-    flags: [], infra: { hosts: [], internal: [], ips: [] }, buckets: [], emails: [], comments: [], debug: [], gating: { counts: {}, samples: [] }, libraries: [], manifests: [], sourceMaps: [], obfuscated: [], retireDb: retire.dbInfo() };
+    flags: [], validation: [], infra: { hosts: [], internal: [], ips: [] }, buckets: [], emails: [], comments: [], debug: [], gating: { counts: {}, samples: [] }, libraries: [], manifests: [], sourceMaps: [], obfuscated: [], retireDb: retire.dbInfo() };
   const epMap = new Map();
   const add = (arr, v, cap, key) => { const k = key ? key(v) : JSON.stringify(v); if (!arr.some((x) => (key ? key(x) : JSON.stringify(x)) === k) && arr.length < cap) arr.push(v); };
   for (const it of items) {
@@ -77,6 +77,7 @@ function run(view) {
     for (const v of c.values || []) add(S.config.values, v, 80, (x) => x.key);
     for (const k of c.keys || []) add(S.config.keys, k, 40);
     for (const f of st.flags || []) add(S.flags, f, 200, (x) => x.name);
+    for (const v of st.validation || []) add(S.validation, v, 300, (x) => x.lib + "|" + x.field + "|" + JSON.stringify(x.rules));
     const inf = st.infra || {};
     for (const h of inf.hosts || []) add(S.infra.hosts, h, 300);
     for (const h of inf.internal || []) add(S.infra.internal, { host: h, from: it.url, ref: it.ref }, 60, (x) => x.host);

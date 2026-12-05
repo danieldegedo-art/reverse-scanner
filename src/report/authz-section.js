@@ -32,4 +32,17 @@ function renderTiers(push, t) {
   if (t.note) push("    " + t.note);
 }
 
-module.exports = { renderAuthzSection, renderTiers };
+// Client validation mirror.
+function renderValidation(push, v) {
+  if (!v || !v.mirror || !v.mirror.length) return;
+  push("");
+  push("  CLIENT VALIDATION MIRROR (client rules from code / form markup vs fields the server was seen rejecting with 400 / 422):");
+  push("    " + Object.entries(v.counts).map(([k, n]) => n + " " + k).join(", ") + ".");
+  for (const m of v.mirror.slice(0, 25)) {
+    const r = m.client ? Object.entries(m.client.rules).map(([k, x]) => (x === true ? k : k + "=" + x)).join(" ") : "";
+    push("    [" + m.label + "] " + m.field + "  " + m.status + (m.client ? "  client(" + m.client.sources.join("+") + "): " + (r || "-") : "") + (m.server ? "  server: " + m.server.slice(0, 2).join(", ") : ""));
+  }
+  if (v.mirror.some((m) => m.status === "client only")) push("    'client only' means NOT DETERMINED for the server: the tool never sends invalid input to test it.");
+}
+
+module.exports = { renderAuthzSection, renderTiers, renderValidation };

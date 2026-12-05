@@ -358,6 +358,8 @@ function extract(src, tok, opts) {
 
   // ---- bundle / build manifests ----
   out.manifest = bundleManifest(text, o);
+  // Client-side validation rules (zod / yup / Joi chains): field names + rule kinds.
+  try { out.validation = require("./validation").extractValidation(src); } catch (e) { out.validation = []; }
   return out;
 }
 

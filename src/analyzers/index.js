@@ -46,6 +46,7 @@ const ANALYZERS_DECL = [
   { id: "experiments", version: 1, inputs: ["static"], outputs: ["experiments"], run: (view) => require("./experiments").run(view) },
   { id: "pricing", version: 1, inputs: [], outputs: ["pricing"], run: (view) => require("./pricing").run(view) },
   { id: "meter", version: 1, inputs: ["paywall"], outputs: ["meter"], run: (view) => require("./meter").run(view) },
+  { id: "validation", version: 1, inputs: ["static", "api"], outputs: ["validation"], run: (view) => require("./validation").run(view) },
   { id: "tiers", version: 1, inputs: ["authz", "experiments", "meter", "pricing"], outputs: ["tiers"], run: (view) => require("./tiers").run(view) },
   { id: "decoded", version: 1, inputs: ["api", "bkg", "paywall", "authz", "botwall", "provenance", "experiments", "pricing", "meter", "tiers"], outputs: ["decoded"], run: (view) => require("./decoded").run(view) },
   { id: "infra", version: 1, inputs: ["api"], outputs: ["infra"], run: (view) => require("./infra").run(view) },

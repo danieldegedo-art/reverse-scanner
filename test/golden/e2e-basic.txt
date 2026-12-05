@@ -203,6 +203,11 @@ Verify every finding before acting on it.
     operation        guest          gate
     GET /api/config  allow          UNKNOWN
 
+  CLIENT VALIDATION MIRROR (client rules from code / form markup vs fields the server was seen rejecting with 400 / 422):
+    1 client only.
+    [UNKNOWN] email  client only  client(form): email
+    'client only' means NOT DETERMINED for the server: the tool never sends invalid input to test it.
+
   VALUE FLOWS (which response produced the value a later request sent; joined on per-run keyed fingerprints, never values):
     No value flow traced: 3 consumed and 3 produced value(s) did not join.
 

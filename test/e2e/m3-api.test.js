@@ -69,6 +69,9 @@ test("API contract decoded from a Conduit-style app matches the ground truth", {
     assert.match(atlas, /default-src 'none'|default-src &#39;none&#39;/);
     assert.match(atlas, /"template":"\/api\/articles\/\{article_slug\}"/);
     assert.match(res.report, /DECODED API CONTRACT/);
+    // Validation mirror (M8 ext): the 422 envelope names title and body as server-validated.
+    const vm = res.bundle.facts.validation;
+    assert.ok(vm && ["title", "body"].every((f) => vm.mirror.some((m) => m.field === f && m.status === "server only")), JSON.stringify(vm));
     // M10: live "backend materializing" progress after each pass.
     const live = res.stdout.split("\n").filter((l) => /\[smoke\] live: Backend materializing/.test(l));
     assert.ok(live.length >= 2, "one live update per pass:\n" + live.join("\n"));
